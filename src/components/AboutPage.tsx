@@ -51,7 +51,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
             <img
               src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
               alt="SNYMETADATA"
-              className="h-8 sm:h-9 w-auto object-contain"
+              className="h-10 sm:h-11 w-auto object-contain"
             />
           </button>
 

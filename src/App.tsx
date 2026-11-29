@@ -917,7 +917,7 @@ export default function App() {
             <img
               src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
               alt="SNYMETADATA"
-              className="h-7 w-auto object-contain"
+              className="h-9 w-auto object-contain"
             />
           </button>
 
