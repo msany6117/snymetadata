@@ -694,7 +694,7 @@ export default function App() {
   const exportCSV = (format: 'adobe' | 'freepik' = 'adobe') => {
     const dateStamp = new Date().toISOString().slice(0, 10);
     let csv = '';
-    let downloadName = `Metafy_AdobeStock_${dateStamp}.csv`;
+    let downloadName = `SNYMETADATA_AdobeStock_${dateStamp}.csv`;
 
     if (format === 'freepik') {
       const sanitizeFreepikCell = (val: string) =>
@@ -716,7 +716,7 @@ export default function App() {
         return `${filename};${title};${tags}`;
       });
       csv = [header, ...rows].join('\n');
-      downloadName = `Metafy_Freepik_${dateStamp}.csv`;
+      downloadName = `SNYMETADATA_Freepik_${dateStamp}.csv`;
     } else {
       const data = imagesRef.current.map(img => ({
         Filename: img.fileName || img.file?.name || "unnamed_asset",
@@ -914,13 +914,11 @@ export default function App() {
             title="Back to Home"
             className="block mb-7 px-1 text-left cursor-pointer focus:outline-none"
           >
-            <div className="w-[140px] h-[40px] overflow-hidden flex items-center">
-              <img
-                src="/assets/aistudio/i008iu__1__c82bac29.png"
-                alt="Metafy"
-                className="w-full h-auto max-w-none mix-blend-multiply"
-              />
-            </div>
+            <img
+              src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
+              alt="SNYMETADATA"
+              className="h-7 w-auto object-contain"
+            />
           </button>
 
           <div className="space-y-6">
@@ -1374,7 +1372,7 @@ export default function App() {
               <div className="max-w-2xl mx-auto space-y-6">
                 <header>
                   <h2 className="text-3xl font-bold tracking-tight text-slate-900 mb-1.5">AI Configuration</h2>
-                  <p className="text-sm text-slate-500">Fine-tune how Metafy analyzes your assets and configure your API keys.</p>
+                  <p className="text-sm text-slate-500">Fine-tune how SNYMETADATA analyzes your assets and configure your API keys.</p>
                 </header>
 
                 <div className="bg-white rounded-3xl border border-slate-200/90 p-7 space-y-7 shadow-xs">

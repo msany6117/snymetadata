@@ -94,13 +94,11 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
       <div className="w-full max-w-md z-10">
         {/* Header/Logo */}
         <div className="flex flex-col items-center mb-8">
-          <div className="w-[210px] h-[64px] overflow-hidden flex items-center justify-center mb-2">
-            <img
-              src="/assets/aistudio/i008iu__1__c82bac29.png"
-              alt="Metafy"
-              className="w-full h-auto max-w-none mix-blend-multiply"
-            />
-          </div>
+          <img
+            src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
+            alt="SNYMETADATA"
+            className="h-10 sm:h-11 w-auto object-contain mb-3"
+          />
           <p className="text-slate-500 text-xs text-center max-w-xs leading-relaxed">
             AI-Powered Metadata Studio for Stock Image Contributors
           </p>

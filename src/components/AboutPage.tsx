@@ -22,7 +22,7 @@ const FAQS = [
   },
   {
     q: 'Does Metadata Generator support .psd, .eps, and .ai files directly?',
-    a: 'Yes. Upload .psd, .eps, .ai, .pdf, or .svg files directly—Metafy extracts embedded previews automatically or pairs same-filename .jpg/.png references to generate accurate titles, descriptions, and keywords.',
+    a: 'Yes. Upload .psd, .eps, .ai, .pdf, or .svg files directly—SNYMETADATA extracts embedded previews automatically or pairs same-filename .jpg/.png references to generate accurate titles, descriptions, and keywords.',
   },
   {
     q: 'How does 1-click batch packaging work in EPS & PSD Package Generator?',
@@ -45,16 +45,14 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            aria-label="Metafy Home"
+            aria-label="SNYMETADATA Home"
             className="inline-flex items-center whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <div className="w-[155px] h-[44px] overflow-hidden flex items-center">
-              <img
-                src="/assets/aistudio/i008iu__1__c82bac29.png"
-                alt="Metafy"
-                className="w-full h-auto max-w-none mix-blend-multiply"
-              />
-            </div>
+            <img
+              src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
+              alt="SNYMETADATA"
+              className="h-8 sm:h-9 w-auto object-contain"
+            />
           </button>
 
           <nav
@@ -96,7 +94,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
         {/* Editorial About Hero */}
         <section className="max-w-3xl space-y-5">
           <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-            <span>About Metafy</span>
+            <span>About SNYMETADATA</span>
             <span aria-hidden="true">·</span>
             <span>Developed By SNY247™</span>
           </div>
@@ -109,7 +107,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
           </h1>
 
           <p className="text-base text-slate-600 leading-relaxed">
-            Metafy combines AI-driven stock SEO metadata generation, automated 1-click PSD
+            SNYMETADATA combines AI-driven stock SEO metadata generation, automated 1-click PSD
             and EPS batch packaging, and procedural background creation inside one unified workspace—eliminating
             manual CSV formatting and repetitive file exports.
           </p>
@@ -286,8 +284,14 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
 
         {/* Developer Attribution & Contact Card — Theme-Harmonized */}
         <section aria-labelledby="developer-heading" className="pt-12 border-t border-slate-200">
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 lg:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-            <div className="space-y-1.5">
+          <div className="relative overflow-hidden bg-white border border-slate-200 rounded-2xl p-6 lg:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+            <img
+              src="/assets/aistudio/LOGO_FLAT_ccd83b44.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -right-4 -bottom-6 w-36 h-36 object-contain opacity-[0.06]"
+            />
+            <div className="relative z-10 space-y-1.5">
               <p className="text-xs font-semibold text-indigo-600">Developer</p>
               <h2 id="developer-heading" className="text-xl font-bold text-slate-950">
                 Developed By SNY247™

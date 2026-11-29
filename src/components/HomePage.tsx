@@ -7,7 +7,6 @@ import {
   Globe,
   Sparkles,
 } from 'lucide-react';
-import heroStudioImg from '../assets/images/hero_stock_studio_1795854949363.jpg';
 
 export type WorkspaceTab = 'metadata' | 'studio' | 'techbg' | 'settings';
 export type PublicRouteTab = 'home' | 'about' | WorkspaceTab;
@@ -30,16 +29,14 @@ export default function HomePage({ onNavigate, assetCount }: HomePageProps) {
         <div className="max-w-6xl mx-auto px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
           <a
             href="#top"
-            aria-label="Metafy Home"
+            aria-label="SNYMETADATA Home"
             className="inline-flex items-center whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-indigo-600 rounded-sm"
           >
-            <div className="w-[155px] h-[44px] overflow-hidden flex items-center">
-              <img
-                src="/assets/aistudio/i008iu__1__c82bac29.png"
-                alt="Metafy"
-                className="w-full h-auto max-w-none mix-blend-multiply"
-              />
-            </div>
+            <img
+              src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
+              alt="SNYMETADATA"
+              className="h-8 sm:h-9 w-auto object-contain"
+            />
           </a>
 
           <nav
@@ -134,19 +131,19 @@ export default function HomePage({ onNavigate, assetCount }: HomePageProps) {
               transition={{ duration: 0.45, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
               className="lg:col-span-6"
             >
-              <div className="group w-full h-full min-h-[280px] lg:min-h-[380px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 transition-all duration-300 hover:border-slate-300 hover:shadow-md">
+              <div className="group w-full h-full min-h-[280px] lg:min-h-[380px] rounded-2xl overflow-hidden border border-slate-200 bg-[#eceef2] transition-all duration-300 hover:border-slate-300 hover:shadow-md">
                 {!heroImgFailed ? (
                   <img
-                    src={heroStudioImg}
-                    alt="Minimalist stock creative workstation displaying photography and vector artwork"
+                    src="/assets/aistudio/3D_UI_elements_illustration_aaa9ca43_2K-Picsart-AiImageEnhancer_0adc622b.jpg"
+                    alt="SNYMETADATA 3D stock studio illustration with SEO tags, CSV export, PSD and EPS artwork"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgFailed(true)}
-                    className="w-full h-full object-cover block transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.025]"
+                    className="w-full h-full object-cover object-center block transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.025]"
                   />
                 ) : (
                   <div className="w-full h-full min-h-[320px] flex flex-col items-center justify-center p-8 text-center bg-gradient-to-br from-slate-100 to-slate-200">
                     <Sparkles className="w-10 h-10 text-indigo-600 mb-3" />
-                    <p className="text-sm font-bold text-slate-800">Metafy Workspace</p>
+                    <p className="text-sm font-bold text-slate-800">SNYMETADATA Workspace</p>
                   </div>
                 )}
               </div>
@@ -326,7 +323,13 @@ export default function HomePage({ onNavigate, assetCount }: HomePageProps) {
       <footer className="border-t border-slate-200 bg-[#f8fafc]">
         <div className="max-w-6xl mx-auto px-6 lg:px-10 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-2 text-xs text-slate-600">
-            <span className="font-bold text-slate-900">Metafy</span>
+            <img
+              src="/assets/aistudio/LOGO_SQUIRE_e4988ca5.png"
+              alt=""
+              aria-hidden="true"
+              className="w-4 h-4 object-contain shrink-0"
+            />
+            <span className="font-bold text-slate-900">SNYMETADATA</span>
             <span aria-hidden="true" className="text-slate-300">·</span>
             <span>Developed By SNY247™</span>
           </div>

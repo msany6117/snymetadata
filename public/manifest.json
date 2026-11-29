@@ -1,16 +1,16 @@
 {
-  "name": "LensLogic AI",
-  "short_name": "LensLogic",
-  "description": "Professional Desktop Studio for AI-powered stock image metadata. Optimized for batch processing of photos, videos, and vectors.",
+  "name": "SNYMETADATA",
+  "short_name": "SNYMETADATA",
+  "description": "All Your Stock Asset Tools In One Studio — SEO metadata, batch PSD & EPS packaging, and procedural backgrounds.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0a0514",
-  "theme_color": "#6366f1",
+  "background_color": "#f8fafc",
+  "theme_color": "#0057ff",
   "icons": [
     {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/assets/aistudio/LOGO_SQUIRE_e4988ca5.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]
