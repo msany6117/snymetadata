@@ -41,7 +41,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
     <div className="min-h-screen bg-[#f8fafc] text-slate-900 font-sans">
       {/* Top Navigation Bar — Three-Zone Contract */}
       <header className="sticky top-0 z-30 bg-[#f8fafc]/95 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-6xl mx-auto px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
+        <div className="w-full px-6 lg:px-12 xl:px-16 h-16 flex items-center justify-between gap-8">
           <button
             type="button"
             onClick={() => onNavigate('home')}
@@ -90,7 +90,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-6 lg:px-10 py-14 lg:py-16 space-y-16">
+      <main className="w-full px-6 lg:px-12 xl:px-16 py-14 lg:py-16 space-y-16">
         {/* Editorial About Hero */}
         <section className="max-w-3xl space-y-5">
           <div className="flex items-center gap-2 text-xs font-medium text-slate-500">

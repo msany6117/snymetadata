@@ -26,7 +26,7 @@ export default function HomePage({ onNavigate, assetCount }: HomePageProps) {
     <div className="min-h-screen bg-[#f8fafc] text-slate-900 font-sans flex flex-col">
       {/* Top Navigation Bar — Three-Zone Contract */}
       <header className="sticky top-0 z-30 bg-[#f8fafc]/95 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-6xl mx-auto px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
+        <div className="w-full px-6 lg:px-12 xl:px-16 h-16 flex items-center justify-between gap-8">
           <a
             href="#top"
             aria-label="SNYMETADATA Home"
@@ -75,8 +75,8 @@ export default function HomePage({ onNavigate, assetCount }: HomePageProps) {
 
       <main id="top" className="flex-1">
         {/* Minimal Hero Split */}
-        <section className="max-w-6xl mx-auto px-6 lg:px-10 pt-12 pb-16 lg:pt-16 lg:pb-20">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-stretch">
+        <section className="w-full px-6 lg:px-12 xl:px-16 pt-12 pb-16 lg:pt-16 lg:pb-20">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-stretch">
             <motion.div
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
@@ -93,13 +93,13 @@ export default function HomePage({ onNavigate, assetCount }: HomePageProps) {
                 </div>
 
                 <h1
-                  className="font-bold tracking-tight text-slate-950 leading-[1.08] text-balance max-w-lg"
-                  style={{ fontSize: 'clamp(2.25rem, 3.8vw, 3.5rem)' }}
+                  className="font-bold tracking-tight text-slate-950 leading-[1.08] text-balance max-w-2xl"
+                  style={{ fontSize: 'clamp(2.25rem, 3.8vw, 3.75rem)' }}
                 >
                   All Your Stock Asset Tools In One Studio.
                 </h1>
 
-                <p className="text-base text-slate-600 leading-relaxed max-w-md">
+                <p className="text-base lg:text-lg text-slate-600 leading-relaxed max-w-xl">
                   Generate SEO titles, tags, and CSVs, batch-package numbered PSD or EPS pairs with
                   JPG previews, and render procedural backgrounds in one studio.
                 </p>
@@ -153,7 +153,7 @@ export default function HomePage({ onNavigate, assetCount }: HomePageProps) {
 
         {/* Minimal 3-Tool Workspace Entry */}
         <section id="tools" className="border-t border-slate-200/80 bg-white">
-          <div className="max-w-6xl mx-auto px-6 lg:px-10 py-14 lg:py-16 space-y-8">
+          <div className="w-full px-6 lg:px-12 xl:px-16 py-14 lg:py-16 space-y-8">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div className="space-y-1">
                 <p className="text-xs font-semibold text-indigo-600">Workspace</p>
@@ -170,7 +170,7 @@ export default function HomePage({ onNavigate, assetCount }: HomePageProps) {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8">
               {/* Tool 01: Metadata Generator */}
               <motion.button
                 type="button"
@@ -321,7 +321,7 @@ export default function HomePage({ onNavigate, assetCount }: HomePageProps) {
 
       {/* Quiet Minimal Footer — Theme-Harmonized */}
       <footer className="border-t border-slate-200 bg-[#f8fafc]">
-        <div className="max-w-6xl mx-auto px-6 lg:px-10 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="w-full px-6 lg:px-12 xl:px-16 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-2 text-xs text-slate-600">
             <img
               src="/assets/aistudio/LOGO_SQUIRE_e4988ca5.png"
