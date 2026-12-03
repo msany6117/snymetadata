@@ -29,12 +29,13 @@ function getFormatLabel(fileExtension?: string, assetType: AssetType = 'Photo', 
 
 export function buildSeoPrompt(settings: GenerationSettings, assetType: AssetType = 'Photo', fileExtension?: string): string {
   const isTransparent = Boolean(settings.transparentBackground);
+  const includeFormat = Boolean(settings.includeFormatInTitle);
   const { extUpper, phrase } = getFormatLabel(fileExtension, assetType, isTransparent);
 
   return `Stock SEO strategist for ${settings.platform}. Analyze image & return JSON: {"title","description","keywords"}.
-Context: Type=${assetType}, Format=${extUpper} (${phrase}), TitleLen=${settings.titleLength} chars, Keywords=${settings.keywordCount} exact, Transparent=${isTransparent ? 'MANDATORY' : 'AUTO'}.
-Title rules: Front-load top commercial subject in first 50 chars; include ${extUpper}/${phrase}; ${isTransparent ? 'MUST include "transparent" or "isolated on transparent background", NEVER mention "white background".' : 'Note "transparent background" if transparent, or "white background" only if solid white.'}${settings.prefix ? ` Start with "${settings.prefix}".` : ''}${settings.suffix ? ` End with "${settings.suffix}".` : ''}
-Keyword rules: Top 10 highest-volume subject/style terms first, then buyer use-cases, mood, format (${extUpper.toLowerCase()}, ${assetType.toLowerCase()}).${isTransparent ? ' Include "transparent","transparent background","png","isolated","cutout","no background"; exclude white background.' : ''} No duplicates, weak fillers, or: ${settings.negativeKeywords || 'None'}.`;
+Context: Type=${assetType},${includeFormat ? ` Format=${extUpper} (${phrase}),` : ''} TitleLen=${settings.titleLength} chars, Keywords=${settings.keywordCount} exact, Transparent=${isTransparent ? 'MANDATORY' : 'AUTO'}.
+Title rules: Front-load top commercial subject AND explicitly name what the item/design is (e.g., Poster, Flyer, Banner, Brochure, Social Media Post, Business Card, Logo, Background, Infographic, Mockup, Invitation, Icon, Label, Illustration, or Photo) in the title; ${includeFormat ? `include ${extUpper}/${phrase};` : `do NOT include file format or extension names (${extUpper}, JPG, PNG, PSD, EPS, AI, SVG, PDF, WEBP, MP4) in the title;`} ${isTransparent ? 'MUST include "transparent" or "isolated on transparent background", NEVER mention "white background".' : 'Note "transparent background" if transparent, or "white background" only if solid white.'}${settings.prefix ? ` Start with "${settings.prefix}".` : ''}${settings.suffix ? ` End with "${settings.suffix}".` : ''}
+Keyword rules: Top 10 highest-volume subject/style terms & asset type (e.g. poster, banner, flyer) first, then buyer use-cases, mood, format (${extUpper.toLowerCase()}, ${assetType.toLowerCase()}).${isTransparent ? ' Include "transparent","transparent background","png","isolated","cutout","no background"; exclude white background.' : ''} No duplicates, weak fillers, or: ${settings.negativeKeywords || 'None'}.`;
 }
 
 const keyHealthCooldown = new Map<string, number>();
@@ -406,7 +407,8 @@ async function callGroq(
       try {
         const bodyPayload: any = {
           model: modelName,
-          temperature: 0.4,
+          temperature: 0.2,
+          max_tokens: 1024,
           messages: [
             {
               role: "user",
@@ -723,20 +725,28 @@ function parseAndPolish(
     }
   }
 
-  // Ensure uploaded file format is reflected in title if missing
-  if (extUpper && extUpper !== 'PHOTO' && extUpper !== 'ILLUSTRATION' && extUpper !== 'VIDEO') {
-    const extRegex = new RegExp(`\\b${extUpper}\\b`, 'i');
-    if (!extRegex.test(metadata.title)) {
-      if (extUpper === 'EPS' || extUpper === 'AI' || extUpper === 'SVG') {
-        metadata.title = /\bvector\b/i.test(metadata.title)
-          ? metadata.title.replace(/\bvector\b/i, `${extUpper} Vector`)
-          : `${metadata.title} ${extUpper} Vector`;
-      } else {
-        metadata.title = `${metadata.title} ${extUpper}`;
+  const includeFormat = Boolean(settings.includeFormatInTitle);
+
+  // Ensure uploaded file format is reflected in title ONLY when enabled by user
+  if (includeFormat) {
+    if (extUpper && extUpper !== 'PHOTO' && extUpper !== 'ILLUSTRATION' && extUpper !== 'VIDEO') {
+      const extRegex = new RegExp(`\\b${extUpper}\\b`, 'i');
+      if (!extRegex.test(metadata.title)) {
+        if (extUpper === 'EPS' || extUpper === 'AI' || extUpper === 'SVG') {
+          metadata.title = /\bvector\b/i.test(metadata.title)
+            ? metadata.title.replace(/\bvector\b/i, `${extUpper} Vector`)
+            : `${metadata.title} ${extUpper} Vector`;
+        } else {
+          metadata.title = `${metadata.title} ${extUpper}`;
+        }
       }
+    } else if (assetType === 'Vector' && !/\bvector\b/i.test(metadata.title)) {
+      metadata.title = `${metadata.title} Vector`;
     }
-  } else if (assetType === 'Vector' && !/\bvector\b/i.test(metadata.title)) {
-    metadata.title = `${metadata.title} Vector`;
+  } else {
+    metadata.title = metadata.title
+      .replace(/(?:,\s*|\s+)(?:(?:EPS|AI|SVG|PDF)\s+Vector|JPG|JPEG|PNG|PSD|EPS|AI|SVG|PDF|WEBP|MP4)$/i, '')
+      .trim();
   }
 
   // Filter duplicates and negative keywords

@@ -22,7 +22,8 @@ import {
   Cpu,
   Eye,
   EyeOff,
-  Globe
+  Globe,
+  HardDrive
 } from 'lucide-react';
 import { useDropzone } from 'react-dropzone';
 import Papa from 'papaparse';
@@ -37,6 +38,7 @@ import AuthScreen from './components/AuthScreen';
 import AdminPanel from './components/AdminPanel';
 import FreepikConverter from './components/FreepikConverter';
 import BgStudio from './components/BgStudio';
+import FileSizeStudio from './components/FileSizeStudio';
 import HomePage from './components/HomePage';
 import AboutPage from './components/AboutPage';
 
@@ -48,9 +50,10 @@ export default function App() {
   const [images, setImages] = useState<ImageMetadata[]>([]);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
-  const [activeTab, setActiveTab] = useState<'home' | 'about' | 'metadata' | 'studio' | 'techbg' | 'settings' | 'admin'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'about' | 'metadata' | 'studio' | 'techbg' | 'filesize' | 'settings' | 'admin'>('home');
   const [studioMounted, setStudioMounted] = useState(false);
   const [techBgMounted, setTechBgMounted] = useState(false);
+  const [fileSizeMounted, setFileSizeMounted] = useState(false);
   const [studioSessionKey, setStudioSessionKey] = useState(0);
   const [isProcessingAll, setIsProcessingAll] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ total: number; completed: number; currentName: string; isRateLimited: boolean } | null>(null);
@@ -70,6 +73,7 @@ export default function App() {
       suffix: '',
       negativeKeywords: '',
       transparentBackground: false,
+      includeFormatInTitle: false,
       apiKeys: [],
       activeKeyId: null,
       batchSpeed: 'safe'
@@ -84,6 +88,7 @@ export default function App() {
       apiKeys: validKeys,
       activeKeyId: validKeys.some((k: any) => k.id === raw.activeKeyId) ? raw.activeKeyId : (validKeys[0]?.id || null),
       transparentBackground: Boolean(raw.transparentBackground),
+      includeFormatInTitle: Boolean(raw.includeFormatInTitle),
       batchSpeed: raw.batchSpeed === 'turbo' ? 'turbo' : 'safe'
     };
   };
@@ -202,6 +207,7 @@ export default function App() {
   useEffect(() => {
     if (activeTab === 'studio') setStudioMounted(true);
     if (activeTab === 'techbg') setTechBgMounted(true);
+    if (activeTab === 'filesize') setFileSizeMounted(true);
   }, [activeTab]);
 
   const confirmResetSession = () => {
@@ -211,6 +217,7 @@ export default function App() {
     setActiveTab('metadata');
     setStudioMounted(false);
     setTechBgMounted(false);
+    setFileSizeMounted(false);
     setStudioSessionKey(k => k + 1);
     const guestUid = 'guest_' + Math.random().toString(36).substring(2, 11);
     const guestUser = {
@@ -497,10 +504,10 @@ export default function App() {
 
       let base64 = '';
       if (image.preview) {
-        base64 = await compressToDataUrl(image.preview, 256, 256, 0.55);
+        base64 = await compressToDataUrl(image.preview, 224, 224, 0.5);
       }
       if ((!base64 || !/^data:image\/(jpeg|png|webp);base64,/i.test(base64)) && image.file) {
-        base64 = await compressToDataUrl(image.file, 256, 256, 0.55);
+        base64 = await compressToDataUrl(image.file, 224, 224, 0.5);
       }
 
       if (!base64 || !/^data:image\/(jpeg|png|webp);base64,/i.test(base64)) {
@@ -525,7 +532,7 @@ export default function App() {
       };
 
       let data;
-      const backoffDelaysMs = [1200, 2600, 4500];
+      const backoffDelaysMs = [500, 1200, 2200];
       for (let attempt = 0; attempt <= backoffDelaysMs.length; attempt++) {
         try {
           data = await generateMetadataService(base64, settingsRef.current, activeKey, image.type, fileExt, handleAutoSwitch);
@@ -602,9 +609,9 @@ export default function App() {
     const healthyStartKeys = getHealthyApiKeys(validKeys);
     const keyCapacity = Math.max(1, healthyStartKeys.length);
     const isSafe = settingsRef.current.batchSpeed !== 'turbo';
-    // Balance concurrency per healthy key so single keys don't instantly trip burst 503/RPM limits while multi-key setups scale fast
-    const CONCURRENCY = isSafe ? Math.max(2, Math.min(4, keyCapacity * 2)) : Math.max(3, Math.min(8, keyCapacity * 3));
-    const DELAY_MS = isSafe ? (keyCapacity > 1 ? 60 : 200) : 0;
+    // Fast concurrent processing per healthy key while avoiding unnecessary artificial pauses
+    const CONCURRENCY = isSafe ? Math.max(3, Math.min(6, keyCapacity * 3)) : Math.max(4, Math.min(10, keyCapacity * 4));
+    const DELAY_MS = isSafe ? (keyCapacity > 1 ? 0 : 40) : 0;
 
     let completedCount = 0;
     let keyCursor = 0;
@@ -638,14 +645,14 @@ export default function App() {
           setImages(prev => prev.map(item => item.id === img.id ? { ...item, status: 'idle', error: undefined } : item));
           queue.push(img);
           setBatchProgress(p => p ? { ...p, isRateLimited: true } : null);
-          await new Promise(r => setTimeout(r, 1800));
+          await new Promise(r => setTimeout(r, 900));
           setBatchProgress(p => p ? { ...p, isRateLimited: false } : null);
           continue;
         }
 
         if (outcome.rateLimited) {
           setBatchProgress(p => p ? { ...p, isRateLimited: true } : null);
-          await new Promise(r => setTimeout(r, 1000));
+          await new Promise(r => setTimeout(r, 500));
           setBatchProgress(p => p ? { ...p, isRateLimited: false } : null);
         }
 
@@ -778,8 +785,9 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key === '1') setActiveTab('metadata');
       if ((e.ctrlKey || e.metaKey) && e.key === '2') setActiveTab('studio');
       if ((e.ctrlKey || e.metaKey) && e.key === '3') setActiveTab('techbg');
-      if ((e.ctrlKey || e.metaKey) && e.key === '4') setActiveTab('settings');
-      if ((e.ctrlKey || e.metaKey) && e.key === '5' && isAdminRef.current) setActiveTab('admin');
+      if ((e.ctrlKey || e.metaKey) && e.key === '4') setActiveTab('filesize');
+      if ((e.ctrlKey || e.metaKey) && e.key === '5') setActiveTab('settings');
+      if ((e.ctrlKey || e.metaKey) && e.key === '6' && isAdminRef.current) setActiveTab('admin');
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -946,10 +954,17 @@ export default function App() {
                 onClick={() => setActiveTab('techbg')} 
               />
               <SidebarItem 
+                active={activeTab === 'filesize'} 
+                icon={<HardDrive className="w-4 h-4 text-indigo-600" />} 
+                label="File Size Expander" 
+                shortcut="^4"
+                onClick={() => setActiveTab('filesize')} 
+              />
+              <SidebarItem 
                 active={activeTab === 'settings'} 
                 icon={<Settings className="w-4 h-4" />} 
                 label="AI Configuration" 
-                shortcut="^4"
+                shortcut="^5"
                 onClick={() => setActiveTab('settings')} 
               />
               {userProfile?.role === 'admin' && (
@@ -957,7 +972,7 @@ export default function App() {
                   active={activeTab === 'admin'} 
                   icon={<Shield className="w-4 h-4 text-indigo-600" />} 
                   label="Admin Dashboard" 
-                  shortcut="^5"
+                  shortcut="^6"
                   onClick={() => setActiveTab('admin')} 
                 />
               )}
@@ -1050,6 +1065,24 @@ export default function App() {
                     </span>
                     <span className="text-[9px] text-slate-500 block mt-0.5 leading-snug">
                       Adds &ldquo;transparent&rdquo; to title, removes &ldquo;white background&rdquo; &amp; adds PNG/transparent keywords
+                    </span>
+                  </div>
+                </label>
+
+                {/* Include File Format in Title Toggle */}
+                <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-indigo-300 transition-colors cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.includeFormatInTitle)}
+                    onChange={(e) => setSettings(s => ({ ...s, includeFormatInTitle: e.target.checked }))}
+                    className="mt-0.5 w-3.5 h-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer accent-indigo-600 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-bold text-slate-800 block leading-tight">
+                      Include File Format in Title
+                    </span>
+                    <span className="text-[9px] text-slate-500 block mt-0.5 leading-snug">
+                      Adds file format (e.g. EPS Vector, PSD, PNG, JPG) to title when checked
                     </span>
                   </div>
                 </label>
@@ -1365,6 +1398,12 @@ export default function App() {
                     undefined
                   }
                 />
+              </div>
+            )}
+
+            {(activeTab === 'filesize' || fileSizeMounted) && (
+              <div key={`filesize-${studioSessionKey}`} className={activeTab === 'filesize' ? 'block' : 'hidden'}>
+                <FileSizeStudio />
               </div>
             )}
 

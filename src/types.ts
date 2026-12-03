@@ -17,6 +17,7 @@ export interface GenerationSettings {
   suffix: string;
   negativeKeywords: string;
   transparentBackground?: boolean;
+  includeFormatInTitle?: boolean;
   apiKeys: ApiKeyEntry[];
   activeKeyId: string | null;
   batchSpeed?: 'safe' | 'turbo';

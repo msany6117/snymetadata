@@ -194,16 +194,21 @@ export function buildSeoPrompt(settings: any, assetType = "Photo", fileExtension
   const titleLength = settings?.titleLength || "20-200";
   const keywordCount = settings?.keywordCount || 30;
   const isTransparent = Boolean(settings?.transparentBackground);
+  const includeFormat = Boolean(settings?.includeFormatInTitle);
   const { extUpper, phrase } = getFormatLabel(fileExtension, assetType, isTransparent);
 
   return `Stock SEO strategist for ${platform}. Analyze image & return JSON: {"title","description","keywords"}.
-Context: Type=${assetType}, Format=${extUpper} (${phrase}), TitleLen=${titleLength} chars, Keywords=${keywordCount} exact, Transparent=${isTransparent ? "MANDATORY" : "AUTO"}.
-Title rules: Front-load top commercial subject in first 50 chars; include ${extUpper}/${phrase}; ${
+Context: Type=${assetType},${includeFormat ? ` Format=${extUpper} (${phrase}),` : ""} TitleLen=${titleLength} chars, Keywords=${keywordCount} exact, Transparent=${isTransparent ? "MANDATORY" : "AUTO"}.
+Title rules: Front-load top commercial subject AND explicitly name what the item/design is (e.g., Poster, Flyer, Banner, Brochure, Social Media Post, Business Card, Logo, Background, Infographic, Mockup, Invitation, Icon, Label, Illustration, or Photo) in the title; ${
+    includeFormat
+      ? `include ${extUpper}/${phrase};`
+      : `do NOT include file format or extension names (${extUpper}, JPG, PNG, PSD, EPS, AI, SVG, PDF, WEBP, MP4) in the title;`
+  } ${
     isTransparent
       ? 'MUST include "transparent" or "isolated on transparent background", NEVER mention "white background".'
       : 'Note "transparent background" if transparent, or "white background" only if solid white.'
   }${settings?.prefix ? ` Start with "${settings.prefix}".` : ""}${settings?.suffix ? ` End with "${settings.suffix}".` : ""}
-Keyword rules: Top 10 highest-volume subject/style terms first, then buyer use-cases, mood, format (${extUpper.toLowerCase()}, ${assetType.toLowerCase()}).${
+Keyword rules: Top 10 highest-volume subject/style terms & asset type (e.g. poster, banner, flyer) first, then buyer use-cases, mood, format (${extUpper.toLowerCase()}, ${assetType.toLowerCase()}).${
     isTransparent
       ? ' Include "transparent","transparent background","png","isolated","cutout","no background"; exclude white background.'
       : ""
@@ -272,19 +277,25 @@ export function sanitizeTransparentAndFormat(
     }
   }
 
-  if (extUpper && extUpper !== "PHOTO" && extUpper !== "ILLUSTRATION" && extUpper !== "VIDEO") {
-    const extRegex = new RegExp(`\\b${extUpper}\\b`, "i");
-    if (!extRegex.test(title)) {
-      if (extUpper === "EPS" || extUpper === "AI" || extUpper === "SVG") {
-        title = /\bvector\b/i.test(title)
-          ? title.replace(/\bvector\b/i, `${extUpper} Vector`)
-          : `${title} ${extUpper} Vector`;
-      } else {
-        title = `${title} ${extUpper}`;
+  if (Boolean(settings?.includeFormatInTitle)) {
+    if (extUpper && extUpper !== "PHOTO" && extUpper !== "ILLUSTRATION" && extUpper !== "VIDEO") {
+      const extRegex = new RegExp(`\\b${extUpper}\\b`, "i");
+      if (!extRegex.test(title)) {
+        if (extUpper === "EPS" || extUpper === "AI" || extUpper === "SVG") {
+          title = /\bvector\b/i.test(title)
+            ? title.replace(/\bvector\b/i, `${extUpper} Vector`)
+            : `${title} ${extUpper} Vector`;
+        } else {
+          title = `${title} ${extUpper}`;
+        }
       }
+    } else if (assetType === "Vector" && !/\bvector\b/i.test(title)) {
+      title = `${title} Vector`;
     }
-  } else if (assetType === "Vector" && !/\bvector\b/i.test(title)) {
-    title = `${title} Vector`;
+  } else {
+    title = title
+      .replace(/(?:,\s*|\s+)(?:(?:EPS|AI|SVG|PDF)\s+Vector|JPG|JPEG|PNG|PSD|EPS|AI|SVG|PDF|WEBP|MP4)$/i, "")
+      .trim();
   }
 
   const seen = new Set<string>();
@@ -386,6 +397,8 @@ export async function generateGeminiMetadataWithRecovery(params: {
         ],
       },
       config: {
+        temperature: 0.2,
+        maxOutputTokens: 2048,
         thinkingConfig: { thinkingLevel },
         abortSignal: AbortSignal.timeout(Math.max(1500, timeoutMs)),
         responseMimeType: "application/json",
@@ -394,7 +407,7 @@ export async function generateGeminiMetadataWithRecovery(params: {
           properties: {
             title: {
               type: Type.STRING,
-              description: "High-ranking SEO stock title optimized for downloads.",
+              description: "High-ranking SEO stock title that clearly names the subject and what the asset/design is (e.g., poster, flyer, banner, brochure, background, logo, card, mockup, illustration, photo).",
             },
             description: {
               type: Type.STRING,
@@ -411,20 +424,19 @@ export async function generateGeminiMetadataWithRecovery(params: {
       },
     });
 
-  // Primary lightweight model (MINIMAL thinking, zero token waste).
-  // Switch to Hydrogen / retry briefly ONLY on 503/timeout — NEVER retry 429/401/403 on the same key.
+  // gemini-3.1-flash-lite supports MINIMAL thinking; gemini-4-hydrogen requires LOW thinking.
   const stages: Array<{ model: string; thinking: ThinkingLevel; maxTimeoutMs: number; delayBeforeMs: number }> =
     isServerless
       ? [
-          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 4400, delayBeforeMs: 0 },
-          { model: "gemini-4-hydrogen", thinking: ThinkingLevel.LOW, maxTimeoutMs: 4200, delayBeforeMs: 0 },
-          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 4000, delayBeforeMs: 700 },
+          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 4200, delayBeforeMs: 0 },
+          { model: "gemini-4-hydrogen", thinking: ThinkingLevel.LOW, maxTimeoutMs: 4400, delayBeforeMs: 0 },
+          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 3800, delayBeforeMs: 400 },
         ]
       : [
-          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 5500, delayBeforeMs: 0 },
+          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 5000, delayBeforeMs: 0 },
           { model: "gemini-4-hydrogen", thinking: ThinkingLevel.LOW, maxTimeoutMs: 6500, delayBeforeMs: 0 },
-          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 5500, delayBeforeMs: 850 },
-          { model: "gemini-4-hydrogen", thinking: ThinkingLevel.LOW, maxTimeoutMs: 6000, delayBeforeMs: 1150 },
+          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 4800, delayBeforeMs: 500 },
+          { model: "gemini-4-hydrogen", thinking: ThinkingLevel.LOW, maxTimeoutMs: 6500, delayBeforeMs: 700 },
         ];
 
   let lastErr: any = null;
@@ -458,7 +470,15 @@ export async function generateGeminiMetadataWithRecovery(params: {
       return sanitizeTransparentAndFormat(parsed, settings || {}, assetType, fileExtension);
     } catch (err: any) {
       lastErr = err;
-      if (!isTransientBusyError(err)) {
+      const errMsg = String(err?.message || "").toLowerCase();
+      const isModelConfigFallback =
+        !isQuotaOrRateError(err) &&
+        !isAuthOrAccessError(err) &&
+        (errMsg.includes("thinking level") ||
+          errMsg.includes("not supported for this model") ||
+          errMsg.includes("not found") ||
+          Number(err?.status) === 404);
+      if (!isTransientBusyError(err) && !isModelConfigFallback) {
         // Immediate exit on 429 quota, 401/403 invalid key, or bad payload
         throw err;
       }
@@ -582,7 +602,8 @@ export async function generateGroqMetadataServer(params: {
       try {
         const bodyPayload: any = {
           model: modelName,
-          temperature: 0.4,
+          temperature: 0.2,
+          max_tokens: 1024,
           messages: [
             {
               role: "user",
