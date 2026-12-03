@@ -935,7 +935,6 @@ export default function App() {
                 active={activeTab === 'metadata'} 
                 icon={<Sparkles className="w-4 h-4 text-indigo-600" />} 
                 label="Metadata Generator" 
-                shortcut="^1"
                 count={images.length}
                 onClick={() => setActiveTab('metadata')} 
               />
@@ -943,28 +942,24 @@ export default function App() {
                 active={activeTab === 'studio'} 
                 icon={<Layers className="w-4 h-4 text-indigo-600" />} 
                 label="PSD & Vector Studio" 
-                shortcut="^2"
                 onClick={() => setActiveTab('studio')} 
               />
               <SidebarItem 
                 active={activeTab === 'techbg'} 
                 icon={<Cpu className="w-4 h-4 text-indigo-600" />} 
                 label="BG Studio" 
-                shortcut="^3"
                 onClick={() => setActiveTab('techbg')} 
               />
               <SidebarItem 
                 active={activeTab === 'filesize'} 
                 icon={<HardDrive className="w-4 h-4 text-indigo-600" />} 
                 label="File Size Expander" 
-                shortcut="^4"
                 onClick={() => setActiveTab('filesize')} 
               />
               <SidebarItem 
                 active={activeTab === 'settings'} 
                 icon={<Settings className="w-4 h-4" />} 
                 label="AI Configuration" 
-                shortcut="^5"
                 onClick={() => setActiveTab('settings')} 
               />
               {userProfile?.role === 'admin' && (
@@ -972,7 +967,6 @@ export default function App() {
                   active={activeTab === 'admin'} 
                   icon={<Shield className="w-4 h-4 text-indigo-600" />} 
                   label="Admin Dashboard" 
-                  shortcut="^6"
                   onClick={() => setActiveTab('admin')} 
                 />
               )}
@@ -1635,7 +1629,7 @@ export default function App() {
   );
 }
 
-function SidebarItem({ active, icon, label, count, shortcut, onClick }: { active: boolean, icon: ReactNode, label: string, count?: number, shortcut?: string, onClick: () => void }) {
+function SidebarItem({ active, icon, label, count, onClick }: { active: boolean, icon: ReactNode, label: string, count?: number, onClick: () => void }) {
   return (
     <button 
       onClick={onClick}
@@ -1652,19 +1646,14 @@ function SidebarItem({ active, icon, label, count, shortcut, onClick }: { active
         </div>
         <span className="tracking-tight">{label}</span>
       </div>
-      <div className="flex items-center gap-1.5">
-        {count !== undefined && count > 0 && (
-          <span className={cn(
-            "text-[9px] px-1.5 py-0.5 rounded-md font-mono font-bold",
-            active ? "bg-indigo-200/80 text-indigo-900" : "bg-slate-200/80 text-slate-600"
-          )}>
-            {count}
-          </span>
-        )}
-        {shortcut && (
-          <span className="text-[9px] font-mono text-slate-400 opacity-60 group-hover:opacity-100 transition-opacity font-semibold">{shortcut}</span>
-        )}
-      </div>
+      {count !== undefined && count > 0 && (
+        <span className={cn(
+          "text-[9px] px-1.5 py-0.5 rounded-md font-mono font-bold",
+          active ? "bg-indigo-200/80 text-indigo-900" : "bg-slate-200/80 text-slate-600"
+        )}>
+          {count}
+        </span>
+      )}
     </button>
   );
 }
