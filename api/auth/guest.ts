@@ -1,15 +1,28 @@
 import crypto from "crypto";
-import { applyCors } from "../_geminiShared.js";
 
 export default async function handler(req: any, res: any) {
-  if (applyCors(req, res)) return;
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  if (req.method === "OPTIONS") {
+    return res.status(204).end();
+  }
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed. Use POST." });
   }
 
+  let body = req.body;
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      body = {};
+    }
+  }
+
   const requestedUid =
-    typeof req.body?.uid === "string" && /^guest_[a-z0-9_-]{4,32}$/i.test(req.body.uid)
-      ? req.body.uid
+    typeof body?.uid === "string" && /^guest_[a-z0-9_-]{4,32}$/i.test(body.uid)
+      ? body.uid
       : `guest_${crypto.randomBytes(5).toString("hex")}`;
 
   const user = {

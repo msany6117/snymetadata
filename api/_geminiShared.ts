@@ -1,15 +1,26 @@
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
+const aiClientCache = new Map<string, GoogleGenAI>();
+
 export function getAiClient(customKey?: string) {
   const trimmed = typeof customKey === "string" ? customKey.trim() : "";
-  return new GoogleGenAI({
-    apiKey: trimmed || process.env.GEMINI_API_KEY || "",
+  const effectiveKey = trimmed || process.env.GEMINI_API_KEY || "";
+  if (effectiveKey && aiClientCache.has(effectiveKey)) {
+    return aiClientCache.get(effectiveKey)!;
+  }
+  const client = new GoogleGenAI({
+    apiKey: effectiveKey,
     httpOptions: {
       headers: {
         "User-Agent": "aistudio-build",
       },
     },
   });
+  if (effectiveKey) {
+    if (aiClientCache.size > 64) aiClientCache.clear();
+    aiClientCache.set(effectiveKey, client);
+  }
+  return client;
 }
 
 export function safeParseJsonObject(rawText: string): any {
@@ -197,22 +208,25 @@ export function buildSeoPrompt(settings: any, assetType = "Photo", fileExtension
   const includeFormat = Boolean(settings?.includeFormatInTitle);
   const { extUpper, phrase } = getFormatLabel(fileExtension, assetType, isTransparent);
 
-  return `Stock SEO strategist for ${platform}. Analyze image & return JSON: {"title","description","keywords"}.
-Context: Type=${assetType},${includeFormat ? ` Format=${extUpper} (${phrase}),` : ""} TitleLen=${titleLength} chars, Keywords=${keywordCount} exact, Transparent=${isTransparent ? "MANDATORY" : "AUTO"}.
-Title rules: Front-load top commercial subject AND explicitly name what the item/design is (e.g., Poster, Flyer, Banner, Brochure, Social Media Post, Business Card, Logo, Background, Infographic, Mockup, Invitation, Icon, Label, Illustration, or Photo) in the title; ${
-    includeFormat
-      ? `include ${extUpper}/${phrase};`
-      : `do NOT include file format or extension names (${extUpper}, JPG, PNG, PSD, EPS, AI, SVG, PDF, WEBP, MP4) in the title;`
+  const targetLen =
+    titleLength === "20-50"
+      ? "38-50 chars"
+      : titleLength === "20-100"
+        ? "70-100 chars"
+        : "100-170 chars (min 85)";
+
+  return `${platform} stock SEO JSON {"title","description","keywords"}.
+Context: Type=${assetType},${includeFormat ? ` Format=${extUpper}(${phrase}),` : ""} Title=${targetLen}, Tags=${keywordCount} exact, Transparent=${isTransparent ? "YES" : "AUTO"}.
+Title: [Style: Modern/Minimalist/Flat/3D/Corporate/Geometric] + [Theme/Purpose] + [Asset Type: Poster/Flyer/Banner/Brochure/Social Media Post/Vector Illustration/Icon Set/Pattern/Abstract Background/3D Illustration/Logo/Mockup/Cutout/Photo]. Do NOT copy inner text or list colors. ${
+    includeFormat ? `Include ${extUpper}.` : `No file extensions (${extUpper}/JPG/PNG/EPS/AI/SVG/PSD/PDF).`
   } ${
     isTransparent
-      ? 'MUST include "transparent" or "isolated on transparent background", NEVER mention "white background".'
-      : 'Note "transparent background" if transparent, or "white background" only if solid white.'
-  }${settings?.prefix ? ` Start with "${settings.prefix}".` : ""}${settings?.suffix ? ` End with "${settings.suffix}".` : ""}
-Keyword rules: Top 10 highest-volume subject/style terms & asset type (e.g. poster, banner, flyer) first, then buyer use-cases, mood, format (${extUpper.toLowerCase()}, ${assetType.toLowerCase()}).${
-    isTransparent
-      ? ' Include "transparent","transparent background","png","isolated","cutout","no background"; exclude white background.'
-      : ""
-  } No duplicates, weak fillers, or: ${settings?.negativeKeywords || "None"}.`;
+      ? 'Include "isolated on transparent background"; forbid "white background".'
+      : 'Note "transparent background" only if transparent.'
+  }${settings?.prefix ? ` Start:"${settings.prefix}".` : ""}${settings?.suffix ? ` End:"${settings.suffix}".` : ""}
+Tags: High-volume buyer terms first (Asset Type, Theme/Purpose, Style, Use-Cases, ${extUpper.toLowerCase()}, ${assetType.toLowerCase()}).${
+    isTransparent ? ' Must include "transparent","transparent background","png","isolated","cutout","no background".' : ""
+  } No duplicates/fillers${settings?.negativeKeywords ? `/banned:${settings.negativeKeywords}` : ""}.`;
 }
 
 export function sanitizeTransparentAndFormat(
@@ -355,6 +369,8 @@ export function parseImageDataPayload(base64Image: string): { mimeType: string; 
   return { mimeType, data };
 }
 
+const liteUnavailableKeysCache = new Map<string, number>();
+
 export async function generateGeminiMetadataWithRecovery(params: {
   apiKey: string;
   data: string;
@@ -379,11 +395,41 @@ export async function generateGeminiMetadataWithRecovery(params: {
   } = params;
 
   const ai = getAiClient(apiKey);
-  const totalBudgetMs = isServerless ? 8900 : 17500;
+  const totalBudgetMs = isServerless ? 9000 : 16500;
   const requestDeadline = Date.now() + totalBudgetMs;
 
-  const runGeminiCall = (model: string, thinkingLevel: ThinkingLevel, timeoutMs: number) =>
-    ai.models.generateContent({
+  const runGeminiCall = (model: string, thinkingLevel: ThinkingLevel, timeoutMs: number) => {
+    const isHydrogen = model === "gemini-4-hydrogen";
+    const config: any = {
+      maxOutputTokens: isHydrogen ? 1536 : 768,
+      thinkingConfig: { thinkingLevel },
+      abortSignal: AbortSignal.timeout(Math.max(1500, timeoutMs)),
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          title: {
+            type: Type.STRING,
+            description: "Commercial stock title: Style + Subject/Theme + Asset Type.",
+          },
+          description: {
+            type: Type.STRING,
+            description: "Concise commercial stock description and use-cases.",
+          },
+          keywords: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: `${keywordCount} commercial stock keywords.`,
+          },
+        },
+        required: ["title", "description", "keywords"],
+      },
+    };
+    if (!isHydrogen) {
+      config.temperature = 0.2;
+    }
+
+    return ai.models.generateContent({
       model,
       contents: {
         parts: [
@@ -396,64 +442,74 @@ export async function generateGeminiMetadataWithRecovery(params: {
           },
         ],
       },
-      config: {
-        temperature: 0.2,
-        maxOutputTokens: 2048,
-        thinkingConfig: { thinkingLevel },
-        abortSignal: AbortSignal.timeout(Math.max(1500, timeoutMs)),
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: {
-              type: Type.STRING,
-              description: "High-ranking SEO stock title that clearly names the subject and what the asset/design is (e.g., poster, flyer, banner, brochure, background, logo, card, mockup, illustration, photo).",
-            },
-            description: {
-              type: Type.STRING,
-              description: "A clear semantic description for stock search indexing.",
-            },
-            keywords: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: `A flat array of exactly ${keywordCount} keywords ordered by search relevance.`,
-            },
-          },
-          required: ["title", "description", "keywords"],
-        },
-      },
+      config,
     });
+  };
 
-  // gemini-3.1-flash-lite supports MINIMAL thinking; gemini-4-hydrogen requires LOW thinking.
-  const stages: Array<{ model: string; thinking: ThinkingLevel; maxTimeoutMs: number; delayBeforeMs: number }> =
-    isServerless
+  const preferredGeminiModel =
+    settings?.geminiModel === "gemini-4-hydrogen" ? "gemini-4-hydrogen" : "gemini-3.1-flash-lite";
+
+  const liteMarkedUnavailable =
+    Boolean(apiKey) && (liteUnavailableKeysCache.get(apiKey) || 0) > Date.now();
+
+  const stages: Array<{
+    model: string;
+    thinking: ThinkingLevel;
+    maxTimeoutMs: number;
+    delayBeforeMs: number;
+    onlyOnModelMissing?: boolean;
+  }> =
+    preferredGeminiModel === "gemini-4-hydrogen" || liteMarkedUnavailable
       ? [
-          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 4200, delayBeforeMs: 0 },
-          { model: "gemini-4-hydrogen", thinking: ThinkingLevel.LOW, maxTimeoutMs: 4400, delayBeforeMs: 0 },
-          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 3800, delayBeforeMs: 400 },
+          {
+            model: "gemini-4-hydrogen",
+            thinking: ThinkingLevel.LOW,
+            maxTimeoutMs: isServerless ? 9500 : 12000,
+            delayBeforeMs: 0,
+          },
+          {
+            model: "gemini-3.1-flash-lite",
+            thinking: ThinkingLevel.MINIMAL,
+            maxTimeoutMs: isServerless ? 8500 : 10000,
+            delayBeforeMs: 0,
+            onlyOnModelMissing: true,
+          },
         ]
       : [
-          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 5000, delayBeforeMs: 0 },
-          { model: "gemini-4-hydrogen", thinking: ThinkingLevel.LOW, maxTimeoutMs: 6500, delayBeforeMs: 0 },
-          { model: "gemini-3.1-flash-lite", thinking: ThinkingLevel.MINIMAL, maxTimeoutMs: 4800, delayBeforeMs: 500 },
-          { model: "gemini-4-hydrogen", thinking: ThinkingLevel.LOW, maxTimeoutMs: 6500, delayBeforeMs: 700 },
+          {
+            model: "gemini-3.1-flash-lite",
+            thinking: ThinkingLevel.MINIMAL,
+            maxTimeoutMs: isServerless ? 9500 : 11500,
+            delayBeforeMs: 0,
+          },
+          {
+            model: "gemini-4-hydrogen",
+            thinking: ThinkingLevel.LOW,
+            maxTimeoutMs: isServerless ? 8500 : 10000,
+            delayBeforeMs: 0,
+            onlyOnModelMissing: true,
+          },
         ];
 
   let lastErr: any = null;
+  let modelNotFound = false;
 
   for (let idx = 0; idx < stages.length; idx++) {
     const stage = stages[idx];
+    if (stage.onlyOnModelMissing && !modelNotFound) {
+      continue;
+    }
+
     if (stage.delayBeforeMs > 0) {
-      const jitter = Math.floor(Math.random() * 200);
-      const waitMs = stage.delayBeforeMs + jitter;
-      if (requestDeadline - Date.now() <= waitMs + 1800) {
+      const waitMs = stage.delayBeforeMs + Math.floor(Math.random() * 120);
+      if (requestDeadline - Date.now() <= waitMs + 1600) {
         break;
       }
       await new Promise((r) => setTimeout(r, waitMs));
     }
 
     const remaining = requestDeadline - Date.now();
-    if (remaining < 1700) {
+    if (remaining < 1600) {
       break;
     }
 
@@ -471,15 +527,32 @@ export async function generateGeminiMetadataWithRecovery(params: {
     } catch (err: any) {
       lastErr = err;
       const errMsg = String(err?.message || "").toLowerCase();
-      const isModelConfigFallback =
+      const isModelNotFound =
         !isQuotaOrRateError(err) &&
         !isAuthOrAccessError(err) &&
-        (errMsg.includes("thinking level") ||
-          errMsg.includes("not supported for this model") ||
+        (Number(err?.status) === 404 ||
           errMsg.includes("not found") ||
-          Number(err?.status) === 404);
-      if (!isTransientBusyError(err) && !isModelConfigFallback) {
-        // Immediate exit on 429 quota, 401/403 invalid key, or bad payload
+          errMsg.includes("not supported for this model") ||
+          errMsg.includes("thinking level"));
+      const isZeroModelQuota =
+        isQuotaOrRateError(err) && /limit:\s*0\b/i.test(String(err?.message || ""));
+
+      if ((isModelNotFound || isZeroModelQuota) && stage.model === "gemini-3.1-flash-lite") {
+        modelNotFound = true;
+        if (apiKey) {
+          if (liteUnavailableKeysCache.size > 64) liteUnavailableKeysCache.clear();
+          liteUnavailableKeysCache.set(apiKey, Date.now() + 5 * 60 * 1000);
+        }
+        continue;
+      }
+
+      if (isModelNotFound) {
+        modelNotFound = true;
+        continue;
+      }
+
+      if (!isTransientBusyError(err)) {
+        // Immediate exit on 429 quota, 401/403 invalid key, or bad payload (no retry multiplication)
         throw err;
       }
     }
@@ -490,19 +563,37 @@ export async function generateGeminiMetadataWithRecovery(params: {
 
 const serverGroqModelsCache = new Map<string, { models: string[]; expiresAt: number }>();
 
-async function discoverGroqVisionModels(apiKey: string): Promise<string[]> {
+async function discoverGroqVisionModels(apiKey: string, preferredModel?: string): Promise<string[]> {
+  const normalizedPref =
+    typeof preferredModel === "string" && preferredModel.trim() && preferredModel !== "auto"
+      ? preferredModel.trim()
+      : "";
+
+  const applyPreference = (models: string[]) => {
+    if (!normalizedPref) return models;
+    if (models.includes(normalizedPref)) {
+      return [normalizedPref, ...models.filter((m) => m !== normalizedPref)];
+    }
+    return [normalizedPref, ...models];
+  };
+
   const cached = serverGroqModelsCache.get(apiKey);
   if (cached && Date.now() < cached.expiresAt && cached.models.length > 0) {
-    return cached.models;
+    return applyPreference(cached.models);
   }
 
+  // Prioritize high-token-limit Llama 4 Scout & Maverick first (avoiding 7K ITPM Qwen cap unless needed or explicitly chosen)
   const preferredOrder = [
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
     "qwen/qwen3.8-27b",
     "meta-models/muse-spark-open",
-    "meta-llama/llama-4-maverick-17b-128e-instruct",
-    "meta-llama/llama-4-scout-17b-16e-instruct",
   ];
-  const fallbackDefaults = ["qwen/qwen3.8-27b", "meta-models/muse-spark-open"];
+  const fallbackDefaults = [
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "qwen/qwen3.8-27b",
+  ];
 
   let res: Response | null = null;
   try {
@@ -514,7 +605,7 @@ async function discoverGroqVisionModels(apiKey: string): Promise<string[]> {
       signal: AbortSignal.timeout(3500),
     });
   } catch {
-    return fallbackDefaults;
+    return applyPreference(fallbackDefaults);
   }
 
   if (res.status === 401 || res.status === 403) {
@@ -525,7 +616,7 @@ async function discoverGroqVisionModels(apiKey: string): Promise<string[]> {
   }
 
   if (!res.ok) {
-    return fallbackDefaults;
+    return applyPreference(fallbackDefaults);
   }
 
   const payload = await res.json().catch(() => null);
@@ -534,7 +625,7 @@ async function discoverGroqVisionModels(apiKey: string): Promise<string[]> {
     : [];
 
   if (allIds.length === 0) {
-    return fallbackDefaults;
+    return applyPreference(fallbackDefaults);
   }
 
   const excluded = /whisper|playai|tts|guard|safeguard|embed|orpheus|allam|compound/i;
@@ -547,7 +638,7 @@ async function discoverGroqVisionModels(apiKey: string): Promise<string[]> {
   if (visionCandidates.length === 0) {
     throw Object.assign(
       new Error(
-        "Groq key has no vision-capable model (such as qwen/qwen3.8-27b) enabled in Groq Console -> Model Permissions. Enable a vision model in Groq Console or use a Gemini API key."
+        "Groq key has no vision-capable model (such as Llama 4 Scout or Qwen 3.8) enabled in Groq Console -> Model Permissions. Enable a vision model in Groq Console or use a Gemini API key."
       ),
       { status: 403 }
     );
@@ -563,7 +654,7 @@ async function discoverGroqVisionModels(apiKey: string): Promise<string[]> {
     expiresAt: Date.now() + 5 * 60 * 1000,
   });
 
-  return ordered;
+  return applyPreference(ordered);
 }
 
 export async function generateGroqMetadataServer(params: {
@@ -585,7 +676,7 @@ export async function generateGroqMetadataServer(params: {
     isServerless = false,
   } = params;
 
-  const candidateModels = await discoverGroqVisionModels(apiKey);
+  const candidateModels = await discoverGroqVisionModels(apiKey, settings?.groqModel);
   const deadline = Date.now() + (isServerless ? 8800 : 16000);
   let lastError: any = null;
 
@@ -603,7 +694,7 @@ export async function generateGroqMetadataServer(params: {
         const bodyPayload: any = {
           model: modelName,
           temperature: 0.2,
-          max_tokens: 1024,
+          max_tokens: 768,
           messages: [
             {
               role: "user",

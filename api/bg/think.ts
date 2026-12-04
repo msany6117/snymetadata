@@ -1,10 +1,56 @@
-import { ThinkingLevel, Type } from "@google/genai";
-import {
-  applyCors,
-  extractCleanUpstreamError,
-  getAiClient,
-  safeParseJsonObject,
-} from "../_geminiShared.js";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+
+const bgAiClientCache = new Map<string, GoogleGenAI>();
+function getAiClient(customKey?: string) {
+  const trimmed = typeof customKey === "string" ? customKey.trim() : "";
+  const effectiveKey = trimmed || process.env.GEMINI_API_KEY || "";
+  if (effectiveKey && bgAiClientCache.has(effectiveKey)) {
+    return bgAiClientCache.get(effectiveKey)!;
+  }
+  const client = new GoogleGenAI({
+    apiKey: effectiveKey,
+    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+  });
+  if (effectiveKey) {
+    if (bgAiClientCache.size > 64) bgAiClientCache.clear();
+    bgAiClientCache.set(effectiveKey, client);
+  }
+  return client;
+}
+
+function safeParseJsonObject(rawText: string): any {
+  const cleaned = rawText.trim().replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/```\s*$/, "").trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start !== -1 && end > start) return JSON.parse(cleaned.slice(start, end + 1));
+    throw new Error("AI response did not contain valid JSON.");
+  }
+}
+
+function extractCleanUpstreamError(err: any, fallbackMsg: string): string {
+  const raw = String(err?.message || fallbackMsg || "").trim();
+  if (raw.includes("429") || raw.includes("RESOURCE_EXHAUSTED")) {
+    return "Google Gemini API rate limit reached on your API key. Please wait a moment or add another key.";
+  }
+  if (raw.includes("API_KEY_INVALID") || raw.includes("API key not valid")) {
+    return "Gemini API key is invalid or unauthorized. Please check your key in AI Configuration.";
+  }
+  return raw || fallbackMsg;
+}
+
+function applyCors(req: any, res: any): boolean {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return true;
+  }
+  return false;
+}
 
 const FULL_BG_STYLE_CATALOG = `
 1. Technology, Digital & Cyber: "Circuit Board & Microchip Patterns", "Digital Networks & Connected Nodes", "Futuristic Grids & Perspective Horizons", "Data Flows & Particle Streams", "Wireframes & Holographic Layouts", "Cyber Security & Matrix Streams", "AI & Neural Topology"

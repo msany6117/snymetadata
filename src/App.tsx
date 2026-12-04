@@ -28,7 +28,7 @@ import {
 import { useDropzone } from 'react-dropzone';
 import Papa from 'papaparse';
 import { cn, compressToDataUrl } from './lib/utils';
-import { generateMetadata as generateMetadataService, getHealthyApiKeys } from './services/aiService';
+import { generateMetadata as generateMetadataService, getHealthyApiKeys, isApiKeyHealthy } from './services/aiService';
 import { loadVectorPreview } from './services/vectorService';
 import { loadPsdPreview } from './services/freepikService';
 import type { GenerationSettings, ImageMetadata, AssetType } from './types';
@@ -76,7 +76,9 @@ export default function App() {
       includeFormatInTitle: false,
       apiKeys: [],
       activeKeyId: null,
-      batchSpeed: 'safe'
+      batchSpeed: 'safe',
+      geminiModel: 'gemini-3.1-flash-lite',
+      groqModel: 'auto'
     };
     if (!raw || typeof raw !== 'object') return base;
     const validKeys = Array.isArray(raw.apiKeys) && !(raw.apiKeys.length > 0 && typeof raw.apiKeys[0] === 'string')
@@ -89,7 +91,9 @@ export default function App() {
       activeKeyId: validKeys.some((k: any) => k.id === raw.activeKeyId) ? raw.activeKeyId : (validKeys[0]?.id || null),
       transparentBackground: Boolean(raw.transparentBackground),
       includeFormatInTitle: Boolean(raw.includeFormatInTitle),
-      batchSpeed: raw.batchSpeed === 'turbo' ? 'turbo' : 'safe'
+      batchSpeed: raw.batchSpeed === 'turbo' ? 'turbo' : 'safe',
+      geminiModel: raw.geminiModel === 'gemini-4-hydrogen' ? 'gemini-4-hydrogen' : 'gemini-3.1-flash-lite',
+      groqModel: typeof raw.groqModel === 'string' && raw.groqModel.trim() ? raw.groqModel : 'auto'
     };
   };
 
@@ -480,7 +484,7 @@ export default function App() {
   const generateMetadata = async (
     image: ImageMetadata,
     overrideKey?: GenerationSettings['apiKeys'][number] | null
-  ): Promise<{ rateLimited?: boolean }> => {
+  ): Promise<{ completed?: boolean; retryable?: boolean; rateLimited?: boolean; retryAfterMs?: number; isDailyQuota?: boolean }> => {
     if (!image.preview && (image.type === 'Vector' || image.type === 'Video' || image.type === 'PSD')) {
       const updatedImg = { 
         ...image, 
@@ -488,7 +492,7 @@ export default function App() {
         error: 'Reference image required (JPG/PNG with same filename)' 
       };
       setImages(prev => prev.map(img => img.id === image.id ? updatedImg : img));
-      return {};
+      return { completed: false, retryable: false };
     }
 
     setImages(prev => prev.map(img => 
@@ -504,10 +508,10 @@ export default function App() {
 
       let base64 = '';
       if (image.preview) {
-        base64 = await compressToDataUrl(image.preview, 224, 224, 0.5);
+        base64 = await compressToDataUrl(image.preview, 160, 160, 0.42);
       }
       if ((!base64 || !/^data:image\/(jpeg|png|webp);base64,/i.test(base64)) && image.file) {
-        base64 = await compressToDataUrl(image.file, 224, 224, 0.5);
+        base64 = await compressToDataUrl(image.file, 160, 160, 0.42);
       }
 
       if (!base64 || !/^data:image\/(jpeg|png|webp);base64,/i.test(base64)) {
@@ -524,7 +528,7 @@ export default function App() {
           setSettings(s => s.activeKeyId === switchedKey.id ? s : ({ ...s, activeKeyId: switchedKey.id }));
           setAutoSwitchNotice(`API key auto-switched to "${label}" (${switchedKey.provider})`);
         } else if (!shouldPersist) {
-          setAutoSwitchNotice(`Temporarily routed through backup key "${label}" (${switchedKey.provider}) while primary server is busy`);
+          setAutoSwitchNotice(`Switched to backup key "${label}" (${switchedKey.provider}) for smooth batch speed`);
         }
         setTimeout(() => {
           setAutoSwitchNotice(prev => (prev && prev.includes(label) ? null : prev));
@@ -532,38 +536,47 @@ export default function App() {
       };
 
       let data;
-      const backoffDelaysMs = [500, 1200, 2200];
-      for (let attempt = 0; attempt <= backoffDelaysMs.length; attempt++) {
+      const busyBackoffMs = [500];
+      for (let attempt = 0; attempt <= busyBackoffMs.length; attempt++) {
         try {
           data = await generateMetadataService(base64, settingsRef.current, activeKey, image.type, fileExt, handleAutoSwitch);
           break;
         } catch (err: any) {
           const msg = String(err?.message || '').toLowerCase();
+          const status = Number(err?.upstreamStatus || err?.status || 0);
+          const isRateLimit =
+            status === 429 ||
+            msg.includes('429') ||
+            msg.includes('quota') ||
+            msg.includes('rate');
           const isAuthPermanent =
+            status === 401 ||
+            status === 403 ||
             msg.includes('api key required') ||
             msg.includes('invalid') ||
+            msg.includes('key not valid') ||
             msg.includes('unauthorized') ||
-            msg.includes('no vision-capable model');
-          const isTransient =
+            msg.includes('permission_denied') ||
+            msg.includes('html instead of json') ||
+            msg.includes('api route not found') ||
+            msg.includes('no vision-capable model') ||
+            msg.includes('do not have access');
+          const isTransientBusy =
+            !isRateLimit &&
             !isAuthPermanent &&
-            (msg.includes('429') ||
-              msg.includes('quota') ||
-              msg.includes('rate') ||
+            (status === 503 ||
+              status === 504 ||
               msg.includes('503') ||
+              msg.includes('504') ||
               msg.includes('high demand') ||
               msg.includes('busy') ||
               msg.includes('unavailable') ||
               msg.includes('timed out') ||
-              msg.includes('html') ||
-              msg.includes('non-json') ||
+              msg.includes('aborted') ||
               msg.includes('failed to fetch') ||
-              msg.includes('reach the metadata server'));
-          if (isTransient && attempt < backoffDelaysMs.length) {
-            const retrySecMatch = msg.match(/retry\s+in\s+(\d+)\s*s/i);
-            const hintedMs = retrySecMatch ? Math.min(4500, Number(retrySecMatch[1]) * 1000) : 0;
-            const waitMs = Math.max(backoffDelaysMs[attempt], hintedMs);
-            const jitter = Math.floor(Math.random() * 300);
-            await new Promise(r => setTimeout(r, waitMs + jitter));
+              msg.includes('network'));
+          if (isTransientBusy && attempt < busyBackoffMs.length) {
+            await new Promise(r => setTimeout(r, busyBackoffMs[attempt] + Math.floor(Math.random() * 200)));
             continue;
           }
           throw err;
@@ -573,12 +586,35 @@ export default function App() {
       setImages(prev => prev.map(img => img.id === image.id ? {
         ...img,
         ...data,
-        status: 'completed' as const
+        status: 'completed' as const,
+        error: undefined
       } : img));
-      return {};
-    } catch (error) {
+      return { completed: true };
+    } catch (error: any) {
       const errorMsg = error instanceof Error ? error.message : 'Generation failed';
-      const isRateLimited = /429|quota|rate|503|high demand|busy|unavailable|timed out/i.test(errorMsg);
+      const lower = errorMsg.toLowerCase();
+      const status = Number(error?.upstreamStatus || error?.status || 0);
+      const isPermanent =
+        status === 401 ||
+        status === 403 ||
+        lower.includes('html instead of json') ||
+        lower.includes('api route not found') ||
+        lower.includes('html error page') ||
+        lower.includes('api key required') ||
+        lower.includes('invalid api key') ||
+        lower.includes('api_key_invalid') ||
+        lower.includes('key not valid') ||
+        lower.includes('unauthorized') ||
+        lower.includes('permission_denied') ||
+        lower.includes('no vision-capable model') ||
+        lower.includes('do not have access') ||
+        lower.includes('could not compress or prepare image') ||
+        lower.includes('svg image must be rasterized');
+      const isRateLimited =
+        status === 429 ||
+        /429|quota|rate|503|high demand|busy|unavailable|timed out|aborted/i.test(errorMsg);
+      const isDailyQuota = Boolean(error?.isDailyQuota) || /per[_\s-]*day|daily|requestsperday|limit:\s*0/i.test(errorMsg);
+      const retryAfterMs = Number(error?.retryAfterMs || 0) || undefined;
       if (!isRateLimited) {
         console.error('Generation Error:', error);
       }
@@ -587,89 +623,191 @@ export default function App() {
         status: 'error' as const,
         error: errorMsg
       } : img));
-      return { rateLimited: isRateLimited };
+      return {
+        completed: false,
+        retryable: !isPermanent,
+        rateLimited: isRateLimited,
+        retryAfterMs,
+        isDailyQuota
+      };
     }
   };
 
   const processBatch = async () => {
+    if (isProcessingAll) return;
     setIsProcessingAll(true);
-    const pending = imagesRef.current.filter(img => {
-      const isIdleOrError = img.status === 'idle' || img.status === 'error';
-      const needsPreview = (img.type === 'Vector' || img.type === 'Video' || img.type === 'PSD');
-      const hasPreview = !!img.preview;
-      return isIdleOrError && (!needsPreview || hasPreview);
-    });
 
-    if (pending.length === 0) {
-      setIsProcessingAll(false);
-      return;
-    }
+    try {
+      const pending = imagesRef.current.filter(img => {
+        const isActionable = img.status === 'idle' || img.status === 'error' || img.status === 'processing';
+        const needsPreview = (img.type === 'Vector' || img.type === 'Video' || img.type === 'PSD');
+        const hasPreview = !!img.preview;
+        return isActionable && (!needsPreview || hasPreview);
+      });
 
-    const validKeys = (settingsRef.current.apiKeys || []).filter(k => Boolean(k?.key?.trim()));
-    const healthyStartKeys = getHealthyApiKeys(validKeys);
-    const keyCapacity = Math.max(1, healthyStartKeys.length);
-    const isSafe = settingsRef.current.batchSpeed !== 'turbo';
-    // Fast concurrent processing per healthy key while avoiding unnecessary artificial pauses
-    const CONCURRENCY = isSafe ? Math.max(3, Math.min(6, keyCapacity * 3)) : Math.max(4, Math.min(10, keyCapacity * 4));
-    const DELAY_MS = isSafe ? (keyCapacity > 1 ? 0 : 40) : 0;
+      if (pending.length === 0) {
+        return;
+      }
 
-    let completedCount = 0;
-    let keyCursor = 0;
-    const requeueCounts = new Map<string, number>();
+      // Strict Batch-of-4 wave execution + controlled retry sweep (never hangs endlessly)
+      const BATCH_SIZE = 4;
+      const MAX_RETRY_ROUNDS = 5;
+      let settledCount = 0;
+      let keyCursor = 0;
+      let consecutiveZeroProgressRounds = 0;
+      let roundQueue = [...pending];
 
-    setBatchProgress({
-      total: pending.length,
-      completed: 0,
-      currentName: pending[0]?.fileName || pending[0]?.file?.name || 'Asset',
-      isRateLimited: false
-    });
+      setBatchProgress({
+        total: pending.length,
+        completed: 0,
+        currentName: pending[0]?.fileName || pending[0]?.file?.name || 'Asset',
+        isRateLimited: false
+      });
 
-    const queue = [...pending];
+      const waitWithCountdown = async (totalMs: number, prefixText: string) => {
+        const deadline = Date.now() + totalMs;
+        while (Date.now() < deadline) {
+          const secsLeft = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
+          setBatchProgress(p => p ? {
+            ...p,
+            isRateLimited: true,
+            currentName: `${prefixText} (${secsLeft}s)...`
+          } : null);
+          await new Promise(r => setTimeout(r, Math.min(1000, Math.max(100, deadline - Date.now()))));
+        }
+        setBatchProgress(p => p ? { ...p, isRateLimited: false } : null);
+      };
 
-    const worker = async () => {
-      while (queue.length > 0) {
-        const img = queue.shift();
-        if (!img) break;
-        const assetName = img.fileName || img.file?.name || 'Asset';
-        setBatchProgress(p => p ? { ...p, currentName: assetName } : null);
+      for (let round = 0; round <= MAX_RETRY_ROUNDS && roundQueue.length > 0; round++) {
+        const nextRoundQueue: ImageMetadata[] = [];
+        let roundCompletedCount = 0;
+        let roundHitRateLimit = false;
+        let roundMaxRetryMs = 0;
+        let roundAllDailyExhausted = false;
 
-        // Always rotate strictly across currently healthy keys so exhausted keys are skipped automatically
-        const latestValidKeys = (settingsRef.current.apiKeys || []).filter(k => Boolean(k?.key?.trim()));
-        const healthyNow = getHealthyApiKeys(latestValidKeys);
-        const preferredKey = healthyNow.length > 0 ? healthyNow[keyCursor++ % healthyNow.length] : null;
-        const outcome = await generateMetadata(img, preferredKey);
+        for (let i = 0; i < roundQueue.length; i += BATCH_SIZE) {
+          const wave = roundQueue.slice(i, i + BATCH_SIZE);
+          const waveLabel = wave[0]?.fileName || wave[0]?.file?.name || 'Asset';
+          setBatchProgress(p => p ? {
+            ...p,
+            currentName: wave.length > 1 ? `${waveLabel} (+${wave.length - 1})` : waveLabel,
+            isRateLimited: false
+          } : null);
 
-        const prevRequeues = requeueCounts.get(img.id) || 0;
-        if (outcome.rateLimited && prevRequeues < 3) {
-          requeueCounts.set(img.id, prevRequeues + 1);
-          setImages(prev => prev.map(item => item.id === img.id ? { ...item, status: 'idle', error: undefined } : item));
-          queue.push(img);
-          setBatchProgress(p => p ? { ...p, isRateLimited: true } : null);
-          await new Promise(r => setTimeout(r, 900));
-          setBatchProgress(p => p ? { ...p, isRateLimited: false } : null);
-          continue;
+          const latestValidKeys = (settingsRef.current.apiKeys || []).filter(k => Boolean(k?.key?.trim()));
+          const healthyBeforeWave = getHealthyApiKeys(latestValidKeys);
+
+          const waveOutcomes = await Promise.all(
+            wave.map(async (img) => {
+              const assignedKey = healthyBeforeWave.length > 0
+                ? healthyBeforeWave[keyCursor++ % healthyBeforeWave.length]
+                : null;
+              try {
+                const outcome = await generateMetadata(img, assignedKey);
+                return { img, outcome };
+              } catch (workerErr: any) {
+                const msg = workerErr instanceof Error ? workerErr.message : 'Unexpected generation error';
+                setImages(prev => prev.map(item => item.id === img.id ? { ...item, status: 'error', error: msg } : item));
+                return {
+                  img,
+                  outcome: { completed: false, retryable: false, rateLimited: false }
+                };
+              }
+            })
+          );
+
+          let waveHitRateLimit = false;
+          let waveMaxPauseMs = 0;
+          let waveAllDaily = true;
+
+          for (const { img, outcome } of waveOutcomes) {
+            if (outcome.completed) {
+              settledCount++;
+              roundCompletedCount++;
+              continue;
+            }
+            if (!outcome.isDailyQuota) {
+              waveAllDaily = false;
+            }
+            if (outcome.rateLimited) {
+              waveHitRateLimit = true;
+              roundHitRateLimit = true;
+              const hinted = Number(outcome.retryAfterMs || 0);
+              if (hinted > waveMaxPauseMs) waveMaxPauseMs = hinted;
+              if (hinted > roundMaxRetryMs) roundMaxRetryMs = hinted;
+            }
+
+            const canRetryAnotherRound =
+              outcome.retryable &&
+              round < MAX_RETRY_ROUNDS &&
+              !(outcome.isDailyQuota && latestValidKeys.filter(isApiKeyHealthy).length === 0);
+
+            if (canRetryAnotherRound) {
+              nextRoundQueue.push(img);
+            } else {
+              settledCount++;
+            }
+          }
+
+          if (waveOutcomes.every(({ outcome }) => !outcome.completed && outcome.isDailyQuota)) {
+            roundAllDailyExhausted = waveAllDaily;
+          }
+
+          setBatchProgress(p => p ? { ...p, completed: Math.min(settledCount, pending.length) } : null);
+
+          // Pause cleanly between waves when rate-limited and no truly healthy (un-cooled) key remains
+          const hasMoreWaves = i + BATCH_SIZE < roundQueue.length;
+          if (hasMoreWaves && waveHitRateLimit) {
+            const currentValidKeys = (settingsRef.current.apiKeys || []).filter(k => Boolean(k?.key?.trim()));
+            const uncooledKeys = currentValidKeys.filter(isApiKeyHealthy);
+            if (uncooledKeys.length === 0 && !roundAllDailyExhausted) {
+              const cooldownMs = Math.min(45000, Math.max(2500, waveMaxPauseMs || 4000));
+              await waitWithCountdown(cooldownMs, 'API rate limit reset in');
+            }
+          }
         }
 
-        if (outcome.rateLimited) {
-          setBatchProgress(p => p ? { ...p, isRateLimited: true } : null);
-          await new Promise(r => setTimeout(r, 500));
-          setBatchProgress(p => p ? { ...p, isRateLimited: false } : null);
+        if (roundCompletedCount === 0) {
+          consecutiveZeroProgressRounds++;
+        } else {
+          consecutiveZeroProgressRounds = 0;
         }
 
-        completedCount++;
-        setBatchProgress(p => p ? { ...p, completed: Math.min(completedCount, pending.length) } : null);
+        roundQueue = nextRoundQueue;
+        if (roundQueue.length > 0) {
+          const allKeysCooledDaily =
+            roundAllDailyExhausted &&
+            (settingsRef.current.apiKeys || []).filter(k => Boolean(k?.key?.trim()) && isApiKeyHealthy(k)).length === 0;
 
-        if (queue.length > 0 && DELAY_MS > 0) {
-          await new Promise(r => setTimeout(r, DELAY_MS));
+          if (allKeysCooledDaily || (!roundHitRateLimit && consecutiveZeroProgressRounds >= 1) || consecutiveZeroProgressRounds >= 2) {
+            // Stop cleanly and leave the clear error visible on the remaining items
+            break;
+          }
+
+          // Mark pending retry items back to idle right before retrying them
+          const retryIds = new Set(roundQueue.map(q => q.id));
+          setImages(prev => prev.map(item => retryIds.has(item.id) ? { ...item, status: 'idle', error: undefined } : item));
+
+          const retryDelayMs = roundHitRateLimit
+            ? Math.min(45000, Math.max(3000, roundMaxRetryMs || 5000))
+            : 1200;
+          await waitWithCountdown(
+            retryDelayMs,
+            roundHitRateLimit
+              ? `Waiting for quota reset to retry ${roundQueue.length} file${roundQueue.length === 1 ? '' : 's'}`
+              : `Retrying ${roundQueue.length} file${roundQueue.length === 1 ? '' : 's'}`
+          );
         }
       }
-    };
 
-    const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker);
-    await Promise.all(workers);
-
-    setIsProcessingAll(false);
-    setTimeout(() => setBatchProgress(null), 2500);
+      setBatchProgress(p => p ? { ...p, completed: pending.length, isRateLimited: false } : null);
+    } finally {
+      setImages(prev => prev.some(i => i.status === 'processing')
+        ? prev.map(i => i.status === 'processing' ? { ...i, status: 'idle' } : i)
+        : prev);
+      setIsProcessingAll(false);
+      setTimeout(() => setBatchProgress(null), 2000);
+    }
   };
 
   const removeImage = (id: string) => {
@@ -1554,6 +1692,56 @@ export default function App() {
                           </div>
                         </div>
                       ))}
+                    </div>
+                  </div>
+
+                  {/* AI Model Selection */}
+                  <div className="space-y-3 pt-4 border-t border-slate-100">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest block">
+                        Model Selection
+                      </label>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Recommended saves tokens
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-700 block">
+                          Gemini Model
+                        </label>
+                        <select
+                          value={settings.geminiModel || 'gemini-3.1-flash-lite'}
+                          onChange={(e) => setSettings(s => ({ ...s, geminiModel: e.target.value as any }))}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-xs"
+                        >
+                          <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite (Recommended)</option>
+                          <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Higher Token Use)</option>
+                        </select>
+                        <p className="text-[10px] text-slate-500 leading-tight">
+                          Flash Lite uses minimum tokens for 200–300+ free batch files.
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-700 block">
+                          Groq Vision Model
+                        </label>
+                        <select
+                          value={settings.groqModel || 'auto'}
+                          onChange={(e) => setSettings(s => ({ ...s, groqModel: e.target.value }))}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-xs"
+                        >
+                          <option value="auto">Auto Recommended (High Limit First)</option>
+                          <option value="meta-llama/llama-4-scout-17b-16e-instruct">Llama 4 Scout 17B Vision (High Limit)</option>
+                          <option value="meta-llama/llama-4-maverick-17b-128e-instruct">Llama 4 Maverick 17B Vision</option>
+                          <option value="qwen/qwen3.8-27b">Qwen 3.8 27B Vision (7K ITPM Cap)</option>
+                          <option value="meta-models/muse-spark-open">Muse Spark Open Vision</option>
+                        </select>
+                        <p className="text-[10px] text-slate-500 leading-tight">
+                          Auto picks high-TPM Llama 4 Scout before low-ITPM models.
+                        </p>
+                      </div>
                     </div>
                   </div>
 

@@ -32,22 +32,121 @@ export function buildSeoPrompt(settings: GenerationSettings, assetType: AssetTyp
   const includeFormat = Boolean(settings.includeFormatInTitle);
   const { extUpper, phrase } = getFormatLabel(fileExtension, assetType, isTransparent);
 
-  return `Stock SEO strategist for ${settings.platform}. Analyze image & return JSON: {"title","description","keywords"}.
-Context: Type=${assetType},${includeFormat ? ` Format=${extUpper} (${phrase}),` : ''} TitleLen=${settings.titleLength} chars, Keywords=${settings.keywordCount} exact, Transparent=${isTransparent ? 'MANDATORY' : 'AUTO'}.
-Title rules: Front-load top commercial subject AND explicitly name what the item/design is (e.g., Poster, Flyer, Banner, Brochure, Social Media Post, Business Card, Logo, Background, Infographic, Mockup, Invitation, Icon, Label, Illustration, or Photo) in the title; ${includeFormat ? `include ${extUpper}/${phrase};` : `do NOT include file format or extension names (${extUpper}, JPG, PNG, PSD, EPS, AI, SVG, PDF, WEBP, MP4) in the title;`} ${isTransparent ? 'MUST include "transparent" or "isolated on transparent background", NEVER mention "white background".' : 'Note "transparent background" if transparent, or "white background" only if solid white.'}${settings.prefix ? ` Start with "${settings.prefix}".` : ''}${settings.suffix ? ` End with "${settings.suffix}".` : ''}
-Keyword rules: Top 10 highest-volume subject/style terms & asset type (e.g. poster, banner, flyer) first, then buyer use-cases, mood, format (${extUpper.toLowerCase()}, ${assetType.toLowerCase()}).${isTransparent ? ' Include "transparent","transparent background","png","isolated","cutout","no background"; exclude white background.' : ''} No duplicates, weak fillers, or: ${settings.negativeKeywords || 'None'}.`;
+  const targetLen =
+    settings.titleLength === '20-50'
+      ? '38-50 chars'
+      : settings.titleLength === '20-100'
+        ? '70-100 chars'
+        : '100-170 chars (min 85)';
+
+  return `${settings.platform} stock SEO JSON {"title","description","keywords"}.
+Context: Type=${assetType},${includeFormat ? ` Format=${extUpper}(${phrase}),` : ''} Title=${targetLen}, Tags=${settings.keywordCount} exact, Transparent=${isTransparent ? 'YES' : 'AUTO'}.
+Title: [Style: Modern/Minimalist/Flat/3D/Corporate/Geometric] + [Theme/Purpose] + [Asset Type: Poster/Flyer/Banner/Brochure/Social Media Post/Vector Illustration/Icon Set/Pattern/Abstract Background/3D Illustration/Logo/Mockup/Cutout/Photo]. Do NOT copy inner text or list colors. ${
+    includeFormat ? `Include ${extUpper}.` : `No file extensions (${extUpper}/JPG/PNG/EPS/AI/SVG/PSD/PDF).`
+  } ${
+    isTransparent
+      ? 'Include "isolated on transparent background"; forbid "white background".'
+      : 'Note "transparent background" only if transparent.'
+  }${settings.prefix ? ` Start:"${settings.prefix}".` : ''}${settings.suffix ? ` End:"${settings.suffix}".` : ''}
+Tags: High-volume buyer terms first (Asset Type, Theme/Purpose, Style, Use-Cases, ${extUpper.toLowerCase()}, ${assetType.toLowerCase()}).${
+    isTransparent ? ' Must include "transparent","transparent background","png","isolated","cutout","no background".' : ''
+  } No duplicates/fillers${settings.negativeKeywords ? `/banned:${settings.negativeKeywords}` : ''}.`;
 }
 
-const keyHealthCooldown = new Map<string, number>();
+interface KeyRateState {
+  cooldownUntil: number;
+  isDailyQuota: boolean;
+  tokens: number;
+  maxTokens: number;
+  refillIntervalMs: number;
+  lastRefillAt: number;
+  queueTail: Promise<void>;
+}
+
+const keyRateStates = new Map<string, KeyRateState>();
 
 function getKeyTokenId(entry: ApiKeyEntry): string {
-  return entry.id || entry.key.trim();
+  return entry.key.trim() || entry.id;
+}
+
+function getOrCreateKeyRateState(entry: ApiKeyEntry, batchSpeed: 'safe' | 'turbo' = 'safe'): KeyRateState {
+  const tokenId = getKeyTokenId(entry);
+  let state = keyRateStates.get(tokenId);
+  const isGroq = entry.provider === 'Groq' || entry.key.trim().startsWith('gsk_');
+  const defaultMax = isGroq ? 4 : 2;
+  const defaultRefill = isGroq ? (batchSpeed === 'turbo' ? 900 : 1350) : (batchSpeed === 'turbo' ? 1400 : 2200);
+
+  if (!state) {
+    state = {
+      cooldownUntil: 0,
+      isDailyQuota: false,
+      tokens: defaultMax,
+      maxTokens: defaultMax,
+      refillIntervalMs: defaultRefill,
+      lastRefillAt: Date.now(),
+      queueTail: Promise.resolve(),
+    };
+    keyRateStates.set(tokenId, state);
+  }
+  return state;
+}
+
+async function waitForKeySlot(entry: ApiKeyEntry, batchSpeed: 'safe' | 'turbo' = 'safe'): Promise<void> {
+  const state = getOrCreateKeyRateState(entry, batchSpeed);
+  const nowCheck = Date.now();
+  const remainingCooldown = state.cooldownUntil - nowCheck;
+
+  if (remainingCooldown > 2500 || (state.isDailyQuota && remainingCooldown > 0)) {
+    const label = state.isDailyQuota
+      ? "Daily quota reached on this API key. Please add another key or try again later."
+      : `Rate limit cooldown active (retry in ${Math.ceil(remainingCooldown / 1000)}s).`;
+    const rateErr = new Error(label) as Error & {
+      status?: number;
+      upstreamStatus?: number;
+      retryAfterMs?: number;
+      isDailyQuota?: boolean;
+    };
+    rateErr.status = 429;
+    rateErr.upstreamStatus = 429;
+    rateErr.retryAfterMs = Math.max(1000, remainingCooldown);
+    rateErr.isDailyQuota = state.isDailyQuota;
+    throw rateErr;
+  }
+
+  const nextOp = state.queueTail.then(async () => {
+    const now = Date.now();
+    if (state.cooldownUntil > now) {
+      const waitCooldown = Math.min(2500, state.cooldownUntil - now);
+      await new Promise((r) => setTimeout(r, waitCooldown));
+    }
+
+    const afterCooldown = Date.now();
+    const elapsed = Math.max(0, afterCooldown - state.lastRefillAt);
+    if (elapsed >= state.refillIntervalMs) {
+      const gained = Math.floor(elapsed / state.refillIntervalMs);
+      state.tokens = Math.min(state.maxTokens, state.tokens + gained);
+      state.lastRefillAt = afterCooldown - (elapsed % state.refillIntervalMs);
+    }
+
+    if (state.tokens >= 1) {
+      state.tokens -= 1;
+      return;
+    }
+
+    const waitMs = Math.min(state.refillIntervalMs, Math.max(50, state.refillIntervalMs - (Date.now() - state.lastRefillAt)));
+    await new Promise((r) => setTimeout(r, waitMs));
+    state.lastRefillAt = Date.now();
+    state.tokens = Math.max(0, state.tokens - 1);
+  });
+
+  state.queueTail = nextOp.catch(() => {});
+  return nextOp;
 }
 
 export function isApiKeyHealthy(entry: ApiKeyEntry): boolean {
   if (!entry?.key?.trim()) return false;
-  const until = keyHealthCooldown.get(getKeyTokenId(entry)) || 0;
-  return Date.now() >= until;
+  const state = keyRateStates.get(getKeyTokenId(entry));
+  return !state || Date.now() >= state.cooldownUntil;
 }
 
 export function getHealthyApiKeys(keys: ApiKeyEntry[]): ApiKeyEntry[] {
@@ -58,11 +157,49 @@ export function getHealthyApiKeys(keys: ApiKeyEntry[]): ApiKeyEntry[] {
 }
 
 function markKeyCooldown(entry: ApiKeyEntry, durationMs: number) {
-  keyHealthCooldown.set(getKeyTokenId(entry), Date.now() + durationMs);
+  const state = getOrCreateKeyRateState(entry);
+  state.isDailyQuota = false;
+  state.cooldownUntil = Math.max(state.cooldownUntil, Date.now() + durationMs);
+}
+
+function getKeyCooldownUntil(entry: ApiKeyEntry): number {
+  return keyRateStates.get(getKeyTokenId(entry))?.cooldownUntil || 0;
+}
+
+function recordKeyRateLimit(entry: ApiKeyEntry, errMessage: string): { pauseMs: number; isDailyQuota: boolean } {
+  const state = getOrCreateKeyRateState(entry);
+  const isGroq = entry.provider === 'Groq' || entry.key.trim().startsWith('gsk_');
+  const isDailyQuota = /quota.*per\s*day|requests\s*per\s*day|exceeded your current quota.*daily/i.test(errMessage);
+  const retrySecMatch = errMessage.match(/retry\s+in\s+([\d.]+)\s*s/i);
+  const hintedMs = retrySecMatch ? Math.ceil(Number(retrySecMatch[1]) * 1000) + 600 : 0;
+
+  if (isDailyQuota) {
+    state.isDailyQuota = true;
+    state.cooldownUntil = Date.now() + 2 * 60 * 1000;
+    state.tokens = 0;
+    return { pauseMs: 2 * 60 * 1000, isDailyQuota: true };
+  }
+
+  state.isDailyQuota = false;
+  // Smoothly adapt this key's pace strictly below free-tier RPM so remaining batch files finish with 0 errors
+  state.maxTokens = isGroq ? 2 : 1;
+  state.tokens = 0;
+  state.refillIntervalMs = isGroq
+    ? Math.max(state.refillIntervalMs, 2600)
+    : Math.max(state.refillIntervalMs, 4200);
+  state.lastRefillAt = Date.now();
+
+  const pauseMs = Math.min(45000, Math.max(4500, hintedMs || 6500));
+  state.cooldownUntil = Date.now() + pauseMs;
+  return { pauseMs, isDailyQuota: false };
 }
 
 function clearKeyCooldown(entry: ApiKeyEntry) {
-  keyHealthCooldown.delete(getKeyTokenId(entry));
+  const state = keyRateStates.get(getKeyTokenId(entry));
+  if (state) {
+    state.cooldownUntil = 0;
+    state.isDailyQuota = false;
+  }
 }
 
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
@@ -91,12 +228,11 @@ export async function generateMetadata(
   onAutoSwitchKey?: (switchedKey: ApiKeyEntry, shouldPersist: boolean) => void
 ): Promise<{ title: string; description: string; keywords: string[]; usedKeyId?: string }> {
   
-  // Skip redundant re-compression only when caller already compressed image to a compact raster JPEG/PNG/WebP data URL
   let optimizedBase64 = base64Image;
-  const isCompactRasterDataUrl = /^data:image\/(jpeg|png|webp);base64,/i.test(base64Image) && base64Image.length < 150000;
+  const isCompactRasterDataUrl = /^data:image\/(jpeg|png|webp);base64,/i.test(base64Image) && base64Image.length < 90000;
   if (!isCompactRasterDataUrl) {
     try {
-      const compressed = await compressImage(base64Image, 256, 256, 0.55);
+      const compressed = await compressImage(base64Image, 160, 160, 0.42);
       if (compressed) {
         optimizedBase64 = compressed;
       }
@@ -129,11 +265,13 @@ export async function generateMetadata(
     throw new Error("API key required. Please add your Gemini or Groq API key in AI Configuration.");
   }
 
-  // Order keys: healthy keys of preferred provider first -> healthy keys of backup provider -> any temporarily cooled keys last
+  // Order keys: healthy preferred provider -> healthy backup provider -> cooled fallback sorted by earliest availability
   const preferredProvider = activeKey?.provider || allValidEntries[0].provider;
   const healthySameProvider = allValidEntries.filter((e) => e.provider === preferredProvider && isApiKeyHealthy(e));
   const healthyOtherProvider = allValidEntries.filter((e) => e.provider !== preferredProvider && isApiKeyHealthy(e));
-  const cooledFallback = allValidEntries.filter((e) => !isApiKeyHealthy(e));
+  const cooledFallback = allValidEntries
+    .filter((e) => !isApiKeyHealthy(e))
+    .sort((a, b) => getKeyCooldownUntil(a) - getKeyCooldownUntil(b));
   const orderedEntries = [...healthySameProvider, ...healthyOtherProvider, ...cooledFallback];
 
   const requestMetadataFromServer = async (keyValue: string, provider: 'Gemini' | 'Groq') => {
@@ -171,20 +309,20 @@ export async function generateMetadata(
               credentials: targetUrl.startsWith("/") ? "same-origin" : "omit",
               body: payload
             },
-            19000
+            12500
           );
           contentType = (response.headers.get("content-type") || "").toLowerCase();
           rawBody = await response.text();
           isHtml = contentType.includes("text/html") || /^\s*<!doctype|^\s*<html/i.test(rawBody);
           if (isHtml && netAttempt === 0) {
-            await new Promise((resolve) => setTimeout(resolve, 450));
+            await new Promise((resolve) => setTimeout(resolve, 180));
             continue;
           }
           break;
         } catch (networkErr: any) {
           lastFetchErr = networkErr instanceof Error ? networkErr : new Error("Network request failed");
           if (netAttempt === 0 && Number((networkErr as any)?.status || 0) !== 504) {
-            await new Promise((resolve) => setTimeout(resolve, 350));
+            await new Promise((resolve) => setTimeout(resolve, 250));
           } else {
             break;
           }
@@ -253,7 +391,13 @@ export async function generateMetadata(
 
   for (let i = 0; i < orderedEntries.length; i++) {
     const entry = orderedEntries[i];
+    // Skip any key that was cooled by an active sibling worker if healthy keys still follow
+    const hasLaterHealthyKey = orderedEntries.slice(i + 1).some(isApiKeyHealthy);
+    if (!isApiKeyHealthy(entry) && hasLaterHealthyKey) {
+      continue;
+    }
     try {
+      await waitForKeySlot(entry, settings.batchSpeed || 'safe');
       let result: { title: string; description: string; keywords: string[] };
       if (entry.provider === 'Groq') {
         try {
@@ -277,7 +421,8 @@ export async function generateMetadata(
     } catch (err: any) {
       lastKeyError = err;
       const status = Number(err?.upstreamStatus || err?.status || 0);
-      const msg = String(err?.message || '').toLowerCase();
+      const rawMsg = String(err?.message || '');
+      const msg = rawMsg.toLowerCase();
 
       const isQuota429 = status === 429 || msg.includes('429') || msg.includes('quota') || msg.includes('rate limit');
       const isAuth =
@@ -294,17 +439,25 @@ export async function generateMetadata(
         (status === 503 || status === 504 || msg.includes('503') || msg.includes('busy') || msg.includes('timed out') || msg.includes('aborted'));
 
       if (isQuota429) {
-        markKeyCooldown(entry, 45000);
-        sawPermanentFailureOnPriorKey = true;
+        const { pauseMs, isDailyQuota } = recordKeyRateLimit(entry, rawMsg);
+        (err as any).retryAfterMs = pauseMs;
+        (err as any).isDailyQuota = isDailyQuota;
+        if (isDailyQuota) {
+          sawPermanentFailureOnPriorKey = true;
+        }
       } else if (isAuth) {
         markKeyCooldown(entry, 120000);
         sawPermanentFailureOnPriorKey = true;
       } else if (isBusy503) {
         if (!firstBusyError) firstBusyError = err;
-        markKeyCooldown(entry, 6000);
+        markKeyCooldown(entry, 5000);
       }
 
       const isSwitchable = isQuota429 || isBusy503 || isAuth || status === 500 || Boolean(err?.isEndpointMissing);
+      const hasGroqFallbackRemaining = orderedEntries.slice(i + 1).some((k) => k.provider === 'Groq');
+      if (err?.isEndpointMissing && entry.provider === 'Gemini' && !hasGroqFallbackRemaining) {
+        throw err;
+      }
       if (!isSwitchable || i === orderedEntries.length - 1) {
         if (firstBusyError && err !== firstBusyError && isAuth) {
           const combined = new Error(`${firstBusyError.message} (Backup key note: ${err.message})`) as Error & {
@@ -325,14 +478,33 @@ export async function generateMetadata(
 
 const groqVisionModelsCache = new Map<string, { models: string[]; expiresAt: number }>();
 
-async function resolveGroqVisionModels(apiKey: string): Promise<string[]> {
+async function resolveGroqVisionModels(apiKey: string, preferredModel?: string): Promise<string[]> {
+  const normalizedPref =
+    typeof preferredModel === "string" && preferredModel.trim() && preferredModel !== "auto"
+      ? preferredModel.trim()
+      : "";
+
+  const applyPreference = (models: string[]) => {
+    if (!normalizedPref) return models;
+    if (models.includes(normalizedPref)) {
+      return [normalizedPref, ...models.filter((m) => m !== normalizedPref)];
+    }
+    return [normalizedPref, ...models];
+  };
+
   const cached = groqVisionModelsCache.get(apiKey);
   if (cached && Date.now() < cached.expiresAt && cached.models.length > 0) {
-    return cached.models;
+    return applyPreference(cached.models);
   }
 
-  const fallbackDefaults = ["qwen/qwen3.8-27b", "meta-models/muse-spark-open"];
+  const fallbackDefaults = [
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "qwen/qwen3.8-27b",
+  ];
   const knownVisionOrder = [
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
     "qwen/qwen3.8-27b",
     "meta-models/muse-spark-open",
   ];
@@ -367,14 +539,14 @@ async function resolveGroqVisionModels(apiKey: string): Promise<string[]> {
           models: ordered,
           expiresAt: Date.now() + 5 * 60 * 1000,
         });
-        return ordered;
+        return applyPreference(ordered);
       }
     }
   } catch {
     // Fall back to curated defaults if model list fetch fails
   }
 
-  return fallbackDefaults;
+  return applyPreference(fallbackDefaults);
 }
 
 async function callGroq(
@@ -387,16 +559,16 @@ async function callGroq(
 ) {
   // Compress image compactly for Groq payload limits & maximum speed
   let compressedForGroq = base64Image;
-  const alreadyCompact = /^data:image\/(jpeg|png|webp);base64,/i.test(base64Image) && base64Image.length < 95000;
+  const alreadyCompact = /^data:image\/(jpeg|png|webp);base64,/i.test(base64Image) && base64Image.length < 75000;
   if (!alreadyCompact) {
     try {
-      compressedForGroq = await compressImage(base64Image, 256, 256, 0.55);
+      compressedForGroq = await compressImage(base64Image, 160, 160, 0.42);
     } catch (err) {
       console.warn("Failed to compress image specifically for Groq:", err);
     }
   }
 
-  const candidateModels = await resolveGroqVisionModels(apiKey);
+  const candidateModels = await resolveGroqVisionModels(apiKey, settings?.groqModel);
   let lastError: any = null;
 
   for (const modelName of candidateModels) {
@@ -408,7 +580,7 @@ async function callGroq(
         const bodyPayload: any = {
           model: modelName,
           temperature: 0.2,
-          max_tokens: 1024,
+          max_tokens: 768,
           messages: [
             {
               role: "user",

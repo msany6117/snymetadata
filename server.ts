@@ -556,16 +556,25 @@ async function startServer() {
     const includeFormat = Boolean(settings?.includeFormatInTitle);
     const { extUpper, phrase } = getFormatLabel(fileExtension, assetType, isTransparent);
 
-    return `Stock SEO strategist for ${platform}. Analyze image & return JSON: {"title","description","keywords"}.
-Context: Type=${assetType},${includeFormat ? ` Format=${extUpper} (${phrase}),` : ''} TitleLen=${titleLength} chars, Keywords=${keywordCount} exact, Transparent=${isTransparent ? 'MANDATORY' : 'AUTO'}.
-Title rules: Front-load top commercial subject AND explicitly name what the item/design is (e.g., Poster, Flyer, Banner, Brochure, Social Media Post, Business Card, Logo, Background, Infographic, Mockup, Invitation, Icon, Label, Illustration, or Photo) in the title; ${includeFormat
-      ? `include ${extUpper}/${phrase};`
-      : `do NOT include file format or extension names (${extUpper}, JPG, PNG, PSD, EPS, AI, SVG, PDF, WEBP, MP4) in the title;`} ${isTransparent
-      ? 'MUST include "transparent" or "isolated on transparent background", NEVER mention "white background".'
-      : 'Note "transparent background" if transparent, or "white background" only if solid white.'}${settings?.prefix ? ` Start with "${settings.prefix}".` : ''}${settings?.suffix ? ` End with "${settings.suffix}".` : ''}
-Keyword rules: Top 10 highest-volume subject/style terms & asset type (e.g. poster, banner, flyer) first, then buyer use-cases, mood, format (${extUpper.toLowerCase()}, ${assetType.toLowerCase()}).${isTransparent
-      ? ' Include "transparent","transparent background","png","isolated","cutout","no background"; exclude white background.'
-      : ''} No duplicates, weak fillers, or: ${settings?.negativeKeywords || 'None'}.`;
+    const targetLen =
+      titleLength === '20-50'
+        ? '38-50 chars'
+        : titleLength === '20-100'
+          ? '70-100 chars'
+          : '100-170 chars (min 85)';
+
+    return `${platform} stock SEO JSON {"title","description","keywords"}.
+Context: Type=${assetType},${includeFormat ? ` Format=${extUpper}(${phrase}),` : ''} Title=${targetLen}, Tags=${keywordCount} exact, Transparent=${isTransparent ? 'YES' : 'AUTO'}.
+Title: [Style: Modern/Minimalist/Flat/3D/Corporate/Geometric] + [Theme/Purpose] + [Asset Type: Poster/Flyer/Banner/Brochure/Social Media Post/Vector Illustration/Icon Set/Pattern/Abstract Background/3D Illustration/Logo/Mockup/Cutout/Photo]. Do NOT copy inner text or list colors. ${
+      includeFormat ? `Include ${extUpper}.` : `No file extensions (${extUpper}/JPG/PNG/EPS/AI/SVG/PSD/PDF).`
+    } ${
+      isTransparent
+        ? 'Include "isolated on transparent background"; forbid "white background".'
+        : 'Note "transparent background" only if transparent.'
+    }${settings?.prefix ? ` Start:"${settings.prefix}".` : ''}${settings?.suffix ? ` End:"${settings.suffix}".` : ''}
+Tags: High-volume buyer terms first (Asset Type, Theme/Purpose, Style, Use-Cases, ${extUpper.toLowerCase()}, ${assetType.toLowerCase()}).${
+      isTransparent ? ' Must include "transparent","transparent background","png","isolated","cutout","no background".' : ''
+    } No duplicates/fillers${settings?.negativeKeywords ? `/banned:${settings.negativeKeywords}` : ''}.`;
   }
 
   function sanitizeTransparentAndFormat(result: any, settings: any, assetType: string = 'Photo', fileExtension?: string) {

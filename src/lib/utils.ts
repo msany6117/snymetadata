@@ -96,104 +96,178 @@ export function compressToDataUrl(
       return;
     }
 
-    let url = '';
-    let shouldRevoke = false;
+    // Fast hardware-accelerated downscale path for File/Blob (avoids main-thread 6K image decode stall)
+    if (
+      typeof input !== 'string' &&
+      typeof createImageBitmap === 'function' &&
+      (input.type || '').startsWith('image/') &&
+      input.type !== 'image/svg+xml'
+    ) {
+      let bitmapSettled = false;
+      const bitmapTimer = setTimeout(() => {
+        if (bitmapSettled) return;
+        bitmapSettled = true;
+        fallbackImageLoad();
+      }, 4000);
 
-    if (typeof input === 'string') {
-      url = input;
-    } else {
-      url = URL.createObjectURL(input);
-      shouldRevoke = true;
-    }
-
-    let settled = false;
-    const done = (val: string) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (shouldRevoke) {
-        try { URL.revokeObjectURL(url); } catch {}
-      }
-      resolve(val);
-    };
-
-    const timer = setTimeout(() => {
-      if (typeof input === 'string' && /^data:image\/(jpeg|png|webp);/i.test(input)) {
-        done(input);
-      } else {
-        done('');
-      }
-    }, 4000);
-
-    const img = new Image();
-    if (typeof input === 'string' && /^https?:\/\//i.test(input)) {
-      img.crossOrigin = "anonymous";
-    }
-
-    img.onload = () => {
-      let width = img.naturalWidth || img.width || maxWidth;
-      let height = img.naturalHeight || img.height || maxHeight;
-
-      if (width > height) {
-        if (width > maxWidth) {
-          height = Math.max(1, Math.round((height * maxWidth) / width));
-          width = maxWidth;
-        }
-      } else {
-        if (height > maxHeight) {
-          width = Math.max(1, Math.round((width * maxHeight) / height));
-          height = maxHeight;
-        }
-      }
-
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, width);
-      canvas.height = Math.max(1, height);
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        try {
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-          // White background to handle transparent PNGs / SVGs cleanly for JPEG compression
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-          const compressed = canvas.toDataURL('image/jpeg', quality);
-          if (compressed && compressed.startsWith('data:image/jpeg') && compressed.length > 25) {
-            done(compressed);
+      createImageBitmap(input)
+        .then((bitmap) => {
+          if (bitmapSettled) {
+            try { bitmap.close(); } catch {}
             return;
           }
-        } catch {
-          // Canvas tainted or encoding failed; fall through
-        }
-      }
+          try {
+            let width = bitmap.width || maxWidth;
+            let height = bitmap.height || maxHeight;
+            if (width > height) {
+              if (width > maxWidth) {
+                height = Math.max(1, Math.round((height * maxWidth) / width));
+                width = maxWidth;
+              }
+            } else if (height > maxHeight) {
+              width = Math.max(1, Math.round((width * maxHeight) / height));
+              height = maxHeight;
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, width);
+            canvas.height = Math.max(1, height);
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+              const compressed = canvas.toDataURL('image/jpeg', quality);
+              bitmap.close();
+              if (compressed && compressed.startsWith('data:image/jpeg') && compressed.length > 25) {
+                bitmapSettled = true;
+                clearTimeout(bitmapTimer);
+                resolve(compressed);
+                return;
+              }
+            } else {
+              bitmap.close();
+            }
+          } catch {
+            try { bitmap.close(); } catch {}
+          }
+          if (!bitmapSettled) {
+            bitmapSettled = true;
+            clearTimeout(bitmapTimer);
+            fallbackImageLoad();
+          }
+        })
+        .catch(() => {
+          if (!bitmapSettled) {
+            bitmapSettled = true;
+            clearTimeout(bitmapTimer);
+            fallbackImageLoad();
+          }
+        });
+      return;
+    }
 
-      if (typeof input === 'string' && /^data:image\/(jpeg|png|webp);/i.test(input)) {
-        done(input);
+    fallbackImageLoad();
+
+    function fallbackImageLoad() {
+      let url = '';
+      let shouldRevoke = false;
+
+      if (typeof input === 'string') {
+        url = input;
       } else {
-        done('');
+        url = URL.createObjectURL(input);
+        shouldRevoke = true;
       }
-    };
 
-    img.onerror = () => {
-      if (typeof input !== 'string') {
-        const type = (input.type || '').toLowerCase();
-        if (type === 'image/jpeg' || type === 'image/png' || type === 'image/webp') {
-          const reader = new FileReader();
-          reader.onload = () => done((reader.result as string) || '');
-          reader.onerror = () => done('');
-          reader.readAsDataURL(input);
+      let settled = false;
+      const done = (val: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (shouldRevoke) {
+          try { URL.revokeObjectURL(url); } catch {}
+        }
+        resolve(val);
+      };
+
+      const timer = setTimeout(() => {
+        if (typeof input === 'string' && /^data:image\/(jpeg|png|webp);/i.test(input)) {
+          done(input);
         } else {
           done('');
         }
-      } else if (/^data:image\/(jpeg|png|webp);/i.test(input)) {
-        done(input);
-      } else {
-        done('');
-      }
-    };
+      }, 4000);
 
-    img.src = url;
+      const img = new Image();
+      if (typeof input === 'string' && /^https?:\/\//i.test(input)) {
+        img.crossOrigin = "anonymous";
+      }
+
+      img.onload = () => {
+        let width = img.naturalWidth || img.width || maxWidth;
+        let height = img.naturalHeight || img.height || maxHeight;
+
+        if (width > height) {
+          if (width > maxWidth) {
+            height = Math.max(1, Math.round((height * maxWidth) / width));
+            width = maxWidth;
+          }
+        } else {
+          if (height > maxHeight) {
+            width = Math.max(1, Math.round((width * maxHeight) / height));
+            height = maxHeight;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          try {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            // White background to handle transparent PNGs / SVGs cleanly for JPEG compression
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+            const compressed = canvas.toDataURL('image/jpeg', quality);
+            if (compressed && compressed.startsWith('data:image/jpeg') && compressed.length > 25) {
+              done(compressed);
+              return;
+            }
+          } catch {
+            // Canvas tainted or encoding failed; fall through
+          }
+        }
+
+        if (typeof input === 'string' && /^data:image\/(jpeg|png|webp);/i.test(input)) {
+          done(input);
+        } else {
+          done('');
+        }
+      };
+
+      img.onerror = () => {
+        if (typeof input !== 'string') {
+          const type = (input.type || '').toLowerCase();
+          if (type === 'image/jpeg' || type === 'image/png' || type === 'image/webp') {
+            const reader = new FileReader();
+            reader.onload = () => done((reader.result as string) || '');
+            reader.onerror = () => done('');
+            reader.readAsDataURL(input);
+          } else {
+            done('');
+          }
+        } else if (/^data:image\/(jpeg|png|webp);/i.test(input)) {
+          done(input);
+        } else {
+          done('');
+        }
+      };
+
+      img.src = url;
+    }
   });
 }
 
