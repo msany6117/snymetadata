@@ -177,12 +177,12 @@ function getFormatLabel(
       phrase: isTransparent ? "transparent layered PSD template" : "layered PSD Photoshop template",
     };
   }
-  if (ext === "eps") return { extUpper: "EPS", phrase: "EPS vector illustration" };
-  if (ext === "ai") return { extUpper: "AI", phrase: "AI vector illustration" };
-  if (ext === "svg") return { extUpper: "SVG", phrase: "SVG vector graphic" };
-  if (ext === "pdf") return { extUpper: "PDF", phrase: "PDF vector graphic" };
+  if (ext === "eps") return { extUpper: "EPS", phrase: "EPS vector template or illustration" };
+  if (ext === "ai") return { extUpper: "AI", phrase: "AI vector template or illustration" };
+  if (ext === "svg") return { extUpper: "SVG", phrase: "SVG vector graphic or icon" };
+  if (ext === "pdf") return { extUpper: "PDF", phrase: "PDF print or vector design" };
   if (ext === "png")
-    return { extUpper: "PNG", phrase: isTransparent ? "transparent PNG" : "PNG graphic" };
+    return { extUpper: "PNG", phrase: isTransparent ? "transparent PNG cutout/graphic" : "PNG graphic asset" };
   if (ext === "jpg" || ext === "jpeg") {
     return {
       extUpper: "JPG",
@@ -191,46 +191,98 @@ function getFormatLabel(
           ? "JPG illustration"
           : assetType === "Vector"
             ? "JPG vector graphic"
-            : "JPG photo",
+            : "JPG raster asset",
     };
   }
   if (ext === "webp")
-    return { extUpper: "WEBP", phrase: isTransparent ? "transparent WebP graphic" : "WebP image" };
+    return { extUpper: "WEBP", phrase: isTransparent ? "transparent WebP graphic" : "WebP raster asset" };
   if (["mp4", "mov", "avi", "mkv", "webm", "mpg"].includes(ext))
     return { extUpper: extUpper || "MP4", phrase: `${extUpper || "MP4"} stock video` };
-  if (assetType === "Vector") return { extUpper: "VECTOR", phrase: "vector illustration" };
+  if (assetType === "Vector") return { extUpper: "VECTOR", phrase: "vector illustration or design" };
   if (assetType === "Illustration") return { extUpper: "ILLUSTRATION", phrase: "digital illustration" };
   if (assetType === "Video") return { extUpper: "VIDEO", phrase: "stock video footage" };
-  return { extUpper: extUpper || "PHOTO", phrase: "stock photo" };
+  return { extUpper: extUpper || "IMAGE", phrase: "stock visual asset" };
 }
 
 function buildSeoPrompt(settings: any, assetType = "Photo", fileExtension?: string): string {
   const platform = settings?.platform || "Adobe Stock";
   const titleLength = settings?.titleLength || "20-200";
-  const keywordCount = settings?.keywordCount || 30;
+  const keywordCount = Number(settings?.keywordCount) || 30;
   const isTransparent = Boolean(settings?.transparentBackground);
   const includeFormat = Boolean(settings?.includeFormatInTitle);
-  const { extUpper, phrase } = getFormatLabel(fileExtension, assetType, isTransparent);
+  const { extUpper } = getFormatLabel(fileExtension, assetType, isTransparent);
 
-  const targetLen =
-    titleLength === "20-50"
-      ? "38-50 chars"
-      : titleLength === "20-100"
-        ? "70-100 chars"
-        : "100-170 chars (min 85)";
+  const isShortTitle = titleLength === "20-50";
+  const targetLen = isShortTitle
+    ? "38-50 chars (compact yet complete with Style + Subject + Asset Type)"
+    : titleLength === "20-100"
+      ? "75-100 chars (minimum 65 chars, complete commercial phrase)"
+      : "115-175 chars (minimum 95 chars, rich and complete commercial phrase — never short or vague)";
 
-  return `${platform} stock SEO JSON {"title","description","keywords"}.
-Context: Type=${assetType},${includeFormat ? ` Format=${extUpper}(${phrase}),` : ""} Title=${targetLen}, Tags=${keywordCount} exact, Transparent=${isTransparent ? "YES" : "AUTO"}.
-Title: [Style: Modern/Minimalist/Flat/3D/Corporate/Geometric] + [Theme/Purpose] + [Asset Type: Poster/Flyer/Banner/Brochure/Social Media Post/Vector Illustration/Icon Set/Pattern/Abstract Background/3D Illustration/Logo/Mockup/Cutout/Photo]. Do NOT copy inner text or list colors. ${
-    includeFormat ? `Include ${extUpper}.` : `No file extensions (${extUpper}/JPG/PNG/EPS/AI/SVG/PSD/PDF).`
-  } ${
+  const assetContext =
+    assetType === "Photo"
+      ? `UploadedFile=Raster(${extUpper || "IMAGE"}) — inspect the visual closely first to determine its true commercial category (Poster, Flyer, Banner, Brochure, Social Media Post, Vector Illustration, Icon Set, Silhouette, Seamless Pattern, Abstract Background, 3D Render/Illustration, Logo, Mockup, Isolated Cutout, or Photograph). Never label an illustration, graphic template, 3D render, or background as a "photo".`
+      : `AssetCategory=${assetType}${extUpper ? ` (${extUpper})` : ""} — inspect the visual closely to identify the exact commercial product/concept (Poster, Flyer, Banner, Brochure, Social Media Post, Vector Illustration, Icon Set, Silhouette, Seamless Pattern, Abstract Background, 3D Illustration, Logo, Mockup, Cutout, or Video Footage).`;
+
+  const formatHint =
+    includeFormat && extUpper && !["PHOTO", "ILLUSTRATION", "VIDEO", "IMAGE"].includes(extUpper)
+      ? `Format Context: Naturally include "${extUpper}"${
+          ["EPS", "AI", "SVG", "PDF"].includes(extUpper)
+            ? ` (e.g. "${extUpper} Vector")`
+            : extUpper === "PSD"
+              ? ` (e.g. "PSD Template")`
+              : extUpper === "PNG" && isTransparent
+                ? ` (e.g. "Transparent PNG")`
+                : ""
+        } in the title.`
+      : includeFormat && assetType === "Vector"
+        ? `Format Context: Include "Vector" in the title.`
+        : `Format Context: Strictly NO file extensions (no ${extUpper}, JPG, JPEG, PNG, EPS, AI, SVG, PSD, PDF, WEBP, MP4) in the title.`;
+
+  const transparentRule = isTransparent
+    ? isShortTitle
+      ? `Background: Include "transparent" in the title; strictly forbid "white background" or "on white".`
+      : `Background: Include "isolated on transparent background" in the title; strictly forbid "white background" or "on white".`
+    : `Background: Mention "transparent background" only if clearly an isolated transparent/alpha cutout.`;
+
+  return `You are an expert ${platform} SEO strategist and visual analyst. Return ONLY valid JSON {"title","description","keywords"}.
+${assetContext}
+Target Title Length: ${targetLen}. Exact Keywords Count: ${keywordCount}.
+
+VISUAL OBSERVATION FIRST (STRICT):
+- Carefully examine what is actually visible in this specific image: physical materials & surface textures (wood, metal, paper, fabric, glass, stone, distressed grunge, smooth vector, etc.), color palette, lighting & mood (warm, moody, bright studio, dramatic shadow, flat shading, neon, monochrome, etc.), shapes/composition, and true visual style (such as vintage, rustic, industrial, retro, classic, hand-drawn, watercolor, photorealistic, flat, 3D, isometric, geometric, minimalist, or contemporary).
+- NEVER assume, guess, or default to generic style buzzwords (like "Modern", "Luxury", "Futuristic", or "Corporate") if they do not genuinely match what is visible. Never invent objects, materials, or adjectives absent from the image.
+
+TITLE RULES:
+- Write a clear, natural, search-optimized commercial stock title tailored for buyers on ${platform}, Shutterstock, Freepik, and Pngtree.
+- Smoothly combine ONLY visually accurate elements:
+  1) Authentic Observed Style & Visual Context (matching the real aesthetic, material, texture, or lighting seen in the image)
+  2) Actual Subject / Theme / Commercial Purpose
+  3) Explicit Asset Type / Product Concept (Poster, Flyer, Banner, Brochure, Social Media Post, Vector Illustration, Icon Set, Silhouette, Seamless Pattern, Abstract Background, 3D Illustration, Logo, Mockup, Isolated Cutout, Photograph, etc.)
+- Do NOT merely copy inner text/headlines from a design, and do NOT write bare object-color captions (e.g., avoid just "Yellow Moon" or "Red Box"). Express the complete commercial product, observed visual character, and buyer purpose.
+- ${formatHint}
+- ${transparentRule}${settings?.prefix ? `\n- Prefix: Start title with "${settings.prefix}".` : ""}${settings?.suffix ? `\n- Suffix: End title with "${settings.suffix}".` : ""}
+
+DESCRIPTION RULE:
+- Write 1 accurate, concise commercial sentence describing the observed subject, real materials/textures/lighting/style, product concept, and practical buyer use-cases.
+
+KEYWORDS RULES:
+- Output EXACTLY ${keywordCount} unique, high-volume buyer search tags ordered by commercial relevance, grounded strictly in what the image actually depicts.
+- Cover all 5 buyer search dimensions without inventing unverified styles:
+  1) Asset Type / Product (matching the real asset format/category)
+  2) Observed Subject / Theme / Industry
+  3) Observed Visual Style, Material, Texture, Color & Lighting (only traits genuinely visible)
+  4) Commercial Use-Cases (relevant applications such as print template, branding, web banner, packaging, editorial, UI, etc.)
+  5) Buyer technical/format terms (e.g., copy space or commercial if photo; editable, layered, scalable if graphic/template${
+    extUpper && !["PHOTO", "ILLUSTRATION", "VIDEO", "IMAGE"].includes(extUpper)
+      ? `, ${extUpper.toLowerCase()}`
+      : ""
+  }).${
     isTransparent
-      ? 'Include "isolated on transparent background"; forbid "white background".'
-      : 'Note "transparent background" only if transparent.'
-  }${settings?.prefix ? ` Start:"${settings.prefix}".` : ""}${settings?.suffix ? ` End:"${settings.suffix}".` : ""}
-Tags: High-volume buyer terms first (Asset Type, Theme/Purpose, Style, Use-Cases, ${extUpper.toLowerCase()}, ${assetType.toLowerCase()}).${
-    isTransparent ? ' Must include "transparent","transparent background","png","isolated","cutout","no background".' : ""
-  } No duplicates/fillers${settings?.negativeKeywords ? `/banned:${settings.negativeKeywords}` : ""}.`;
+      ? '\n- Must include "transparent", "transparent background", "png", "isolated", "cutout", "no background"; NEVER include "white background" or "on white".'
+      : ""
+  }
+- No duplicates, filler spam, or inaccurate adjectives.${settings?.negativeKeywords ? ` Strictly exclude banned terms: ${settings.negativeKeywords}.` : ""}`;
 }
 
 function sanitizeTransparentAndFormat(
@@ -296,13 +348,20 @@ function sanitizeTransparentAndFormat(
   }
 
   if (Boolean(settings?.includeFormatInTitle)) {
-    if (extUpper && extUpper !== "PHOTO" && extUpper !== "ILLUSTRATION" && extUpper !== "VIDEO") {
-      const extRegex = new RegExp(`\\b${extUpper}\\b`, "i");
-      if (!extRegex.test(title)) {
-        if (extUpper === "EPS" || extUpper === "AI" || extUpper === "SVG") {
+    if (extUpper && !["PHOTO", "ILLUSTRATION", "VIDEO", "IMAGE"].includes(extUpper)) {
+      const hasFormatToken =
+        extUpper === "AI"
+          ? /\bAI\s+(?:Vector|File|Format|Illustration|Template)\b|\bAI$/i.test(title)
+          : new RegExp(`\\b${extUpper}\\b`, "i").test(title);
+      if (!hasFormatToken) {
+        if (extUpper === "EPS" || extUpper === "AI" || extUpper === "SVG" || extUpper === "PDF") {
           title = /\bvector\b/i.test(title)
             ? title.replace(/\bvector\b/i, `${extUpper} Vector`)
-            : `${title} ${extUpper} Vector`;
+            : `${title}, ${extUpper} Vector`;
+        } else if (extUpper === "PSD") {
+          title = /\btemplate\b/i.test(title)
+            ? title.replace(/\btemplate\b/i, "PSD Template")
+            : `${title} PSD Template`;
         } else {
           title = `${title} ${extUpper}`;
         }
@@ -311,10 +370,29 @@ function sanitizeTransparentAndFormat(
       title = `${title} Vector`;
     }
   } else {
+    title = title.replace(/,?\s*\b(?:EPS|AI|SVG|PDF)\s+Vector\b/gi, (match, offset, fullStr) => {
+      const withoutMatch = `${fullStr.slice(0, offset)} ${fullStr.slice(offset + match.length)}`;
+      return /\bvector\b/i.test(withoutMatch) ? "" : " Vector";
+    });
+    title = title.replace(/,?\s*\bPSD\s+Template\b/gi, (match, offset, fullStr) => {
+      const withoutMatch = `${fullStr.slice(0, offset)} ${fullStr.slice(offset + match.length)}`;
+      return /\btemplate\b/i.test(withoutMatch) ? "" : " Template";
+    });
+    title = title.replace(/,?\s*\bTransparent\s+PNG\b/gi, (match, offset, fullStr) => {
+      const withoutMatch = `${fullStr.slice(0, offset)} ${fullStr.slice(offset + match.length)}`;
+      return /\btransparent\b/i.test(withoutMatch) ? "" : " Transparent";
+    });
     title = title
-      .replace(/(?:,\s*|\s+)(?:(?:EPS|AI|SVG|PDF)\s+Vector|JPG|JPEG|PNG|PSD|EPS|AI|SVG|PDF|WEBP|MP4)$/i, "")
+      .replace(/,?\s*\b(?:EPS|SVG|PDF|PSD|PNG|JPG|JPEG|WEBP|MP4)(?:\s+(?:File|Format))?\b/gi, "")
+      .replace(/,?\s*\bAI\s+(?:File|Format)\b/gi, "")
+      .replace(/(?:,\s*|\s+)AI$/i, "")
+      .replace(/\s{2,}/g, " ")
+      .replace(/\s+,/g, ",")
+      .replace(/^[,\s-]+|[,\s-]+$/g, "")
       .trim();
   }
+
+  title = title.replace(/\s{2,}/g, " ").replace(/^[,\s]+|[,\s.]+$/g, "").trim();
 
   const seen = new Set<string>();
   keywords = keywords.filter((k) => {
@@ -400,7 +478,7 @@ async function generateGeminiMetadataWithRecovery(params: {
   const runGeminiCall = (model: string, thinkingLevel: ThinkingLevel, timeoutMs: number) => {
     const isHydrogen = model === "gemini-4-hydrogen";
     const config: any = {
-      maxOutputTokens: isHydrogen ? 1536 : 768,
+      maxOutputTokens: isHydrogen ? 1536 : 896,
       thinkingConfig: { thinkingLevel },
       abortSignal: AbortSignal.timeout(Math.max(2000, timeoutMs)),
       responseMimeType: "application/json",
@@ -409,16 +487,16 @@ async function generateGeminiMetadataWithRecovery(params: {
         properties: {
           title: {
             type: Type.STRING,
-            description: "Commercial stock title: Style + Subject/Theme + Asset Type.",
+            description: "Visually faithful commercial stock title combining the image's real observed Style/Material/Mood, Subject/Purpose, and explicit Asset Type/Concept within the target length — never force unverified buzzwords.",
           },
           description: {
             type: Type.STRING,
-            description: "Concise commercial stock description and use-cases.",
+            description: "Concise commercial stock description grounded in the image's actual materials, textures, lighting, visual style, and buyer use-cases.",
           },
           keywords: {
             type: Type.ARRAY,
             items: { type: Type.STRING },
-            description: `${keywordCount} commercial stock keywords.`,
+            description: `${keywordCount} unique commercial stock search tags covering observed asset type, subject, real visual style/materials/lighting, use-cases, and buyer terms.`,
           },
         },
         required: ["title", "description", "keywords"],
@@ -642,7 +720,7 @@ async function generateGroqMetadataServer(params: {
         const bodyPayload: any = {
           model: modelName,
           temperature: 0.2,
-          max_tokens: 768,
+          max_tokens: 896,
           messages: [
             {
               role: "user",

@@ -81,18 +81,16 @@ export function getApiUrl(path: string): string {
   try {
     const localUrl = localStorage.getItem("LENS_LOGIC_API_URL")?.trim();
     if (localUrl && (localUrl.startsWith("http://") || localUrl.startsWith("https://"))) {
-      // Ignore stale AI Studio preview URLs that differ from the active origin to avoid cross-origin Failed to fetch
+      // Ignore any stale API URL override from another deployment/origin so same-origin /api is always preferred
       if (typeof window !== "undefined") {
         try {
           const parsed = new URL(localUrl);
-          if (
-            parsed.origin !== window.location.origin &&
-            (parsed.hostname.includes(".run.app") || parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
-          ) {
+          if (parsed.origin !== window.location.origin) {
             localStorage.removeItem("LENS_LOGIC_API_URL");
             return path;
           }
         } catch {
+          localStorage.removeItem("LENS_LOGIC_API_URL");
           return path;
         }
       }

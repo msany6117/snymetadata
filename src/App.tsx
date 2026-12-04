@@ -108,6 +108,22 @@ export default function App() {
   });
   const settingsRef = useRef<GenerationSettings>(settings);
   settingsRef.current = settings;
+  const [serverGeminiConfigured, setServerGeminiConfigured] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch(getApiUrl('/api/gemini/status'))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.configured === 'boolean') {
+          setServerGeminiConfigured(data.configured);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Check auth state on mount and sync assets
   React.useEffect(() => {
@@ -553,7 +569,8 @@ export default function App() {
             status === 401 ||
             status === 403 ||
             msg.includes('api key required') ||
-            msg.includes('invalid') ||
+            msg.includes('invalid api key') ||
+            msg.includes('api_key_invalid') ||
             msg.includes('key not valid') ||
             msg.includes('unauthorized') ||
             msg.includes('permission_denied') ||
@@ -1281,7 +1298,7 @@ export default function App() {
         <div className="max-w-7xl mx-auto p-6 lg:p-12">
           
             <div className={activeTab === 'metadata' ? 'space-y-6 block' : 'hidden'}>
-                {!settings.apiKeys.some(k => Boolean(k.key?.trim())) && (
+                {!serverGeminiConfigured && !settings.apiKeys.some(k => Boolean(k.key?.trim())) && (
                   <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-center gap-3.5 shadow-xs">
                     <div className="p-2 bg-amber-100 rounded-xl text-amber-700 shrink-0">
                       <Key className="w-5 h-5" />

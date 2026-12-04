@@ -59,14 +59,18 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const { glslCode, canvasCode, errorLog, conceptTitle, apiKey } = req.body || {};
-    const customKey = typeof apiKey === "string" ? apiKey.trim() : "";
-    if (!customKey) {
+    const { glslCode, canvasCode, errorLog, conceptTitle, apiKey, apiKeys } = req.body || {};
+    const arrayFirstKey = Array.isArray(apiKeys)
+      ? apiKeys.map((k: any) => (typeof k === "string" ? k.trim() : String(k?.key || "").trim())).find(Boolean) || ""
+      : "";
+    const customKey = (typeof apiKey === "string" ? apiKey.trim() : "") || arrayFirstKey;
+    const effectiveKey = customKey || (process.env.GEMINI_API_KEY || "").trim();
+    if (!effectiveKey) {
       return res.status(400).json({
         error: "API key required. Please add your Gemini API key in AI Configuration.",
       });
     }
-    const ai = getAiClient(customKey);
+    const ai = getAiClient(effectiveKey);
 
     if (glslCode) {
       const repairPrompt = `Fix the WebGL2 GLSL ES 3.00 error in this fragment shader helper defining vec4 renderBackground(vec2 uv, vec2 p, float aspect).

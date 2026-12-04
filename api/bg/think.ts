@@ -198,14 +198,15 @@ export default async function handler(req: any, res: any) {
     } = req.body || {};
 
     const customKey = typeof apiKey === "string" ? apiKey.trim() : "";
-    if (!customKey) {
+    const effectiveKey = customKey || (process.env.GEMINI_API_KEY || "").trim();
+    if (!effectiveKey) {
       return res.status(400).json({
         error: "API key required. Please add your Gemini API key in AI Configuration.",
       });
     }
 
     const safeCount = Math.max(1, Math.min(4, Number(count) || 1));
-    const ai = getAiClient(customKey);
+    const ai = getAiClient(effectiveKey);
     const validRefImage =
       referenceImage &&
       typeof referenceImage.data === "string" &&
