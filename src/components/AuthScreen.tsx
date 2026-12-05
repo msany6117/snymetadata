@@ -22,7 +22,11 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [apiUrlInput, setApiUrlInput] = useState(() => {
-    return localStorage.getItem("LENS_LOGIC_API_URL") || "";
+    try {
+      return localStorage.getItem("LENS_LOGIC_API_URL") || "";
+    } catch {
+      return "";
+    }
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -31,15 +35,17 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
     setError('');
 
     const endpoint = isSignUp ? '/api/auth/register' : '/api/auth/login';
+    const targetUrl = getApiUrl(endpoint);
 
     try {
-      const response = await fetch(getApiUrl(endpoint), {
+      const response = await fetch(targetUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: targetUrl.startsWith('/') ? 'same-origin' : 'omit',
         body: JSON.stringify({ email, password })
       });
 
-      // Verify if the response is JSON, because Vercel/proxies might return HTML on 404/500
+      // Verify if the response is JSON, because proxies might return HTML on 404/500
       const contentType = response.headers.get("content-type") || "";
       if (!contentType.includes("application/json")) {
         const textError = await response.text();
@@ -60,8 +66,12 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
         setAuthToken(data.token);
       }
 
-      // Store in localStorage for persistence
-      localStorage.setItem('lenslogic_user', JSON.stringify(authenticatedUser));
+      // Store cached user profile safely
+      try {
+        localStorage.setItem('lenslogic_user', JSON.stringify(authenticatedUser));
+      } catch {
+        // Ignore storage quota errors
+      }
       
       onAuthSuccess(authenticatedUser);
     } catch (err: any) {
@@ -86,18 +96,18 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
   };
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] text-slate-800 flex flex-col items-center justify-center p-6 relative overflow-hidden font-sans">
+    <div className="min-h-[100dvh] bg-[#f8fafc] text-slate-800 flex flex-col items-center justify-center p-4 sm:p-6 pb-safe relative overflow-hidden font-sans">
       {/* Background Soft Ambient Lights */}
       <div className="absolute top-[-15%] left-[-15%] w-[55%] h-[55%] bg-indigo-100/50 blur-[130px] rounded-full pointer-events-none"></div>
       <div className="absolute bottom-[-15%] right-[-15%] w-[55%] h-[55%] bg-sky-100/45 blur-[130px] rounded-full pointer-events-none"></div>
 
       <div className="w-full max-w-md z-10">
         {/* Header/Logo */}
-        <div className="flex flex-col items-center mb-8">
+        <div className="flex flex-col items-center mb-6 sm:mb-8">
           <img
             src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
             alt="SNYMETADATA"
-            className="h-10 sm:h-11 w-auto object-contain mb-3"
+            className="h-9 sm:h-11 w-auto object-contain mb-2.5 sm:mb-3"
           />
           <p className="text-slate-500 text-xs text-center max-w-xs leading-relaxed">
             AI-Powered Metadata Studio for Stock Image Contributors
@@ -105,8 +115,8 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
         </div>
 
         {/* Auth Card */}
-        <div className="bg-white/95 rounded-3xl p-8 border border-slate-200/90 shadow-[0_10px_35px_rgba(0,0,0,0.04)] relative overflow-hidden backdrop-blur-xl">
-          <h2 className="text-lg font-bold text-slate-900 mb-5 flex items-center gap-2">
+        <div className="bg-white/95 rounded-3xl p-5 sm:p-8 border border-slate-200/90 shadow-[0_10px_35px_rgba(0,0,0,0.04)] relative overflow-hidden backdrop-blur-xl">
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 mb-5 flex items-center gap-2">
             {isSignUp ? <UserPlus className="w-4 h-4 text-indigo-600" /> : <LogIn className="w-4 h-4 text-indigo-600" />}
             {isSignUp ? "Create Professional Account" : "Sign In to Studio"}
           </h2>
@@ -131,7 +141,7 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@example.com"
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-600 focus:bg-white transition-all"
+                  className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-600 focus:bg-white transition-all"
                 />
               </div>
             </div>
@@ -148,7 +158,7 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-600 focus:bg-white transition-all"
+                  className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-600 focus:bg-white transition-all"
                 />
               </div>
             </div>
@@ -156,7 +166,7 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition-all shadow-sm hover:shadow flex items-center justify-center gap-2 cursor-pointer mt-5 active:scale-[0.99]"
+              className="w-full min-h-[44px] py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition-all shadow-sm hover:shadow flex items-center justify-center gap-2 cursor-pointer mt-5 active:scale-[0.99]"
             >
               {loading ? (
                 <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
@@ -178,16 +188,16 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
           <button
             onClick={handleGuestMode}
             disabled={loading}
-            className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
+            className="w-full min-h-[44px] py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
           >
             Explore as Guest
           </button>
 
-          <div className="mt-5 flex items-center justify-center gap-4">
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3 sm:gap-4">
             <button
               type="button"
               onClick={() => setIsSignUp(!isSignUp)}
-              className="text-xs text-indigo-600 hover:text-indigo-700 font-medium cursor-pointer"
+              className="min-h-[36px] sm:min-h-0 px-2 text-xs text-indigo-600 hover:text-indigo-700 font-medium cursor-pointer"
             >
               {isSignUp ? "Already have an account? Sign In" : "Don't have an account? Create one"}
             </button>
@@ -195,7 +205,7 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
               <button
                 type="button"
                 onClick={onCancel}
-                className="text-xs text-slate-500 hover:text-slate-800 font-medium inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[36px] sm:min-h-0 px-2 text-xs text-slate-500 hover:text-slate-800 font-medium inline-flex items-center gap-1 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 Back to Studio
@@ -224,17 +234,22 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
                   onChange={(e) => {
                     const val = e.target.value;
                     setApiUrlInput(val);
-                    if (val.trim()) {
-                      localStorage.setItem("LENS_LOGIC_API_URL", val.trim());
-                    } else {
-                      localStorage.removeItem("LENS_LOGIC_API_URL");
+                    const trimmed = val.trim();
+                    try {
+                      if (!trimmed) {
+                        localStorage.removeItem("LENS_LOGIC_API_URL");
+                      } else if (/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed)) {
+                        localStorage.setItem("LENS_LOGIC_API_URL", trimmed);
+                      }
+                    } catch {
+                      // Ignore storage errors
                     }
                   }}
                   className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-indigo-500 text-slate-800 font-mono"
                 />
               </div>
               <p className="text-[9px] text-slate-400 italic font-mono">
-                Targeting: {localStorage.getItem("LENS_LOGIC_API_URL") || "Relative Paths (Default)"}
+                Targeting: {apiUrlInput.trim() || "Relative Paths (Default)"}
               </p>
             </div>
           </details>

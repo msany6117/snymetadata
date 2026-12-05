@@ -4,23 +4,36 @@ import { compressToDataUrl } from "../lib/utils";
 const AUTH_TOKEN_STORAGE_KEY = "lenslogic_token";
 const USER_STORAGE_KEY = "lenslogic_user";
 
-export function getAuthToken(): string | null {
+// Keep bearer token strictly in memory; persistent sessions rely on HttpOnly cookies on same-origin.
+let inMemoryAuthToken: string | null = null;
+try {
+  localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+} catch {
+  // Ignore storage restrictions
+}
+
+function sameOriginCredentials(targetUrl: string): RequestCredentials {
+  return targetUrl.startsWith("/") ? "same-origin" : "omit";
+}
+
+function hasCachedSessionUser(): boolean {
   try {
-    return localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+    return Boolean(localStorage.getItem(USER_STORAGE_KEY));
   } catch {
-    return null;
+    return false;
   }
 }
 
+export function getAuthToken(): string | null {
+  return inMemoryAuthToken;
+}
+
 export function setAuthToken(token: string | null) {
+  inMemoryAuthToken = token && typeof token === "string" && token.trim() ? token.trim() : null;
   try {
-    if (token) {
-      localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
-    } else {
-      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-    }
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
   } catch {
-    // Ignore storage quota errors
+    // Ignore storage errors
   }
 }
 
@@ -33,10 +46,30 @@ export function getAuthHeaders(extra?: Record<string, string>): Record<string, s
   return headers;
 }
 
+export async function logoutSession(): Promise<void> {
+  setAuthToken(null);
+  try {
+    localStorage.removeItem(USER_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    const targetUrl = getApiUrl("/api/auth/logout");
+    await fetch(targetUrl, {
+      method: "POST",
+      credentials: sameOriginCredentials(targetUrl),
+    });
+  } catch {
+    // Offline/serverless ignore
+  }
+}
+
 export async function ensureGuestSession(existingUid?: string): Promise<any> {
-  const res = await fetch(getApiUrl("/api/auth/guest"), {
+  const targetUrl = getApiUrl("/api/auth/guest");
+  const res = await fetch(targetUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    credentials: sameOriginCredentials(targetUrl),
     body: JSON.stringify(existingUid ? { uid: existingUid } : {})
   });
   if (!res.ok) {
@@ -48,17 +81,21 @@ export async function ensureGuestSession(existingUid?: string): Promise<any> {
     setAuthToken(data.token);
   }
   if (data?.user) {
-    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
+    try {
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
+    } catch {
+      // Ignore storage quota errors
+    }
   }
   return data.user;
 }
 
 export async function verifyAuthSession(): Promise<any | null> {
-  const token = getAuthToken();
-  if (!token) return null;
   try {
-    const res = await fetch(getApiUrl("/api/auth/me"), {
-      headers: getAuthHeaders()
+    const targetUrl = getApiUrl("/api/auth/me");
+    const res = await fetch(targetUrl, {
+      headers: getAuthHeaders(),
+      credentials: sameOriginCredentials(targetUrl),
     });
     if (res.status === 401) {
       setAuthToken(null);
@@ -67,7 +104,11 @@ export async function verifyAuthSession(): Promise<any | null> {
     if (!res.ok) return null;
     const data = await res.json();
     if (data?.user) {
-      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
+      try {
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
+      } catch {
+        // Ignore storage quota errors
+      }
       return data.user;
     }
   } catch {
@@ -112,7 +153,7 @@ export async function saveUserProfile(uid: string, email: string, data?: Partial
   savedSettings: any;
   role: "user" | "admin";
 }>) {
-  if (!getAuthToken()) {
+  if (!getAuthToken() && !hasCachedSessionUser()) {
     return;
   }
   const payload: Record<string, any> = { uid, email };
@@ -123,10 +164,12 @@ export async function saveUserProfile(uid: string, email: string, data?: Partial
     payload.role = data.role;
   }
 
+  const targetUrl = getApiUrl("/api/users/update");
   const postUpdate = () =>
-    fetch(getApiUrl("/api/users/update"), {
+    fetch(targetUrl, {
       method: "POST",
       headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      credentials: sameOriginCredentials(targetUrl),
       body: JSON.stringify(payload)
     });
 
@@ -188,7 +231,7 @@ export async function getUserProfile(uid: string) {
 // Save an asset to the Express custom database
 export async function saveAsset(asset: ImageMetadata, userId: string) {
   try {
-    if (!getAuthToken()) return;
+    if (!getAuthToken() && !hasCachedSessionUser()) return;
     // Compress preview image to optimize transmission size
     let compressedPreview = asset.preview;
     if (asset.preview) {
@@ -223,9 +266,11 @@ export async function saveAsset(asset: ImageMetadata, userId: string) {
       createdAt: asset.createdAt || new Date().toISOString()
     };
 
-    const res = await fetch(getApiUrl("/api/assets"), {
+    const targetUrl = getApiUrl("/api/assets");
+    const res = await fetch(targetUrl, {
       method: "POST",
       headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      credentials: sameOriginCredentials(targetUrl),
       body: JSON.stringify(assetData)
     });
 
@@ -240,9 +285,11 @@ export async function saveAsset(asset: ImageMetadata, userId: string) {
 // Load all assets for a user
 export async function loadUserAssets(userId: string): Promise<ImageMetadata[]> {
   try {
-    if (!getAuthToken()) return [];
-    const res = await fetch(getApiUrl(`/api/assets?userId=${encodeURIComponent(userId)}`), {
-      headers: getAuthHeaders()
+    if (!getAuthToken() && !hasCachedSessionUser()) return [];
+    const targetUrl = getApiUrl(`/api/assets?userId=${encodeURIComponent(userId)}`);
+    const res = await fetch(targetUrl, {
+      headers: getAuthHeaders(),
+      credentials: sameOriginCredentials(targetUrl),
     });
     if (!res.ok) {
       throw new Error("Failed to load assets.");
@@ -271,10 +318,12 @@ export async function loadUserAssets(userId: string): Promise<ImageMetadata[]> {
 // Delete an asset from database
 export async function deleteAssetFromDb(assetId: string) {
   try {
-    if (!getAuthToken()) return;
-    const res = await fetch(getApiUrl(`/api/assets/${encodeURIComponent(assetId)}`), {
+    if (!getAuthToken() && !hasCachedSessionUser()) return;
+    const targetUrl = getApiUrl(`/api/assets/${encodeURIComponent(assetId)}`);
+    const res = await fetch(targetUrl, {
       method: "DELETE",
-      headers: getAuthHeaders()
+      headers: getAuthHeaders(),
+      credentials: sameOriginCredentials(targetUrl),
     });
     if (!res.ok) {
       throw new Error("Failed to delete asset.");
@@ -287,10 +336,12 @@ export async function deleteAssetFromDb(assetId: string) {
 // Clear all assets for a user from database
 export async function clearAllAssetsFromDb(userId: string) {
   try {
-    if (!getAuthToken()) return;
-    const res = await fetch(getApiUrl("/api/assets/clear"), {
+    if (!getAuthToken() && !hasCachedSessionUser()) return;
+    const targetUrl = getApiUrl("/api/assets/clear");
+    const res = await fetch(targetUrl, {
       method: "POST",
       headers: getAuthHeaders({ "Content-Type": "application/json" }),
+      credentials: sameOriginCredentials(targetUrl),
       body: JSON.stringify({ userId })
     });
     if (!res.ok) {
@@ -303,8 +354,10 @@ export async function clearAllAssetsFromDb(userId: string) {
 
 // Admin function: Load all users
 export async function adminLoadAllUsers() {
-  const res = await fetch(getApiUrl("/api/admin/users"), {
-    headers: getAuthHeaders()
+  const targetUrl = getApiUrl("/api/admin/users");
+  const res = await fetch(targetUrl, {
+    headers: getAuthHeaders(),
+    credentials: sameOriginCredentials(targetUrl),
   });
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
@@ -315,8 +368,10 @@ export async function adminLoadAllUsers() {
 
 // Admin function: Load all assets for metrics
 export async function adminLoadAllAssets() {
-  const res = await fetch(getApiUrl("/api/admin/assets"), {
-    headers: getAuthHeaders()
+  const targetUrl = getApiUrl("/api/admin/assets");
+  const res = await fetch(targetUrl, {
+    headers: getAuthHeaders(),
+    credentials: sameOriginCredentials(targetUrl),
   });
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));

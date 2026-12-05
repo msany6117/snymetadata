@@ -1,22 +1,17 @@
 import {
   ALL_ALGORITHMS,
-  AiBlueprint,
   BG_TAXONOMY,
   BgAlgorithmId,
-  BgCategoryOption,
   BgShaderStyle,
   ColorStyleOption,
   ComplexityLevel,
   CORE_BG_CATEGORIES,
   CoreBgCategory,
-  ReferenceImagePayload,
   TechBgParams,
   findStyleById,
   resolveTargetDimensions,
 } from './techBgTypes';
 import { renderWebGLFieldToCanvas } from './techBgShaders';
-import { renderDynamicGlslToCanvas } from './techBgDynamicShaders';
-import { executeDynamicCanvasCode } from './techBgDynamicCanvas';
 
 // ============================================================================
 // Seeded PRNG & Math Utilities
@@ -56,10 +51,6 @@ export function generateGenerationId(): string {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
-}
-
-function isValidHex(hex: unknown): hex is string {
-  return typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex.trim());
 }
 
 function hexToRgb01(hex: string): [number, number, number] {
@@ -152,119 +143,6 @@ const yieldFrame = (): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, 0));
 
 // ============================================================================
-// AI Creative Director API Client (/api/bg/think)
-// ============================================================================
-
-export async function requestAiBlueprints(options: {
-  category: BgCategoryOption;
-  styleName?: string;
-  prompt: string;
-  colorStyle: ColorStyleOption;
-  complexity: ComplexityLevel;
-  aspectLabel: string;
-  count: number;
-  recentConcepts?: string[];
-  referenceImage?: ReferenceImagePayload;
-  previousBlueprint?: AiBlueprint;
-  refineInstruction?: string;
-  apiKey?: string;
-  signal?: AbortSignal;
-}): Promise<AiBlueprint[]> {
-  const response = await fetch('/api/bg/think', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal: options.signal,
-    body: JSON.stringify({
-      category: options.category,
-      styleName: options.styleName || 'ai-invention',
-      prompt: options.prompt,
-      colorStyle: options.colorStyle,
-      complexity: options.complexity,
-      aspectLabel: options.aspectLabel,
-      count: options.count,
-      recentConcepts: options.recentConcepts || [],
-      referenceImage: options.referenceImage
-        ? {
-            mimeType: options.referenceImage.mimeType,
-            data: options.referenceImage.data,
-          }
-        : undefined,
-      previousBlueprint: options.previousBlueprint,
-      refineInstruction: options.refineInstruction,
-      apiKey: options.apiKey,
-    }),
-  });
-
-  const rawText = await response.text();
-  let data: any = {};
-  if (rawText) {
-    try {
-      data = JSON.parse(rawText);
-    } catch {
-      data = {};
-    }
-  }
-  const isHtml = (response.headers.get('content-type') || '').includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(rawText);
-  if (!response.ok) {
-    throw new Error(
-      data?.error ||
-        (isHtml ? `Server temporarily unavailable (HTTP ${response.status}). Please retry in a moment.` : `AI Creative Director error (${response.status})`)
-    );
-  }
-  if (!Array.isArray(data?.blueprints) || data.blueprints.length === 0) {
-    throw new Error('AI Creative Director returned no blueprints.');
-  }
-  return data.blueprints as AiBlueprint[];
-}
-
-export interface AiKeyCandidate {
-  id: string;
-  label?: string;
-  key: string;
-  provider?: string;
-}
-
-export async function requestAiRepair(options: {
-  glslCode?: string;
-  canvasCode?: string;
-  errorLog: string;
-  conceptTitle?: string;
-  apiKey?: string;
-  apiKeys?: Array<AiKeyCandidate | string>;
-  activeKeyId?: string | null;
-  signal?: AbortSignal;
-}): Promise<{ glslCode?: string; canvasCode?: string }> {
-  const response = await fetch('/api/bg/repair', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal: options.signal,
-    body: JSON.stringify({
-      glslCode: options.glslCode,
-      canvasCode: options.canvasCode,
-      errorLog: options.errorLog,
-      conceptTitle: options.conceptTitle,
-      apiKey: options.apiKey,
-      apiKeys: options.apiKeys,
-      activeKeyId: options.activeKeyId,
-    }),
-  });
-
-  const rawText = await response.text();
-  let data: any = {};
-  if (rawText) {
-    try {
-      data = JSON.parse(rawText);
-    } catch {
-      data = {};
-    }
-  }
-  if (!response.ok) {
-    throw new Error(data?.error || `Repair failed (${response.status})`);
-  }
-  return data as { glslCode?: string; canvasCode?: string };
-}
-
-// ============================================================================
 // Palette & Composition Resolution
 // ============================================================================
 
@@ -279,8 +157,7 @@ interface ResolvedPalette {
 
 function resolvePalette(
   params: TechBgParams,
-  rng: () => number,
-  blueprint?: AiBlueprint
+  rng: () => number
 ): ResolvedPalette {
   const style = params.colorStyle;
   let base: [number, number, number];
@@ -296,22 +173,6 @@ function resolvePalette(
     accent = hexToRgb01(params.customPalette.accent);
     highlight = hexToRgb01(params.customPalette.highlight);
     base = hexToRgb01(params.baseColor);
-    const lum = base[0] * 0.299 + base[1] * 0.587 + base[2] * 0.114;
-    isLight = lum > 0.58;
-  } else if (
-    style === 'Random / AI-Curated' &&
-    blueprint &&
-    isValidHex(blueprint.paletteBase) &&
-    isValidHex(blueprint.palettePrimary) &&
-    isValidHex(blueprint.paletteSecondary) &&
-    isValidHex(blueprint.paletteAccent) &&
-    isValidHex(blueprint.paletteHighlight)
-  ) {
-    base = hexToRgb01(blueprint.paletteBase);
-    primary = hexToRgb01(blueprint.palettePrimary);
-    secondary = hexToRgb01(blueprint.paletteSecondary);
-    accent = hexToRgb01(blueprint.paletteAccent);
-    highlight = hexToRgb01(blueprint.paletteHighlight);
     const lum = base[0] * 0.299 + base[1] * 0.587 + base[2] * 0.114;
     isLight = lum > 0.58;
   } else if (style === 'Blue & Cyan') {
@@ -418,7 +279,7 @@ export function resolvePaletteHexPreview(params: TechBgParams): {
   // Consume the same initial RNG state as resolveComposition does? Wait:
   // resolveComposition runs before resolvePalette in renderBackgroundToCanvas; we mirror that order
   resolveComposition(params, rng);
-  const p = resolvePalette(params, rng, params.aiBlueprint);
+  const p = resolvePalette(params, rng);
   return {
     base: rgb01ToHex(p.base),
     primary: rgb01ToHex(p.primary),
@@ -438,8 +299,6 @@ interface ResolvedComposition {
   lightAngle: number;
   geometryScale: number;
   conceptTitle: string;
-  marketDemandInsight?: string;
-  creativeRationale?: string;
   supportsTransparency: boolean;
 }
 
@@ -581,20 +440,18 @@ function resolveComposition(
   params: TechBgParams,
   rng: () => number
 ): ResolvedComposition {
-  const bp = params.aiBlueprint;
   const isAutoCategory = !params.category || params.category.startsWith('Auto');
   const userForcedCategory = !isAutoCategory ? params.category : null;
-  const selectedStyle =
-    params.styleSelection && params.styleSelection !== 'ai-invention'
-      ? findStyleById(params.styleSelection)
-      : null;
+  const isAutoStyle =
+    !params.styleSelection ||
+    params.styleSelection === 'procedural-auto' ||
+    params.styleSelection === 'ai-invention';
+  const selectedStyle = !isAutoStyle ? findStyleById(params.styleSelection) : null;
 
   let resolvedCategory: CoreBgCategory =
     userForcedCategory ||
     selectedStyle?.category.name ||
-    (bp?.resolvedCategory && CORE_BG_CATEGORIES.includes(bp.resolvedCategory)
-      ? bp.resolvedCategory
-      : CORE_BG_CATEGORIES[Math.floor(rng() * CORE_BG_CATEGORIES.length)]);
+    CORE_BG_CATEGORIES[Math.floor(rng() * CORE_BG_CATEGORIES.length)];
 
   let algorithmId: BgAlgorithmId;
   if (params.algorithmOverride !== 'auto' && VALID_ALGO_SET.has(params.algorithmOverride)) {
@@ -604,19 +461,9 @@ function resolveComposition(
     }
   } else if (selectedStyle && STYLE_TO_FALLBACK_ALGO[selectedStyle.style.id]) {
     algorithmId = STYLE_TO_FALLBACK_ALGO[selectedStyle.style.id];
-  } else if (bp?.algorithmId && VALID_ALGO_SET.has(bp.algorithmId)) {
-    algorithmId = bp.algorithmId;
   } else if (CATEGORY_FALLBACK_ALGOS[resolvedCategory]) {
     const allowedAlgos = CATEGORY_FALLBACK_ALGOS[resolvedCategory];
     algorithmId = allowedAlgos[Math.floor(rng() * allowedAlgos.length)];
-  } else if (bp) {
-    const hint = `${bp.resolvedCategory || ''} ${bp.conceptTitle || ''} ${bp.styleName || ''}`.toLowerCase();
-    if (/circuit|chip|pcb|matrix|cyber/.test(hint)) algorithmId = 'circuit-board';
-    else if (/voronoi|crystal|glass|caustic/.test(hint)) algorithmId = 'voronoi-patterns';
-    else if (/chrome|liquid|metal/.test(hint)) algorithmId = 'liquid-chrome';
-    else if (/torus|ring|donut/.test(hint)) algorithmId = '3d-torus';
-    else if (/wave|silk|aurora|mesh|gradient|fluid|soft|pastel|calm/.test(hint)) algorithmId = 'flow-waves';
-    else algorithmId = bp.renderMode === 'glsl' ? '3d-spheres' : 'flow-waves';
   } else {
     algorithmId = ALL_ALGORITHMS[Math.floor(rng() * ALL_ALGORITHMS.length)];
   }
@@ -632,42 +479,18 @@ function resolveComposition(
   ];
   const fallbackFocal = focalPresets[Math.floor(rng() * focalPresets.length)];
 
-  const bpApplies =
-    Boolean(bp) &&
-    (!userForcedCategory || bp!.resolvedCategory === userForcedCategory);
+  const focalX = clamp(fallbackFocal[0] + (params.offsetX || 0) / 220, 0.1, 0.9);
+  const focalY = clamp(fallbackFocal[1] + (params.offsetY || 0) / 220, 0.1, 0.9);
 
-  const baseFocalX = bpApplies
-    ? clamp(Number(bp!.focalX) || fallbackFocal[0], 0.18, 0.82)
-    : fallbackFocal[0];
-  const baseFocalY = bpApplies
-    ? clamp(Number(bp!.focalY) || fallbackFocal[1], 0.18, 0.82)
-    : fallbackFocal[1];
-  const focalX = clamp(baseFocalX + (params.offsetX || 0) / 220, 0.1, 0.9);
-  const focalY = clamp(baseFocalY + (params.offsetY || 0) / 220, 0.1, 0.9);
-
-  const baseAngleDeg = bpApplies ? Number(bp!.lightAngleDeg) || 0 : Math.round(rng() * 360);
+  const baseAngleDeg = Math.round(rng() * 360);
   const lightAngle = (((baseAngleDeg + params.rotation) % 360) * Math.PI) / 180;
 
-  const aiScale = bpApplies ? clamp(Number(bp!.geometryScale) || 1, 0.65, 1.5) : 1.0;
-  const geometryScale = clamp((params.scale / 100) * aiScale, 0.35, 2.5);
+  const geometryScale = clamp(params.scale / 100, 0.35, 2.5);
 
-  const styleName =
-    (bpApplies && bp?.styleName) ||
-    selectedStyle?.style.name ||
-    formatAlgoLabel(algorithmId);
-
-  const hasDynamicCode = Boolean(
-    bpApplies &&
-      bp &&
-      (((bp.renderMode === 'glsl' || bp.renderMode === 'hybrid') && bp.glslCode?.trim()) ||
-        ((bp.renderMode === 'canvas' || bp.renderMode === 'hybrid') && bp.canvasCode?.trim()))
-  );
-
-  const supportsTransparency = hasDynamicCode
-    ? Boolean(bp?.supportsTransparency)
-    : selectedStyle
-      ? selectedStyle.style.supportsTransparency
-      : TRANSPARENT_CAPABLE[algorithmId];
+  const styleName = selectedStyle?.style.name || formatAlgoLabel(algorithmId);
+  const supportsTransparency = selectedStyle
+    ? selectedStyle.style.supportsTransparency
+    : TRANSPARENT_CAPABLE[algorithmId];
 
   return {
     resolvedCategory,
@@ -677,9 +500,7 @@ function resolveComposition(
     focalPoint: [focalX, focalY],
     lightAngle,
     geometryScale,
-    conceptTitle: bpApplies && bp?.conceptTitle ? bp.conceptTitle : styleName,
-    marketDemandInsight: bpApplies ? bp?.marketDemandInsight : undefined,
-    creativeRationale: bpApplies ? bp?.creativeRationale : undefined,
+    conceptTitle: styleName,
     supportsTransparency,
   };
 }
@@ -725,8 +546,8 @@ function renderCircuitBoard(s: DrawState) {
   ctx.lineJoin = 'round';
 
   const vias: Array<{ x: number; y: number; r: number; bright: boolean }> = [];
-  const cols = Math.floor(w / step);
-  const rows = Math.floor(h / step);
+  const cols = Math.max(1, Math.floor(w / step));
+  const rows = Math.max(1, Math.floor(h / step));
 
   for (let i = 0; i < count; i++) {
     let cx = Math.floor(rng() * cols) * step;
@@ -1428,7 +1249,7 @@ function renderHalftoneMatrix(s: DrawState) {
       const nx = x / w - s.comp.focalPoint[0];
       const ny = y / h - s.comp.focalPoint[1];
       const d = clamp(1 - Math.hypot(nx, ny) * 1.2 + (nx * lx + ny * ly) * 0.5, 0.08, 1);
-      const r = step * 0.4 * d * clamp(lineScale, 0.5, 1.4);
+      const r = Math.max(0.2, step * 0.4 * d * clamp(lineScale, 0.5, 1.4));
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fillStyle = rgb01ToCss(palette.accent, (0.16 + d * 0.5) * (0.5 + glow * 0.5));
@@ -1667,22 +1488,14 @@ export interface RenderResult {
   styleName: string;
   algorithmId: BgAlgorithmId;
   conceptTitle: string;
-  marketDemandInsight?: string;
-  creativeRationale?: string;
-  renderModeLabel: 'AI GLSL' | 'AI Canvas' | 'AI Hybrid' | 'Procedural';
+  renderModeLabel: 'Procedural';
   supportsTransparency: boolean;
-  renderWarning?: string;
-  repairedGlslCode?: string;
-  repairedCanvasCode?: string;
 }
 
 export async function renderBackgroundToCanvas(
   params: TechBgParams,
   options?: {
     previewMaxEdge?: number;
-    apiKey?: string;
-    apiKeys?: Array<AiKeyCandidate | string>;
-    activeKeyId?: string | null;
     signal?: AbortSignal;
   }
 ): Promise<RenderResult> {
@@ -1701,7 +1514,7 @@ export async function renderBackgroundToCanvas(
   const seedFloat = (seedInt % 10000) / 100;
 
   const comp = resolveComposition(params, rng);
-  const palette = resolvePalette(params, rng, params.aiBlueprint);
+  const palette = resolvePalette(params, rng);
 
   const canvas = document.createElement('canvas');
   canvas.width = renderW;
@@ -1712,252 +1525,40 @@ export async function renderBackgroundToCanvas(
   const density = clamp(params.density / 100, 0.05, 1);
   const glow = clamp(params.glowIntensity / 100, 0, 1);
   const depth = clamp(params.depth / 100, 0, 1);
-  const warpVal = clamp(((params.warp ?? 45) / 100) * 1.4, 0, 1.5);
-  const grainVal = clamp((params.grain ?? 0) / 100, 0, 1);
-  const offsetXNorm = clamp((params.offsetX ?? 0) / 100, -1, 1);
-  const offsetYNorm = clamp((params.offsetY ?? 0) / 100, -1, 1);
   const lineScale = clamp(params.lineWeight / 100, 0.4, 2.2);
   const compMult = COMPLEXITY_MULT[params.complexity];
   const useTransparent = params.transparentBackground && comp.supportsTransparency;
+  const renderModeLabel: RenderResult['renderModeLabel'] = 'Procedural';
 
-  const bp = params.aiBlueprint;
-  const hasGlsl = Boolean(
-    bp && (bp.renderMode === 'glsl' || bp.renderMode === 'hybrid') && bp.glslCode?.trim()
+  ctx.clearRect(0, 0, renderW, renderH);
+  await renderWebGLFieldToCanvas(
+    ctx,
+    renderW,
+    renderH,
+    {
+      style: comp.shaderStyle,
+      seedFloat,
+      baseRgb: palette.base,
+      primaryRgb: palette.primary,
+      secondaryRgb: palette.secondary,
+      accentRgb: palette.accent,
+      highlightRgb: palette.highlight,
+      focalPoint: comp.focalPoint,
+      lightAngle: comp.lightAngle,
+      density,
+      glow,
+      depth,
+      lineWeight: lineScale,
+      isLightTheme: palette.isLight,
+      transparentBackground: useTransparent,
+      geometryScale: comp.geometryScale,
+    },
+    options?.signal
   );
-  const hasCanvas = Boolean(
-    bp && (bp.renderMode === 'canvas' || bp.renderMode === 'hybrid') && bp.canvasCode?.trim()
-  );
 
-  let dynamicRendered = false;
-  let renderModeLabel: RenderResult['renderModeLabel'] = 'Procedural';
-  let renderWarning: string | undefined;
-  let repairedGlslCode: string | undefined;
-  let repairedCanvasCode: string | undefined;
-
-  if (bp && (hasGlsl || hasCanvas)) {
-    let glslOk = !hasGlsl;
-    let canvasOk = !hasCanvas;
-
-    if (hasGlsl && bp.glslCode) {
-      const uniforms = {
-        seedFloat,
-        baseRgb: palette.base,
-        primaryRgb: palette.primary,
-        secondaryRgb: palette.secondary,
-        accentRgb: palette.accent,
-        highlightRgb: palette.highlight,
-        density,
-        geometryScale: comp.geometryScale,
-        rotationRad: comp.lightAngle,
-        offset: [offsetXNorm, offsetYNorm] as [number, number],
-        warp: warpVal,
-        grain: grainVal,
-        lineWeight: lineScale,
-        glow,
-        depth,
-        isLightTheme: palette.isLight,
-        transparentBackground: useTransparent,
-      };
-
-      let glslAttempt = await renderDynamicGlslToCanvas(
-        ctx,
-        renderW,
-        renderH,
-        bp.glslCode,
-        uniforms,
-        options?.signal
-      );
-
-      if (glslAttempt.ok === false && !options?.signal?.aborted) {
-        const originalErr = glslAttempt.errorLog;
-        for (let repairPass = 0; repairPass < 2 && glslAttempt.ok === false && !options?.signal?.aborted; repairPass++) {
-          const currentErr = glslAttempt.errorLog;
-          try {
-            const repaired = await requestAiRepair({
-              glslCode: bp.glslCode,
-              errorLog: currentErr,
-              conceptTitle: bp.conceptTitle,
-              apiKey: options?.apiKey,
-              apiKeys: options?.apiKeys,
-              activeKeyId: options?.activeKeyId,
-              signal: options?.signal,
-            });
-            if (repaired.glslCode?.trim()) {
-              bp.glslCode = repaired.glslCode;
-              glslAttempt = await renderDynamicGlslToCanvas(
-                ctx,
-                renderW,
-                renderH,
-                bp.glslCode,
-                uniforms,
-                options?.signal
-              );
-              if (glslAttempt.ok) {
-                repairedGlslCode = bp.glslCode;
-              }
-            } else {
-              break;
-            }
-          } catch {
-            // Repair failed; try next pass or surface via renderWarning
-            break;
-          }
-        }
-        if (glslAttempt.ok === false) {
-          renderWarning = `AI GLSL shader fell back to procedural (${glslAttempt.errorLog.split('\n')[0] || originalErr}).`;
-        }
-      }
-      glslOk = glslAttempt.ok;
-    }
-
-    if (options?.signal?.aborted) {
-      throw new DOMException('Render aborted', 'AbortError');
-    }
-
-    if (glslOk && hasCanvas && bp.canvasCode) {
-      if (!hasGlsl) {
-        if (useTransparent) {
-          ctx.clearRect(0, 0, renderW, renderH);
-        } else {
-          ctx.fillStyle = rgb01ToCss(palette.base, 1);
-          ctx.fillRect(0, 0, renderW, renderH);
-        }
-      }
-
-      const hexPalette = {
-        base: rgb01ToHex(palette.base),
-        primary: rgb01ToHex(palette.primary),
-        secondary: rgb01ToHex(palette.secondary),
-        accent: rgb01ToHex(palette.accent),
-        highlight: rgb01ToHex(palette.highlight),
-        isLight: palette.isLight,
-      };
-      const rotDeg = (((Number(bp.lightAngleDeg) || 0) + params.rotation) % 360 + 360) % 360;
-      const canvasInput = {
-        ctx,
-        w: renderW,
-        h: renderH,
-        seedFloat,
-        rng,
-        density,
-        scale: comp.geometryScale,
-        rotationDeg: rotDeg,
-        rotationRad: comp.lightAngle,
-        offsetX: offsetXNorm,
-        offsetY: offsetYNorm,
-        warp: warpVal,
-        grain: grainVal,
-        lineWeight: lineScale,
-        glow,
-        depth,
-        transparent: useTransparent,
-        palette: hexPalette,
-      };
-
-      let canvasAttempt = executeDynamicCanvasCode(bp.canvasCode, canvasInput);
-
-      if (canvasAttempt.ok === false && !options?.signal?.aborted) {
-        const originalErr = canvasAttempt.errorMsg;
-        try {
-          const repaired = await requestAiRepair({
-            canvasCode: bp.canvasCode,
-            errorLog: originalErr,
-            conceptTitle: bp.conceptTitle,
-            apiKey: options?.apiKey,
-            apiKeys: options?.apiKeys,
-            activeKeyId: options?.activeKeyId,
-            signal: options?.signal,
-          });
-          if (repaired.canvasCode?.trim()) {
-            bp.canvasCode = repaired.canvasCode;
-            if (hasGlsl && bp.glslCode) {
-              ctx.clearRect(0, 0, renderW, renderH);
-              await renderDynamicGlslToCanvas(
-                ctx,
-                renderW,
-                renderH,
-                bp.glslCode,
-                {
-                  seedFloat,
-                  baseRgb: palette.base,
-                  primaryRgb: palette.primary,
-                  secondaryRgb: palette.secondary,
-                  accentRgb: palette.accent,
-                  highlightRgb: palette.highlight,
-                  density,
-                  geometryScale: comp.geometryScale,
-                  rotationRad: comp.lightAngle,
-                  offset: [offsetXNorm, offsetYNorm],
-                  warp: warpVal,
-                  grain: grainVal,
-                  lineWeight: lineScale,
-                  glow,
-                  depth,
-                  isLightTheme: palette.isLight,
-                  transparentBackground: useTransparent,
-                },
-                options?.signal
-              );
-            } else {
-              if (useTransparent) ctx.clearRect(0, 0, renderW, renderH);
-              else {
-                ctx.fillStyle = rgb01ToCss(palette.base, 1);
-                ctx.fillRect(0, 0, renderW, renderH);
-              }
-            }
-            canvasAttempt = executeDynamicCanvasCode(bp.canvasCode, canvasInput);
-            if (canvasAttempt.ok) {
-              repairedCanvasCode = bp.canvasCode;
-            }
-          }
-        } catch {
-          // Repair failed; surfaced via renderWarning below
-        }
-        if (canvasAttempt.ok === false) {
-          renderWarning = `AI Canvas script fell back to procedural (${canvasAttempt.errorMsg}).`;
-        }
-      }
-      canvasOk = canvasAttempt.ok;
-    }
-
-    if (glslOk && canvasOk) {
-      dynamicRendered = true;
-      renderModeLabel =
-        hasGlsl && hasCanvas ? 'AI Hybrid' : hasGlsl ? 'AI GLSL' : 'AI Canvas';
-    }
+  if (options?.signal?.aborted) {
+    throw new DOMException('Render aborted', 'AbortError');
   }
-
-  if (!dynamicRendered) {
-    // Fallback procedural renderer (when AI Director is off or custom shader failed)
-    ctx.clearRect(0, 0, renderW, renderH);
-    await renderWebGLFieldToCanvas(
-      ctx,
-      renderW,
-      renderH,
-      {
-        style: comp.shaderStyle,
-        seedFloat,
-        baseRgb: palette.base,
-        primaryRgb: palette.primary,
-        secondaryRgb: palette.secondary,
-        accentRgb: palette.accent,
-        highlightRgb: palette.highlight,
-        focalPoint: comp.focalPoint,
-        lightAngle: comp.lightAngle,
-        density,
-        glow,
-        depth,
-        lineWeight: lineScale,
-        isLightTheme: palette.isLight,
-        transparentBackground: useTransparent,
-        geometryScale: comp.geometryScale,
-      },
-      options?.signal
-    );
-
-    if (options?.signal?.aborted) {
-      throw new DOMException('Render aborted', 'AbortError');
-    }
 
     const minDim = Math.min(renderW, renderH);
     const state: DrawState = {
@@ -2037,10 +1638,9 @@ export async function renderBackgroundToCanvas(
       case 'halftone-matrix':
         renderHalftoneMatrix(state);
         break;
-      case 'isometric-architecture':
-        renderIsometricArchitecture(state);
-        break;
-    }
+    case 'isometric-architecture':
+      renderIsometricArchitecture(state);
+      break;
   }
 
   if (Math.max(renderW, renderH) > 2000) {
@@ -2064,13 +1664,8 @@ export async function renderBackgroundToCanvas(
     styleName: comp.styleName,
     algorithmId: comp.algorithmId,
     conceptTitle: comp.conceptTitle,
-    marketDemandInsight: comp.marketDemandInsight,
-    creativeRationale: comp.creativeRationale,
     renderModeLabel,
     supportsTransparency: comp.supportsTransparency,
-    renderWarning,
-    repairedGlslCode,
-    repairedCanvasCode,
   };
 }
 
@@ -2101,7 +1696,7 @@ export async function canvasToBlobAsync(
 
 export function createRandomParamVariation(current: TechBgParams): TechBgParams {
   const colorChoices: ColorStyleOption[] = [
-    'Random / AI-Curated',
+    'Random / Procedural',
     'Blue & Cyan',
     'Purple & Violet',
     'Black & Gold',
@@ -2134,6 +1729,5 @@ export function createRandomParamVariation(current: TechBgParams): TechBgParams 
     grain: Math.round(6 + Math.random() * 18),
     vignette: Math.round(12 + Math.random() * 25),
     useCustomBaseColor: false,
-    aiBlueprint: undefined,
   };
 }

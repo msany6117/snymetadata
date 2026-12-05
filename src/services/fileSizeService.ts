@@ -217,9 +217,8 @@ function expandPngLossless(bytes: Uint8Array, targetBytes: number): Uint8Array {
       iendOffset = pos;
       break;
     }
-    const nextPos = pos + 12 + chunkLen;
-    if (nextPos > bytes.length || chunkLen > 0x7fffffff) break;
-    pos = nextPos;
+    if (chunkLen > 0x7fffffff || chunkLen > bytes.length - pos - 12) break;
+    pos = pos + 12 + chunkLen;
   }
 
   if (iendOffset === -1) {
@@ -322,6 +321,9 @@ function expandWebpLossless(
   xmpChunk.set(xmpEndBytes, 8 + xmpPayloadLen - xmpEndBytes.length);
 
   if (hasVp8x) {
+    if (bytes.length < 21) {
+      throw new Error('Invalid truncated WebP VP8X header.');
+    }
     const result = new Uint8Array(bytes.length + xmpChunk.length);
     result.set(bytes, 0);
     // Set XMP flag bit (0x04) in VP8X flags byte at offset 20
@@ -580,7 +582,10 @@ function expandPdfLossless(bytes: Uint8Array, targetBytes: number): Uint8Array {
   }
 
   // Fallback for PDF 1.5+ /Type /XRef streams: parse /Size & /Root from the XRef stream near prevXrefOffset
-  const xrefWindowStart = Math.max(0, prevXrefOffset);
+  if (!Number.isFinite(prevXrefOffset) || prevXrefOffset < 0 || prevXrefOffset >= bytes.length) {
+    throw new Error('Invalid PDF cross-reference offset.');
+  }
+  const xrefWindowStart = prevXrefOffset;
   const xrefWindowEnd = Math.min(bytes.length, xrefWindowStart + 4096);
   const xrefText = dec.decode(bytes.subarray(xrefWindowStart, xrefWindowEnd));
   const sizeMatch = xrefText.match(/\/Size\s+(\d+)/);
@@ -692,9 +697,10 @@ export async function expandFileSizeLossless(
     options.maxAllowedBytes ?? STRICT_MAX_UNDER_30MB_BYTES,
     STRICT_MAX_UNDER_30MB_BYTES
   );
+  const safeTargetInput = Number.isFinite(options.targetBytes) ? options.targetBytes : MIN_1MB_BYTES;
   const clampedTarget = Math.max(
     MIN_1MB_BYTES,
-    Math.min(maxAllowed, Math.round(options.targetBytes))
+    Math.min(maxAllowed, Math.round(safeTargetInput))
   );
 
   const ext = (file.name.split('.').pop() || '').toLowerCase();

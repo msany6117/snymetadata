@@ -1,5 +1,6 @@
 import { writePsd, readPsd, initializeCanvas, type Psd, type Layer } from 'ag-psd';
 import JSZip from 'jszip';
+import { getSrgbIccProfile, injectJpegSrgbIcc, type ExportColorMode } from '../utils/srgbProfile';
 
 // Initialize canvas helpers for browser environments
 if (typeof document !== 'undefined') {
@@ -22,6 +23,7 @@ export interface FreepikPackOptions {
   targetWidth?: number;
   targetHeight?: number;
   dpi?: number; // Freepik standard is 300 PPI
+  colorMode?: ExportColorMode; // 'sRGB' (default for PSD) or 'RGB'
   transparentPsd?: boolean; // Enable transparent canvas for PSD
   previewBgStyle?: 'checkerboard' | 'solid' | 'auto'; // 'checkerboard' for transparent preview
   backgroundColor?: string; // hex like '#ffffff' when solid background is selected
@@ -45,6 +47,8 @@ export interface FreepikPackResult {
   jpgSizeFormatted: string;
   dimensions: { width: number; height: number };
   dpi: number;
+  colorMode: ExportColorMode;
+  colorModeLabel: string;
   isTransparent: boolean;
   previewBgType: 'checkerboard' | 'solid';
   isCompliant: boolean;
@@ -55,11 +59,11 @@ const MIN_PSD_SIZE = 2 * 1024 * 1024; // 2MB strictly required by Freepik
 const MAX_PSD_SIZE = 200 * 1024 * 1024; // 200MB max limit
 
 export function formatBytes(bytes: number, decimals = 2): string {
-  if (bytes === 0) return '0 Bytes';
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 Bytes';
   const k = 1024;
   const dm = decimals < 0 ? 0 : decimals;
   const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
   return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
 }
 
@@ -87,11 +91,11 @@ export function loadImage(source: File | Blob | string): Promise<HTMLImageElemen
       }
       resolve(img);
     };
-    img.onerror = (e) => {
+    img.onerror = () => {
       if (objectUrl) {
         URL.revokeObjectURL(objectUrl);
       }
-      reject(new Error('Failed to load image file: ' + e));
+      reject(new Error('Failed to load image file.'));
     };
 
     if (typeof source === 'string') {
@@ -113,7 +117,7 @@ export function detectTransparency(source: HTMLImageElement | HTMLCanvasElement)
     const w = 'naturalWidth' in source ? (source.naturalWidth || source.width) : source.width;
     const h = 'naturalHeight' in source ? (source.naturalHeight || source.height) : source.height;
 
-    const scale = Math.min(1, sampleSize / Math.max(w, h));
+    const scale = Math.min(1, sampleSize / Math.max(1, w, h));
     const sw = Math.max(1, Math.round(w * scale));
     const sh = Math.max(1, Math.round(h * scale));
 
@@ -269,8 +273,8 @@ export async function convertFileToFreepikPsdPack(
   const originalHeight = img.naturalHeight || img.height || 2400;
 
   // 1. Preserve 100% original dimensions from uploaded file (Zero squashing / Zero distortion)
-  let docWidth = options.targetWidth || originalWidth;
-  let docHeight = options.targetHeight || originalHeight;
+  let docWidth = Math.max(1, Math.round(options.targetWidth || originalWidth));
+  let docHeight = Math.max(1, Math.round(options.targetHeight || originalHeight));
 
   // 2. Detect Transparency in input
   const detectedTransparent = detectTransparency(img);
@@ -287,7 +291,9 @@ export async function convertFileToFreepikPsdPack(
         : (isTransparent ? 'checkerboard' : 'solid');
 
   const solidBgColor = options.backgroundColor || '#ffffff';
-  const targetDpi = options.dpi || 300;
+  const targetDpi = Math.max(72, Math.min(1200, Math.round(options.dpi || 300)));
+  const colorMode: ExportColorMode = options.colorMode || 'sRGB';
+  const colorModeLabel = colorMode === 'sRGB' ? 'sRGB IEC61966-2.1' : 'RGB (Standard)';
 
   let psdBuffer: ArrayBuffer | null = null;
   let attempts = 0;
@@ -365,6 +371,7 @@ export async function convertFileToFreepikPsdPack(
       height: docHeight,
       channels: 4, // 4-channel RGBA for full transparency support
       bitsPerChannel: 8,
+      colorMode: 3 as any, // RGB color mode
       imageResources: {
         resolutionInfo: {
           horizontalResolution: targetDpi,
@@ -373,7 +380,10 @@ export async function convertFileToFreepikPsdPack(
           verticalResolution: targetDpi,
           verticalResolutionUnit: 'PPI',
           heightUnit: 'Inches'
-        }
+        },
+        ...(colorMode === 'sRGB'
+          ? { iccProfile: getSrgbIccProfile() }
+          : { iccUntaggedProfile: true })
       },
       children: layers,
       canvas: artworkCanvas
@@ -391,8 +401,8 @@ export async function convertFileToFreepikPsdPack(
     // Check size constraint: 200MB max limit
     if (currentSize > MAX_PSD_SIZE) {
       // Scale down resolution only if exceeding 200MB
-      docWidth = Math.round(docWidth * 0.75);
-      docHeight = Math.round(docHeight * 0.75);
+      docWidth = Math.max(1, Math.round(docWidth * 0.75));
+      docHeight = Math.max(1, Math.round(docHeight * 0.75));
       attempts++;
       if (attempts >= maxAttempts) {
         psdBuffer = currentBuffer;
@@ -447,7 +457,8 @@ export async function convertFileToFreepikPsdPack(
     );
   });
 
-  const finalJpgBlob = await injectJfifDpi(rawJpgBlob, targetDpi);
+  const dpiJpgBlob = await injectJfifDpi(rawJpgBlob, targetDpi);
+  const finalJpgBlob = colorMode === 'sRGB' ? await injectJpegSrgbIcc(dpiJpgBlob) : dpiJpgBlob;
 
   // 4. Bundle both files into a single Freepik Submission ZIP Archive (or return raw blobs for batch folder packaging)
   const psdFileName = `${baseName}.psd`;
@@ -472,6 +483,8 @@ export async function convertFileToFreepikPsdPack(
       jpgSizeFormatted: formatBytes(finalJpgBlob.size),
       dimensions: { width: docWidth, height: docHeight },
       dpi: targetDpi,
+      colorMode,
+      colorModeLabel,
       isTransparent,
       previewBgType,
       isCompliant,
@@ -505,6 +518,8 @@ export async function convertFileToFreepikPsdPack(
     jpgSizeFormatted: formatBytes(finalJpgBlob.size),
     dimensions: { width: docWidth, height: docHeight },
     dpi: targetDpi,
+    colorMode,
+    colorModeLabel,
     isTransparent,
     previewBgType,
     isCompliant,

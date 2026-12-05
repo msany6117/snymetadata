@@ -59,7 +59,6 @@ function cloneTechBgParams(p: TechBgParams): TechBgParams {
   return {
     ...p,
     customPalette: { ...p.customPalette },
-    aiBlueprint: undefined,
   };
 }
 
@@ -93,8 +92,6 @@ function clampNum(v: number, min: number, max: number): number {
 export default function BgStudio(_props: BgStudioProps) {
   const [params, setParams] = useState<TechBgParams>(() => ({
     ...DEFAULT_TECH_BG_PARAMS,
-    useAiDirector: false,
-    aiBlueprint: undefined,
   }));
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
     format: 'png',
@@ -110,14 +107,12 @@ export default function BgStudio(_props: BgStudioProps) {
     resolvedCategory: CoreBgCategory;
     styleName: string;
     conceptTitle: string;
-    marketDemandInsight?: string;
-    creativeRationale?: string;
     renderModeLabel: string;
     supportsTransparency: boolean;
   }>({
     resolvedCategory: 'Technology, Digital & Cyber',
     styleName: 'Circuit Board & Microchip Patterns',
-    conceptTitle: 'PCB Architecture',
+    conceptTitle: 'Circuit Board',
     renderModeLabel: 'Procedural',
     supportsTransparency: true,
   });
@@ -163,8 +158,6 @@ export default function BgStudio(_props: BgStudioProps) {
     resolvedCategory: CoreBgCategory;
     styleName?: string;
     conceptTitle: string;
-    marketDemandInsight?: string;
-    creativeRationale?: string;
     id: string;
     qualityReport?: StockQualityReport;
   } | null>(null);
@@ -177,6 +170,9 @@ export default function BgStudio(_props: BgStudioProps) {
   const batchAbortRef = useRef<AbortController | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
   const stageUrlRef = useRef<string>('');
+  const copySeedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const savedGalleryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef<boolean>(true);
 
   const targetDims = useMemo(() => resolveTargetDimensions(params), [params]);
   const livePalette = useMemo(() => resolvePaletteHexPreview(params), [params]);
@@ -194,7 +190,11 @@ export default function BgStudio(_props: BgStudioProps) {
 
   // Cleanup on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      if (copySeedTimerRef.current) clearTimeout(copySeedTimerRef.current);
+      if (savedGalleryTimerRef.current) clearTimeout(savedGalleryTimerRef.current);
       stageAbortRef.current?.abort();
       batchAbortRef.current?.abort();
       exportAbortRef.current?.abort();
@@ -229,15 +229,9 @@ export default function BgStudio(_props: BgStudioProps) {
           resolvedCategory: res.resolvedCategory,
           styleName: res.styleName,
           conceptTitle: res.conceptTitle,
-          marketDemandInsight: res.marketDemandInsight,
-          creativeRationale: res.creativeRationale,
           renderModeLabel: res.renderModeLabel,
           supportsTransparency: res.supportsTransparency,
         });
-
-        if (res.renderWarning) {
-          setErrorMsg(res.renderWarning);
-        }
 
         const blob = await canvasToBlobAsync(res.canvas, 'png', 100);
         if (controller.signal.aborted) return;
@@ -282,34 +276,24 @@ export default function BgStudio(_props: BgStudioProps) {
         const nextCat = value as TechBgParams['category'];
         const isAutoCat = !nextCat || nextCat.startsWith('Auto');
         const currentStyleMatch =
-          prev.styleSelection !== 'ai-invention' ? findStyleById(prev.styleSelection) : null;
+          prev.styleSelection !== 'procedural-auto' ? findStyleById(prev.styleSelection) : null;
         const keepStyle =
-          prev.styleSelection === 'ai-invention' ||
+          prev.styleSelection === 'procedural-auto' ||
           isAutoCat ||
           currentStyleMatch?.category.name === nextCat;
-        const keepBlueprint =
-          isAutoCat ||
-          !prev.aiBlueprint ||
-          prev.aiBlueprint.resolvedCategory === nextCat;
         return {
           ...prev,
           category: nextCat,
-          styleSelection: keepStyle ? prev.styleSelection : 'ai-invention',
+          styleSelection: keepStyle ? prev.styleSelection : 'procedural-auto',
           algorithmOverride: 'auto',
-          aiBlueprint: keepBlueprint ? prev.aiBlueprint : undefined,
         };
       }
       if (key === 'styleSelection') {
         const nextStyle = value as string;
-        const styleInfo = nextStyle !== 'ai-invention' ? findStyleById(nextStyle) : null;
-        const keepBlueprint =
-          nextStyle === 'ai-invention' ||
-          (styleInfo && prev.aiBlueprint?.styleName === styleInfo.style.name);
         return {
           ...prev,
           styleSelection: nextStyle,
           algorithmOverride: 'auto',
-          aiBlueprint: keepBlueprint ? prev.aiBlueprint : undefined,
         };
       }
       return { ...prev, [key]: value };
@@ -321,8 +305,6 @@ export default function BgStudio(_props: BgStudioProps) {
     setParams((prev) => ({
       ...prev,
       seed: prev.seedLocked ? prev.seed : generateRandomSeed(),
-      useAiDirector: false,
-      aiBlueprint: undefined,
     }));
   }, []);
 
@@ -364,7 +346,7 @@ export default function BgStudio(_props: BgStudioProps) {
       ...prev,
       styleSelection: DEFAULT_TECH_BG_PARAMS.styleSelection,
       algorithmOverride: DEFAULT_TECH_BG_PARAMS.algorithmOverride,
-      colorStyle: prev.colorStyle === 'Custom Palette' ? 'Random / AI-Curated' : prev.colorStyle,
+      colorStyle: prev.colorStyle === 'Custom Palette' ? 'Random / Procedural' : prev.colorStyle,
       seed: DEFAULT_TECH_BG_PARAMS.seed,
       seedLocked: DEFAULT_TECH_BG_PARAMS.seedLocked,
       density: DEFAULT_TECH_BG_PARAMS.density,
@@ -387,14 +369,16 @@ export default function BgStudio(_props: BgStudioProps) {
       baseColor: DEFAULT_TECH_BG_PARAMS.baseColor,
       customPalette: { ...DEFAULT_TECH_BG_PARAMS.customPalette },
       transparentBackground: DEFAULT_TECH_BG_PARAMS.transparentBackground,
-      aiBlueprint: undefined,
     }));
   }, []);
 
   const handleCopySeed = useCallback(() => {
     navigator.clipboard?.writeText(params.seed).catch(() => {});
     setCopiedSeed(true);
-    setTimeout(() => setCopiedSeed(false), 1400);
+    if (copySeedTimerRef.current) clearTimeout(copySeedTimerRef.current);
+    copySeedTimerRef.current = setTimeout(() => {
+      if (mountedRef.current) setCopiedSeed(false);
+    }, 1400);
   }, [params.seed]);
 
   const handleRunStageQualityCheck = useCallback(() => {
@@ -421,8 +405,6 @@ export default function BgStudio(_props: BgStudioProps) {
       let resolvedCategory = stageMeta.resolvedCategory;
       let styleName = stageMeta.styleName;
       let conceptTitle = stageMeta.conceptTitle;
-      let marketDemandInsight = stageMeta.marketDemandInsight;
-      let creativeRationale = stageMeta.creativeRationale;
       let supportsTransparency = stageMeta.supportsTransparency;
 
       if (stageCanvasRef.current && stageCanvasRef.current.width > 0) {
@@ -449,8 +431,6 @@ export default function BgStudio(_props: BgStudioProps) {
         resolvedCategory = res.resolvedCategory;
         styleName = res.styleName;
         conceptTitle = res.conceptTitle;
-        marketDemandInsight = res.marketDemandInsight;
-        creativeRationale = res.creativeRationale;
         supportsTransparency = res.supportsTransparency;
       }
 
@@ -470,23 +450,26 @@ export default function BgStudio(_props: BgStudioProps) {
         resolvedCategory,
         styleName,
         conceptTitle,
-        marketDemandInsight,
-        creativeRationale,
       };
+      if (!mountedRef.current) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       setGallery((prev) => [item, ...prev]);
       setJustSavedGallery(true);
-      setTimeout(() => setJustSavedGallery(false), 1600);
+      if (savedGalleryTimerRef.current) clearTimeout(savedGalleryTimerRef.current);
+      savedGalleryTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setJustSavedGallery(false);
+      }, 1600);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to save to gallery.');
+      if (mountedRef.current) setErrorMsg(err?.message || 'Unable to save to gallery.');
     } finally {
-      setIsSavingToGallery(false);
+      if (mountedRef.current) setIsSavingToGallery(false);
     }
   }, [
     isSavingToGallery,
     params,
     stageMeta.conceptTitle,
-    stageMeta.creativeRationale,
-    stageMeta.marketDemandInsight,
     stageMeta.resolvedCategory,
     stageMeta.styleName,
     stageMeta.supportsTransparency,
@@ -533,8 +516,6 @@ export default function BgStudio(_props: BgStudioProps) {
                 10,
                 95
               ),
-              useAiDirector: false,
-              aiBlueprint: undefined,
             };
 
             setBatchProgress({
@@ -566,8 +547,6 @@ export default function BgStudio(_props: BgStudioProps) {
               resolvedCategory: res.resolvedCategory,
               styleName: res.styleName,
               conceptTitle: res.conceptTitle,
-              marketDemandInsight: res.marketDemandInsight,
-              creativeRationale: res.creativeRationale,
             };
 
             setGallery((prev) => [item, ...prev]);
@@ -713,8 +692,6 @@ export default function BgStudio(_props: BgStudioProps) {
       const nextParams: TechBgParams = {
         ...existing.params,
         seed: existing.params.seedLocked ? existing.params.seed : generateRandomSeed(),
-        useAiDirector: false,
-        aiBlueprint: undefined,
       };
 
       const res = await renderBackgroundToCanvas(nextParams, {
@@ -735,8 +712,6 @@ export default function BgStudio(_props: BgStudioProps) {
             resolvedCategory: res.resolvedCategory,
             styleName: res.styleName,
             conceptTitle: res.conceptTitle,
-            marketDemandInsight: res.marketDemandInsight,
-            creativeRationale: res.creativeRationale,
             qualityReport: undefined,
           };
         })
@@ -824,7 +799,7 @@ export default function BgStudio(_props: BgStudioProps) {
   }, [targetDims.height, targetDims.width]);
 
   return (
-    <div className="space-y-3 pb-10">
+    <div className="space-y-3 pb-6 sm:pb-10">
       {/* Compact Header Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-200 pb-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
@@ -836,17 +811,17 @@ export default function BgStudio(_props: BgStudioProps) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 shrink-0 w-full sm:w-auto">
           <button
             onClick={handleRandomizeAll}
-            className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="min-h-[40px] sm:min-h-0 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Shuffle className="w-3.5 h-3.5 text-slate-600" />
             Randomize
           </button>
           <button
             onClick={handleRegenerateProcedural}
-            className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="min-h-[40px] sm:min-h-0 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <RefreshCw className={cn('w-3.5 h-3.5', isRenderingStage && 'animate-spin')} />
             Regenerate
@@ -855,7 +830,7 @@ export default function BgStudio(_props: BgStudioProps) {
             disabled={isSavingToGallery}
             onClick={handleSaveCurrentToGallery}
             className={cn(
-              'px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60',
+              'col-span-2 sm:col-span-1 min-h-[40px] sm:min-h-0 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60',
               justSavedGallery
                 ? 'bg-emerald-600 text-white'
                 : 'bg-slate-900 hover:bg-slate-800 text-white'
@@ -877,7 +852,7 @@ export default function BgStudio(_props: BgStudioProps) {
         </div>
       </div>
 
-      {/* Honest API / Render Error Alert */}
+      {/* Render Error Alert */}
       {errorMsg && (
         <div className="flex items-center justify-between gap-3 px-4 py-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
           <span className="flex items-center gap-2 font-medium">
@@ -902,7 +877,7 @@ export default function BgStudio(_props: BgStudioProps) {
             <select
               value={params.category}
               onChange={(e) => updateParam('category', e.target.value as any)}
-              className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
+              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
             >
               {CATEGORY_OPTIONS.map((cat) => (
                 <option key={cat} value={cat}>
@@ -917,9 +892,9 @@ export default function BgStudio(_props: BgStudioProps) {
             <select
               value={params.styleSelection}
               onChange={(e) => updateParam('styleSelection', e.target.value)}
-              className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
+              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
             >
-              <option value="ai-invention">Procedural Auto (Unique)</option>
+              <option value="procedural-auto">Procedural Auto (Unique)</option>
               {params.category.startsWith('Auto')
                 ? BG_TAXONOMY.map((cat) => (
                     <optgroup key={cat.id} label={cat.name}>
@@ -945,7 +920,7 @@ export default function BgStudio(_props: BgStudioProps) {
             <select
               value={params.colorStyle}
               onChange={(e) => updateParam('colorStyle', e.target.value as any)}
-              className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
+              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
             >
               {COLOR_STYLES.map((cs) => (
                 <option key={cs} value={cs}>
@@ -960,7 +935,7 @@ export default function BgStudio(_props: BgStudioProps) {
             <select
               value={params.complexity}
               onChange={(e) => updateParam('complexity', e.target.value as any)}
-              className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
+              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
             >
               {COMPLEXITY_LEVELS.map((lvl) => (
                 <option key={lvl} value={lvl}>
@@ -975,7 +950,7 @@ export default function BgStudio(_props: BgStudioProps) {
             <select
               value={params.aspectRatio}
               onChange={(e) => updateParam('aspectRatio', e.target.value as any)}
-              className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-mono font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
+              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-mono font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
             >
               {ASPECT_RATIOS.map((ratio) => (
                 <option key={ratio} value={ratio}>
@@ -995,7 +970,7 @@ export default function BgStudio(_props: BgStudioProps) {
             <select
               value={params.resolutionPreset}
               onChange={(e) => updateParam('resolutionPreset', e.target.value as ResolutionPreset)}
-              className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
+              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
             >
               {(['4K', '8K', 'Custom'] as ResolutionPreset[]).map((preset) => (
                 <option key={preset} value={preset}>
@@ -1005,7 +980,7 @@ export default function BgStudio(_props: BgStudioProps) {
             </select>
           </div>
 
-          <div className="space-y-0.5">
+          <div className="space-y-0.5 col-span-2 sm:col-span-1">
             <div className="flex items-center justify-between gap-1">
               <label className="text-[10px] font-semibold text-slate-500">Format</label>
               <span className="text-[10px] font-mono text-slate-400">sRGB</span>
@@ -1015,7 +990,7 @@ export default function BgStudio(_props: BgStudioProps) {
               onChange={(e) =>
                 setExportSettings((s) => ({ ...s, format: e.target.value as ExportFormat }))
               }
-              className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-semibold uppercase text-slate-800 focus:outline-none focus:border-indigo-500"
+              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-semibold uppercase text-slate-800 focus:outline-none focus:border-indigo-500"
             >
               <option value="png">PNG (Lossless)</option>
               <option value="jpeg">JPEG</option>
@@ -1154,21 +1129,21 @@ export default function BgStudio(_props: BgStudioProps) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-            <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto sm:shrink-0 justify-between sm:justify-start">
+            <div className="flex items-center gap-1 min-w-0">
               <input
                 type="text"
                 value={params.seed}
                 onChange={(e) => updateParam('seed', e.target.value)}
                 placeholder="BG-749102-K9"
                 aria-label="Seed"
-                className="w-28 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-mono text-slate-800 focus:outline-none focus:border-indigo-500"
+                className="w-28 sm:w-28 min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-mono text-slate-800 focus:outline-none focus:border-indigo-500"
               />
               <button
                 type="button"
                 onClick={handleCopySeed}
                 title="Copy seed"
-                className="p-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-600 cursor-pointer"
+                className="min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 p-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-600 cursor-pointer flex items-center justify-center"
               >
                 {copiedSeed ? (
                   <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -1182,7 +1157,7 @@ export default function BgStudio(_props: BgStudioProps) {
                 aria-pressed={params.seedLocked}
                 title={params.seedLocked ? 'Unlock seed' : 'Lock seed across generations'}
                 className={cn(
-                  'p-1.5 border rounded-lg transition-colors cursor-pointer',
+                  'min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 p-1.5 border rounded-lg transition-colors cursor-pointer flex items-center justify-center',
                   params.seedLocked
                     ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
                     : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
@@ -1198,7 +1173,7 @@ export default function BgStudio(_props: BgStudioProps) {
                 type="button"
                 onClick={() => updateParam('seed', generateRandomSeed())}
                 title="Roll new seed"
-                className="p-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-600 cursor-pointer"
+                className="min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 p-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-600 cursor-pointer flex items-center justify-center"
               >
                 <Dices className="w-3.5 h-3.5 text-indigo-600" />
               </button>
@@ -1210,7 +1185,7 @@ export default function BgStudio(_props: BgStudioProps) {
                 type="button"
                 onClick={() => setShowBatchMenu((v) => !v)}
                 className={cn(
-                  'px-3 py-1.5 border rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
+                  'min-h-[38px] sm:min-h-0 px-3 py-1.5 border rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
                   showBatchMenu
                     ? 'bg-slate-900 text-white border-slate-900'
                     : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
@@ -1227,7 +1202,7 @@ export default function BgStudio(_props: BgStudioProps) {
               </button>
 
               {showBatchMenu && (
-                <div className="absolute right-0 mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-4 space-y-3.5 z-30">
+                <div className="max-sm:fixed max-sm:left-3 max-sm:right-3 max-sm:bottom-20 sm:bottom-auto sm:absolute sm:right-0 sm:mt-2 sm:w-80 bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 space-y-3.5 z-40">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       Batch Generation
@@ -1235,9 +1210,9 @@ export default function BgStudio(_props: BgStudioProps) {
                     <button
                       type="button"
                       onClick={() => setShowBatchMenu(false)}
-                      className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                      className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     </button>
                   </div>
 
@@ -1251,7 +1226,7 @@ export default function BgStudio(_props: BgStudioProps) {
                           setShowBatchMenu(false);
                           handleRunBatch(qty);
                         }}
-                        className="py-1.5 rounded-lg bg-slate-50 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 text-xs font-semibold font-mono tabular-nums text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                        className="min-h-[38px] sm:min-h-0 py-1.5 rounded-lg bg-slate-50 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 text-xs font-semibold font-mono tabular-nums text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
                       >
                         +{qty}
                       </button>
@@ -1267,7 +1242,7 @@ export default function BgStudio(_props: BgStudioProps) {
                       onChange={(e) =>
                         setCustomBatchQty(clampNum(Number(e.target.value) || 1, 1, 200))
                       }
-                      className="w-20 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono tabular-nums"
+                      className="w-20 min-h-[38px] sm:min-h-0 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono tabular-nums"
                     />
                     <button
                       type="button"
@@ -1276,7 +1251,7 @@ export default function BgStudio(_props: BgStudioProps) {
                         setShowBatchMenu(false);
                         handleRunBatch(customBatchQty);
                       }}
-                      className="flex-1 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      className="flex-1 min-h-[38px] sm:min-h-0 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       Generate Batch ({customBatchQty})
                     </button>
@@ -1351,9 +1326,9 @@ export default function BgStudio(_props: BgStudioProps) {
           </div>
 
           {showSlidersBar && (
-            <div className="space-y-2.5">
+            <div className="space-y-3 sm:space-y-2.5">
               {/* Row A: Geometry & Spatial Composition */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-x-3.5 gap-y-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-x-3.5 gap-y-3 sm:gap-y-2">
                 <SliderControl
                   label="Density"
                   value={params.density}
@@ -1417,7 +1392,7 @@ export default function BgStudio(_props: BgStudioProps) {
                   <select
                     value={params.symmetry}
                     onChange={(e) => updateParam('symmetry', e.target.value as SymmetryMode)}
-                    className="w-full px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded-md text-[11px] font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
+                    className="w-full min-h-[34px] sm:min-h-0 px-1.5 py-1 sm:py-0.5 bg-slate-50 border border-slate-200 rounded-md text-[11px] font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
                   >
                     <option value="none">None</option>
                     <option value="mirror-x">Mirror X</option>
@@ -1428,7 +1403,7 @@ export default function BgStudio(_props: BgStudioProps) {
               </div>
 
               {/* Row B: Lighting, Tone & Surface Optics */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-x-3.5 gap-y-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-x-3.5 gap-y-3 sm:gap-y-2">
                 <SliderControl
                   label="Lighting"
                   value={params.glowIntensity}
@@ -1532,7 +1507,7 @@ export default function BgStudio(_props: BgStudioProps) {
                     onClick={() =>
                       setParams((prev) => ({
                         ...prev,
-                        colorStyle: 'Random / AI-Curated',
+                        colorStyle: 'Random / Procedural',
                         useCustomBaseColor: false,
                       }))
                     }
@@ -1627,7 +1602,7 @@ export default function BgStudio(_props: BgStudioProps) {
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   onClick={handleRunStageQualityCheck}
-                  className="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] sm:min-h-0 px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                   Quality Check
@@ -1644,13 +1619,11 @@ export default function BgStudio(_props: BgStudioProps) {
                       resolvedCategory: stageMeta.resolvedCategory,
                       styleName: stageMeta.styleName,
                       conceptTitle: stageMeta.conceptTitle,
-                      marketDemandInsight: stageMeta.marketDemandInsight,
-                      creativeRationale: stageMeta.creativeRationale,
                       id: 'STAGE',
                       qualityReport: stageQualityReport || undefined,
                     });
                   }}
-                  className="p-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-700 cursor-pointer"
+                  className="min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 p-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-700 cursor-pointer flex items-center justify-center"
                   title="Fullscreen preview"
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
@@ -1658,7 +1631,7 @@ export default function BgStudio(_props: BgStudioProps) {
                 <button
                   disabled={Boolean(exportProgress?.active)}
                   onClick={() => exportSingleFullRes(params)}
-                  className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  className="min-h-[38px] sm:min-h-0 px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Export {params.resolutionPreset === 'Custom' ? `${targetDims.width}px` : params.resolutionPreset}
@@ -1862,8 +1835,6 @@ export default function BgStudio(_props: BgStudioProps) {
                             resolvedCategory: item.resolvedCategory,
                             styleName: item.styleName,
                             conceptTitle: item.conceptTitle,
-                            marketDemandInsight: item.marketDemandInsight,
-                            creativeRationale: item.creativeRationale,
                             id: item.id,
                             qualityReport: item.qualityReport,
                           })
@@ -1935,28 +1906,28 @@ export default function BgStudio(_props: BgStudioProps) {
                             <button
                               onClick={() => handleRegenerateGalleryItem(item.id)}
                               title="Regenerate concept"
-                              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                              className="p-2 sm:p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
                             >
                               <RefreshCw className="w-3.5 h-3.5" />
                             </button>
                             <button
                               onClick={() => handleRunItemQualityCheck(item)}
                               title="Stock Quality Check"
-                              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                              className="p-2 sm:p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
                             >
                               <ShieldCheck className="w-3.5 h-3.5" />
                             </button>
                             <button
                               onClick={() => setParams(cloneTechBgParams(item.params))}
                               title="Load into stage"
-                              className="px-2 py-1 rounded-lg hover:bg-slate-100 text-[11px] font-semibold text-slate-600 cursor-pointer"
+                              className="px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-lg hover:bg-slate-100 text-[11px] font-semibold text-slate-600 cursor-pointer"
                             >
                               Load
                             </button>
                             <button
                               onClick={() => handleDeleteGalleryItem(item.id)}
                               title="Delete"
-                              className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600 cursor-pointer"
+                              className="p-2 sm:p-1.5 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1965,7 +1936,7 @@ export default function BgStudio(_props: BgStudioProps) {
                           <button
                             disabled={Boolean(exportProgress?.active)}
                             onClick={() => exportSingleFullRes(item.params, item.id)}
-                            className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            className="px-3 py-2 sm:px-2.5 sm:py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                           >
                             <Download className="w-3 h-3" />
                             Full-Res
@@ -1983,15 +1954,15 @@ export default function BgStudio(_props: BgStudioProps) {
       {/* Fullscreen Lightbox */}
       {lightboxItem && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex flex-col p-4 sm:p-6"
+          className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex flex-col p-3.5 sm:p-6"
           onClick={() => setLightboxItem(null)}
         >
           <div
             className="flex flex-wrap items-center justify-between gap-3 text-white pb-3 border-b border-white/10"
             onClick={(e) => e.stopPropagation()}
           >
-            <div>
-              <div className="text-sm font-bold">
+            <div className="min-w-0">
+              <div className="text-sm font-bold break-words">
                 {lightboxItem.conceptTitle} · {lightboxItem.resolvedCategory}
                 {lightboxItem.styleName ? ` · ${lightboxItem.styleName}` : ''}
               </div>
@@ -1999,14 +1970,9 @@ export default function BgStudio(_props: BgStudioProps) {
                 {lightboxItem.width} × {lightboxItem.height} px · {lightboxItem.aspectLabel} ·{' '}
                 {lightboxItem.params.seed}
               </div>
-              {lightboxItem.marketDemandInsight && (
-                <div className="text-xs text-emerald-300 mt-1">
-                  {lightboxItem.marketDemandInsight}
-                </div>
-              )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
               <button
                 disabled={Boolean(exportProgress?.active)}
                 onClick={() =>
@@ -2015,14 +1981,14 @@ export default function BgStudio(_props: BgStudioProps) {
                     lightboxItem.id === 'STAGE' ? undefined : lightboxItem.id
                   )
                 }
-                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="min-h-[42px] sm:min-h-0 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download {lightboxItem.width}×{lightboxItem.height}
               </button>
               <button
                 onClick={() => setLightboxItem(null)}
-                className="p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white cursor-pointer"
+                className="min-w-[42px] min-h-[42px] sm:min-w-0 sm:min-h-0 p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white cursor-pointer flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>

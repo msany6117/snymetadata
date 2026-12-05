@@ -31,6 +31,12 @@
 }
 
 @layer base {
+  html,
+  body {
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
   body {
     @apply bg-[#f8fafc] text-slate-800 font-sans antialiased overflow-hidden selection:bg-indigo-100 selection:text-indigo-900;
   }
@@ -57,6 +63,14 @@
     @apply bg-white/70 backdrop-blur-md border border-slate-200/60;
   }
 
+  .pb-safe {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  .pt-safe {
+    padding-top: env(safe-area-inset-top);
+  }
+
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
@@ -64,6 +78,17 @@
   .no-scrollbar {
     -ms-overflow-style: none;
     scrollbar-width: none;
+  }
+}
+
+@media (pointer: coarse) {
+  input[type="range"] {
+    min-height: 28px;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
   }
 }
 

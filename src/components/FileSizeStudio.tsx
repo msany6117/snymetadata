@@ -93,11 +93,21 @@ export default function FileSizeStudio() {
   const [progress, setProgress] = useState<{ completed: number; total: number; currentName: string } | null>(null);
   const [isZipping, setIsZipping] = useState<boolean>(false);
   const [zipInfo, setZipInfo] = useState<{ url: string; fileName: string; sizeFormatted: string; count: number } | null>(null);
+  const [zipError, setZipError] = useState<string | null>(null);
   const zipUrlRef = useRef<string | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const dropSeqRef = useRef<number>(0);
+  const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Revoke all allocated object URLs on unmount
+  // Revoke all allocated object URLs and clear timers on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      if (progressTimerRef.current) {
+        clearTimeout(progressTimerRef.current);
+        progressTimerRef.current = null;
+      }
       itemsRef.current.forEach((item) => {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
         if (item.outputUrl) URL.revokeObjectURL(item.outputUrl);
@@ -112,6 +122,7 @@ export default function FileSizeStudio() {
       zipUrlRef.current = null;
     }
     setZipInfo(null);
+    setZipError(null);
   }, []);
 
   const pickTargetBytes = useCallback((): number => {
@@ -129,11 +140,18 @@ export default function FileSizeStudio() {
     (acceptedFiles: File[]) => {
       if (!acceptedFiles.length) return;
       clearZipResult();
+      const mySeq = dropSeqRef.current;
 
       const loadBatch = async () => {
         const added: QueuedSizeFile[] = [];
         const CONCURRENCY = 6;
         for (let i = 0; i < acceptedFiles.length; i += CONCURRENCY) {
+          if (!mountedRef.current || dropSeqRef.current !== mySeq) {
+            added.forEach((a) => {
+              if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+            });
+            return;
+          }
           const chunk = acceptedFiles.slice(i, i + CONCURRENCY);
           const resolved = await Promise.all(
             chunk.map(async (file) => {
@@ -154,10 +172,18 @@ export default function FileSizeStudio() {
           );
           added.push(...resolved);
         }
+        if (!mountedRef.current || dropSeqRef.current !== mySeq) {
+          added.forEach((a) => {
+            if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+          });
+          return;
+        }
         setItems((prev) => [...prev, ...added]);
       };
 
-      loadBatch();
+      loadBatch().catch((err) => {
+        console.error('Failed to read dropped files:', err);
+      });
     },
     [clearZipResult, pickTargetBytes]
   );
@@ -190,6 +216,7 @@ export default function FileSizeStudio() {
   };
 
   const clearAll = () => {
+    dropSeqRef.current++;
     clearZipResult();
     itemsRef.current.forEach((item) => {
       if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -277,8 +304,13 @@ export default function FileSizeStudio() {
     };
 
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
-    setIsProcessing(false);
-    setTimeout(() => setProgress(null), 1800);
+    if (mountedRef.current) {
+      setIsProcessing(false);
+      if (progressTimerRef.current) clearTimeout(progressTimerRef.current);
+      progressTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setProgress(null);
+      }, 1800);
+    }
   };
 
   const handleBuildBatchZip = async () => {
@@ -316,6 +348,10 @@ export default function FileSizeStudio() {
         compression: 'STORE', // STORE preserves speed & zero overhead on already large binary files
       });
       const url = URL.createObjectURL(zipBlob);
+      if (!mountedRef.current) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       zipUrlRef.current = url;
       const zipFileName = `${folderName}.zip`;
       setZipInfo({
@@ -331,8 +367,14 @@ export default function FileSizeStudio() {
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+    } catch (err: any) {
+      if (mountedRef.current) {
+        setZipError(err?.message || 'Failed to build ZIP archive.');
+      }
     } finally {
-      setIsZipping(false);
+      if (mountedRef.current) {
+        setIsZipping(false);
+      }
     }
   };
 
@@ -347,16 +389,16 @@ export default function FileSizeStudio() {
       {/* Header */}
       <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h2 className="text-3xl font-bold tracking-tight text-slate-900">File Size Expander</h2>
+          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">File Size Expander</h2>
         </div>
 
         {items.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 shrink-0 w-full sm:w-auto">
             <div
               {...getRootProps()}
               role="button"
               tabIndex={0}
-              className="px-3.5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[42px] sm:min-h-0 px-3.5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <input {...getInputProps()} />
               <Plus className="w-3.5 h-3.5" />
@@ -367,7 +409,7 @@ export default function FileSizeStudio() {
               type="button"
               onClick={() => handleProcessAll(false)}
               disabled={isProcessing}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-2 cursor-pointer"
+              className="min-h-[42px] sm:min-h-0 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer"
             >
               {isProcessing ? (
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -384,7 +426,7 @@ export default function FileSizeStudio() {
                 type="button"
                 onClick={handleBuildBatchZip}
                 disabled={isZipping || isProcessing}
-                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-2 cursor-pointer"
+                className="min-h-[42px] sm:min-h-0 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isZipping ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -399,7 +441,7 @@ export default function FileSizeStudio() {
               type="button"
               onClick={clearAll}
               disabled={isProcessing}
-              className="px-3 py-2.5 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 border border-rose-200/80 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[42px] sm:min-h-0 px-3 py-2.5 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 border border-rose-200/80 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               Clear All
@@ -409,19 +451,19 @@ export default function FileSizeStudio() {
       </header>
 
       {/* Target File Size Controls */}
-      <section className="bg-white rounded-3xl border border-slate-200/90 p-6 shadow-xs space-y-5">
+      <section className="bg-white rounded-3xl border border-slate-200/90 p-4 sm:p-6 shadow-xs space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <HardDrive className="w-4 h-4 text-indigo-600" />
             Target Size (1 MB – Under 30 MB)
           </h3>
 
-          <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200/80 self-start">
+          <div className="flex sm:inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200/80 w-full sm:w-auto self-start">
             <button
               type="button"
               onClick={() => setSizeMode('range')}
               className={cn(
-                'px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                'flex-1 sm:flex-none min-h-[40px] sm:min-h-0 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer text-center',
                 sizeMode === 'range'
                   ? 'bg-white text-indigo-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -433,7 +475,7 @@ export default function FileSizeStudio() {
               type="button"
               onClick={() => setSizeMode('fixed')}
               className={cn(
-                'px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                'flex-1 sm:flex-none min-h-[40px] sm:min-h-0 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer text-center',
                 sizeMode === 'fixed'
                   ? 'bg-white text-indigo-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -650,31 +692,38 @@ export default function FileSizeStudio() {
         </div>
       )}
 
+      {zipError && (
+        <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-center gap-3 text-xs text-rose-700 shadow-xs">
+          <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+          <span>{zipError}</span>
+        </div>
+      )}
+
       {/* Dropzone or Batch Table */}
       {items.length === 0 ? (
         <div
           {...getRootProps()}
           className={cn(
-            'relative group h-[310px] rounded-3xl border-2 border-dashed flex flex-col items-center justify-center transition-all duration-200 cursor-pointer bg-white shadow-xs',
+            'relative group min-h-[240px] sm:h-[310px] p-5 rounded-3xl border-2 border-dashed flex flex-col items-center justify-center transition-all duration-200 cursor-pointer bg-white shadow-xs',
             isDragActive
               ? 'border-indigo-500 bg-indigo-50/40 shadow-lg shadow-indigo-500/10'
               : 'border-slate-300 hover:border-indigo-400 hover:bg-slate-50/60 hover:shadow-md'
           )}
         >
           <input {...getInputProps()} />
-          <div className="w-16 h-16 rounded-2xl bg-indigo-50 group-hover:bg-indigo-100 flex items-center justify-center mb-5 transition-all duration-200">
+          <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-indigo-50 group-hover:bg-indigo-100 flex items-center justify-center mb-4 sm:mb-5 transition-all duration-200">
             <Upload
               className={cn(
-                'w-7 h-7 transition-colors duration-200',
+                'w-6 h-6 sm:w-7 sm:h-7 transition-colors duration-200',
                 isDragActive ? 'text-indigo-600' : 'text-indigo-500'
               )}
             />
           </div>
-          <div className="text-center px-4">
-            <p className="text-lg font-bold text-slate-800">
+          <div className="text-center px-2 sm:px-4">
+            <p className="text-base sm:text-lg font-bold text-slate-800">
               Drag &amp; drop files here
             </p>
-            <p className="text-slate-500 text-sm mt-1">
+            <p className="text-slate-500 text-xs sm:text-sm mt-1">
               or{' '}
               <span className="text-indigo-600 font-semibold underline underline-offset-2">
                 browse files
@@ -682,7 +731,7 @@ export default function FileSizeStudio() {
               from your computer
             </p>
           </div>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider px-4">
+          <div className="mt-5 sm:mt-6 flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider px-2 sm:px-4">
             <span>JPG / JPEG</span>
             <span className="w-1 h-1 rounded-full bg-slate-300" />
             <span>PNG</span>
@@ -699,24 +748,24 @@ export default function FileSizeStudio() {
       ) : (
         <div className="space-y-4">
           {/* Batch Summary Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="bg-white border border-slate-200/90 rounded-2xl p-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+            <div className="bg-white border border-slate-200/90 rounded-2xl p-3 sm:p-4">
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Uploaded Files</p>
-              <p className="text-xl font-extrabold text-slate-900 mt-1 font-mono">{items.length}</p>
+              <p className="text-lg sm:text-xl font-extrabold text-slate-900 mt-1 font-mono">{items.length}</p>
             </div>
-            <div className="bg-white border border-slate-200/90 rounded-2xl p-4">
+            <div className="bg-white border border-slate-200/90 rounded-2xl p-3 sm:p-4">
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Under 1 MB</p>
-              <p className="text-xl font-extrabold text-amber-600 mt-1 font-mono">{under1MbCount}</p>
+              <p className="text-lg sm:text-xl font-extrabold text-amber-600 mt-1 font-mono">{under1MbCount}</p>
             </div>
-            <div className="bg-white border border-slate-200/90 rounded-2xl p-4">
+            <div className="bg-white border border-slate-200/90 rounded-2xl p-3 sm:p-4">
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Completed</p>
-              <p className="text-xl font-extrabold text-emerald-600 mt-1 font-mono">
+              <p className="text-lg sm:text-xl font-extrabold text-emerald-600 mt-1 font-mono">
                 {doneItems.length} / {items.length}
               </p>
             </div>
-            <div className="bg-white border border-slate-200/90 rounded-2xl p-4">
+            <div className="bg-white border border-slate-200/90 rounded-2xl p-3 sm:p-4">
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Batch Size</p>
-              <p className="text-sm font-extrabold text-slate-900 mt-1.5 font-mono">
+              <p className="text-xs sm:text-sm font-extrabold text-slate-900 mt-1.5 font-mono break-words">
                 {formatBytes(totalOriginalBytes)} &rarr;{' '}
                 <span className="text-indigo-600">{formatBytes(totalFinalBytes)}</span>
               </p>
@@ -728,7 +777,7 @@ export default function FileSizeStudio() {
             {items.map((item) => (
               <div
                 key={item.id}
-                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
+                className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 hover:bg-slate-50/70 transition-colors"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">

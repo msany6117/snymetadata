@@ -23,7 +23,10 @@ import {
   Eye,
   EyeOff,
   Globe,
-  HardDrive
+  HardDrive,
+  Menu,
+  X,
+  Home
 } from 'lucide-react';
 import { useDropzone } from 'react-dropzone';
 import Papa from 'papaparse';
@@ -33,7 +36,7 @@ import { loadVectorPreview } from './services/vectorService';
 import { loadPsdPreview } from './services/freepikService';
 import type { GenerationSettings, ImageMetadata, AssetType } from './types';
 
-import { saveUserProfile, getApiUrl, ensureGuestSession, getAuthToken, verifyAuthSession, setAuthToken } from './services/dbService';
+import { saveUserProfile, getApiUrl, ensureGuestSession, verifyAuthSession, setAuthToken, logoutSession } from './services/dbService';
 import AuthScreen from './components/AuthScreen';
 import AdminPanel from './components/AdminPanel';
 import FreepikConverter from './components/FreepikConverter';
@@ -51,6 +54,7 @@ export default function App() {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [activeTab, setActiveTab] = useState<'home' | 'about' | 'metadata' | 'studio' | 'techbg' | 'filesize' | 'settings' | 'admin'>('home');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [studioMounted, setStudioMounted] = useState(false);
   const [techBgMounted, setTechBgMounted] = useState(false);
   const [fileSizeMounted, setFileSizeMounted] = useState(false);
@@ -63,6 +67,11 @@ export default function App() {
   const [visibleKeyIds, setVisibleKeyIds] = useState<Record<string, boolean>>({});
   const imagesRef = useRef<ImageMetadata[]>(images);
   imagesRef.current = images;
+  const mountedRef = useRef(true);
+  const dropEpochRef = useRef(0);
+  const batchRunIdRef = useRef(0);
+  const autoSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const batchClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const normalizeSettings = (raw: any): GenerationSettings => {
     const base: GenerationSettings = {
@@ -111,6 +120,20 @@ export default function App() {
   const [serverGeminiConfigured, setServerGeminiConfigured] = useState(false);
 
   useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileNavOpen]);
+
+  const handleSelectTab = (tab: 'home' | 'about' | 'metadata' | 'studio' | 'techbg' | 'filesize' | 'settings' | 'admin') => {
+    setActiveTab(tab);
+    setMobileNavOpen(false);
+  };
+
+  useEffect(() => {
     let active = true;
     fetch(getApiUrl('/api/gemini/status'))
       .then((res) => (res.ok ? res.json() : null))
@@ -127,15 +150,16 @@ export default function App() {
 
   // Check auth state on mount and sync assets
   React.useEffect(() => {
+    let cancelled = false;
     const initAuth = async () => {
       let currentUser: any = null;
-      const savedUser = localStorage.getItem('lenslogic_user');
-      if (savedUser) {
-        try {
+      try {
+        const savedUser = localStorage.getItem('lenslogic_user');
+        if (savedUser) {
           currentUser = JSON.parse(savedUser);
-        } catch (e) {
-          console.error("Error restoring session:", e);
         }
+      } catch (e) {
+        console.error("Error restoring session:", e);
       }
 
       if (!currentUser) {
@@ -148,9 +172,14 @@ export default function App() {
           savedSettings: null,
           createdAt: new Date().toISOString()
         };
-        localStorage.setItem('lenslogic_user', JSON.stringify(currentUser));
+        try {
+          localStorage.setItem('lenslogic_user', JSON.stringify(currentUser));
+        } catch {
+          // Ignore storage quota errors
+        }
       }
 
+      if (cancelled) return;
       setUser(currentUser);
       setUserProfile(currentUser);
       if (currentUser.savedSettings) {
@@ -158,22 +187,20 @@ export default function App() {
       }
       setLoadingAuth(false);
 
-      // Verify existing backend session token or mint a fresh guest session token asynchronously
+      // Verify existing backend session (cookie or memory token) or mint a fresh guest session asynchronously
       try {
-        const existingToken = getAuthToken();
-        if (existingToken) {
-          const verified = await verifyAuthSession();
-          if (verified) {
-            setUser(verified);
-            setUserProfile(verified);
-            return;
-          }
-          setAuthToken(null);
+        const verified = await verifyAuthSession();
+        if (cancelled) return;
+        if (verified) {
+          setUser(verified);
+          setUserProfile(verified);
+          return;
         }
+        setAuthToken(null);
         const isGuest = !currentUser.uid || String(currentUser.uid).startsWith('guest_') || currentUser.email === 'guest@lenslogic.ai';
         if (isGuest) {
           const guestUser = await ensureGuestSession(currentUser.uid);
-          if (guestUser) {
+          if (!cancelled && guestUser) {
             setUser((prev: any) => ({ ...guestUser, savedSettings: prev?.savedSettings ?? guestUser.savedSettings }));
             setUserProfile(guestUser);
           }
@@ -183,11 +210,18 @@ export default function App() {
       }
     };
     initAuth();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Revoke any remaining blob URLs on unmount
+  // Revoke any remaining blob URLs and clear timers on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      if (autoSwitchTimerRef.current) clearTimeout(autoSwitchTimerRef.current);
+      if (batchClearTimerRef.current) clearTimeout(batchClearTimerRef.current);
       imagesRef.current.forEach((img) => {
         if (img.preview && img.preview.startsWith('blob:')) {
           URL.revokeObjectURL(img.preview);
@@ -198,11 +232,19 @@ export default function App() {
 
   // Sync settings to localStorage immediately and debounce network profile save
   useEffect(() => {
-    localStorage.setItem('lenslogic_settings', JSON.stringify(settings));
+    try {
+      localStorage.setItem('lenslogic_settings', JSON.stringify(settings));
+    } catch {
+      // Ignore storage quota errors
+    }
     if (!user) return;
 
     const updatedUser = { ...user, savedSettings: settings };
-    localStorage.setItem('lenslogic_user', JSON.stringify(updatedUser));
+    try {
+      localStorage.setItem('lenslogic_user', JSON.stringify(updatedUser));
+    } catch {
+      // Ignore storage quota errors
+    }
 
     const timer = setTimeout(() => {
       const geminiKey = settings.apiKeys.find(k => k.provider === 'Gemini')?.key || '';
@@ -231,8 +273,15 @@ export default function App() {
   }, [activeTab]);
 
   const confirmResetSession = () => {
-    localStorage.removeItem('lenslogic_user');
-    setAuthToken(null);
+    batchRunIdRef.current++;
+    dropEpochRef.current++;
+    imagesRef.current.forEach((img) => {
+      if (img.preview && img.preview.startsWith('blob:')) {
+        URL.revokeObjectURL(img.preview);
+      }
+    });
+    setIsProcessingAll(false);
+    setBatchProgress(null);
     setImages([]);
     setActiveTab('metadata');
     setStudioMounted(false);
@@ -247,16 +296,25 @@ export default function App() {
       savedSettings: null,
       createdAt: new Date().toISOString()
     };
-    localStorage.setItem('lenslogic_user', JSON.stringify(guestUser));
+    logoutSession()
+      .catch(() => {})
+      .finally(() => {
+        try {
+          localStorage.setItem('lenslogic_user', JSON.stringify(guestUser));
+        } catch {
+          // Ignore storage quota errors
+        }
+        ensureGuestSession(guestUid).catch(() => {});
+      });
     setUser(guestUser);
     setUserProfile(guestUser);
     setShowResetConfirm(false);
-    ensureGuestSession(guestUid).catch(() => {});
   };
 
   // File Upload Handling
   const onDrop = useCallback((acceptedFiles: File[]) => {
     const filesToProcess = acceptedFiles;
+    const myDropEpoch = dropEpochRef.current;
 
     const processFiles = async () => {
       const newAssets: ImageMetadata[] = [];
@@ -447,9 +505,28 @@ export default function App() {
 
       const CONCURRENCY = 4;
       for (let i = 0; i < filesToProcess.length; i += CONCURRENCY) {
+        if (!mountedRef.current || dropEpochRef.current !== myDropEpoch) {
+          referencePreviewCache.forEach((url) => {
+            if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+          });
+          newAssets.forEach((asset) => {
+            if (asset.preview && asset.preview.startsWith('blob:')) URL.revokeObjectURL(asset.preview);
+          });
+          return;
+        }
         const chunk = filesToProcess.slice(i, i + CONCURRENCY);
         const processed = await Promise.all(chunk.map(processSingleFile));
         newAssets.push(...processed);
+      }
+
+      if (!mountedRef.current || dropEpochRef.current !== myDropEpoch) {
+        referencePreviewCache.forEach((url) => {
+          if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+        });
+        newAssets.forEach((asset) => {
+          if (asset.preview && asset.preview.startsWith('blob:')) URL.revokeObjectURL(asset.preview);
+        });
+        return;
       }
 
       // Update React state first so UI switches tabs and renders new elements instantly!
@@ -473,7 +550,9 @@ export default function App() {
       });
     };
 
-    processFiles();
+    processFiles().catch((err) => {
+      console.error('Failed to process uploaded files:', err);
+    });
   }, [user?.uid]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -537,7 +616,7 @@ export default function App() {
       const fileExt = (image.fileName || image.file?.name || '').split('.').pop()?.toLowerCase() || '';
 
       const handleAutoSwitch = (switchedKey: GenerationSettings['apiKeys'][number], shouldPersist: boolean) => {
-        if (!switchedKey?.id) return;
+        if (!switchedKey?.id || !mountedRef.current) return;
         const label = switchedKey.label || switchedKey.provider;
         if (shouldPersist && settingsRef.current.activeKeyId !== switchedKey.id) {
           settingsRef.current = { ...settingsRef.current, activeKeyId: switchedKey.id };
@@ -546,8 +625,11 @@ export default function App() {
         } else if (!shouldPersist) {
           setAutoSwitchNotice(`Switched to backup key "${label}" (${switchedKey.provider}) for smooth batch speed`);
         }
-        setTimeout(() => {
-          setAutoSwitchNotice(prev => (prev && prev.includes(label) ? null : prev));
+        if (autoSwitchTimerRef.current) clearTimeout(autoSwitchTimerRef.current);
+        autoSwitchTimerRef.current = setTimeout(() => {
+          if (mountedRef.current) {
+            setAutoSwitchNotice(prev => (prev && prev.includes(label) ? null : prev));
+          }
         }, 5000);
       };
 
@@ -652,6 +734,7 @@ export default function App() {
 
   const processBatch = async () => {
     if (isProcessingAll) return;
+    const myRunId = ++batchRunIdRef.current;
     setIsProcessingAll(true);
 
     try {
@@ -684,6 +767,7 @@ export default function App() {
       const waitWithCountdown = async (totalMs: number, prefixText: string) => {
         const deadline = Date.now() + totalMs;
         while (Date.now() < deadline) {
+          if (!mountedRef.current || batchRunIdRef.current !== myRunId) return;
           const secsLeft = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
           setBatchProgress(p => p ? {
             ...p,
@@ -692,10 +776,13 @@ export default function App() {
           } : null);
           await new Promise(r => setTimeout(r, Math.min(1000, Math.max(100, deadline - Date.now()))));
         }
-        setBatchProgress(p => p ? { ...p, isRateLimited: false } : null);
+        if (mountedRef.current && batchRunIdRef.current === myRunId) {
+          setBatchProgress(p => p ? { ...p, isRateLimited: false } : null);
+        }
       };
 
       for (let round = 0; round <= MAX_RETRY_ROUNDS && roundQueue.length > 0; round++) {
+        if (!mountedRef.current || batchRunIdRef.current !== myRunId) break;
         const nextRoundQueue: ImageMetadata[] = [];
         let roundCompletedCount = 0;
         let roundHitRateLimit = false;
@@ -703,6 +790,7 @@ export default function App() {
         let roundAllDailyExhausted = false;
 
         for (let i = 0; i < roundQueue.length; i += BATCH_SIZE) {
+          if (!mountedRef.current || batchRunIdRef.current !== myRunId) break;
           const wave = roundQueue.slice(i, i + BATCH_SIZE);
           const waveLabel = wave[0]?.fileName || wave[0]?.file?.name || 'Asset';
           setBatchProgress(p => p ? {
@@ -817,13 +905,22 @@ export default function App() {
         }
       }
 
-      setBatchProgress(p => p ? { ...p, completed: pending.length, isRateLimited: false } : null);
+      if (mountedRef.current && batchRunIdRef.current === myRunId) {
+        setBatchProgress(p => p ? { ...p, completed: pending.length, isRateLimited: false } : null);
+      }
     } finally {
-      setImages(prev => prev.some(i => i.status === 'processing')
-        ? prev.map(i => i.status === 'processing' ? { ...i, status: 'idle' } : i)
-        : prev);
-      setIsProcessingAll(false);
-      setTimeout(() => setBatchProgress(null), 2000);
+      if (mountedRef.current && batchRunIdRef.current === myRunId) {
+        setImages(prev => prev.some(i => i.status === 'processing')
+          ? prev.map(i => i.status === 'processing' ? { ...i, status: 'idle' } : i)
+          : prev);
+        setIsProcessingAll(false);
+        if (batchClearTimerRef.current) clearTimeout(batchClearTimerRef.current);
+        batchClearTimerRef.current = setTimeout(() => {
+          if (mountedRef.current && batchRunIdRef.current === myRunId) {
+            setBatchProgress(null);
+          }
+        }, 2000);
+      }
     }
   };
 
@@ -840,11 +937,15 @@ export default function App() {
   };
 
   const clearAllImages = () => {
+    dropEpochRef.current++;
+    batchRunIdRef.current++;
     imagesRef.current.forEach(img => {
       if (img.preview && img.preview.startsWith('blob:')) {
         URL.revokeObjectURL(img.preview);
       }
     });
+    setIsProcessingAll(false);
+    setBatchProgress(null);
     setImages([]);
     setShowClearConfirm(false);
   };
@@ -858,14 +959,21 @@ export default function App() {
     let csv = '';
     let downloadName = `SNYMETADATA_AdobeStock_${dateStamp}.csv`;
 
+    const neutralizeCsvFormula = (val: string) => {
+      const str = String(val ?? '');
+      return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    };
+
     if (format === 'freepik') {
       const sanitizeFreepikCell = (val: string) =>
-        String(val || '')
-          .replace(/[\r\n]+/g, ' ')
-          .replace(/;/g, ',')
-          .replace(/"/g, '')
-          .replace(/\s+/g, ' ')
-          .trim();
+        neutralizeCsvFormula(
+          String(val || '')
+            .replace(/[\r\n]+/g, ' ')
+            .replace(/;/g, ',')
+            .replace(/"/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+        );
 
       const header = 'filename;title;tags';
       const rows = imagesRef.current.map((img) => {
@@ -881,10 +989,10 @@ export default function App() {
       downloadName = `SNYMETADATA_Freepik_${dateStamp}.csv`;
     } else {
       const data = imagesRef.current.map(img => ({
-        Filename: img.fileName || img.file?.name || "unnamed_asset",
-        Title: img.title,
-        Description: img.description,
-        Keywords: img.keywords.join(',')
+        Filename: neutralizeCsvFormula(img.fileName || img.file?.name || "unnamed_asset"),
+        Title: neutralizeCsvFormula(img.title || ""),
+        Description: neutralizeCsvFormula(img.description || ""),
+        Keywords: neutralizeCsvFormula((img.keywords || []).join(','))
       }));
       csv = Papa.unparse(data);
     }
@@ -973,14 +1081,25 @@ export default function App() {
       (img.fileName || img.file?.name || '').toLowerCase().includes(q) ||
       (img.title || '').toLowerCase().includes(q) ||
       (img.description || '').toLowerCase().includes(q) ||
-      img.keywords.some(k => k.toLowerCase().includes(q));
+      (img.keywords || []).some(k => String(k || '').toLowerCase().includes(q));
     return matchesFilter && matchesSearch;
   });
+
+  const mobileTabLabels: Record<'home' | 'about' | 'metadata' | 'studio' | 'techbg' | 'filesize' | 'settings' | 'admin', string> = {
+    home: 'Home',
+    about: 'About',
+    metadata: 'Metadata Generator',
+    studio: 'PSD Zip Maker',
+    techbg: 'BG Studio',
+    filesize: 'File Size Expander',
+    settings: 'AI Configuration',
+    admin: 'Admin Dashboard',
+  };
 
   return (
     <>
       {activeTab === 'home' && (
-        <div className="h-screen overflow-y-auto bg-[#f8fafc] custom-scrollbar">
+        <div className="h-[100dvh] overflow-y-auto overflow-x-hidden bg-[#f8fafc] custom-scrollbar">
           <HomePage
             onNavigate={(tab) => setActiveTab(tab)}
             assetCount={images.length}
@@ -989,7 +1108,7 @@ export default function App() {
       )}
 
       {activeTab === 'about' && (
-        <div className="h-screen overflow-y-auto bg-[#f8fafc] custom-scrollbar">
+        <div className="h-[100dvh] overflow-y-auto overflow-x-hidden bg-[#f8fafc] custom-scrollbar">
           <AboutPage
             onNavigate={(tab) => setActiveTab(tab)}
             assetCount={images.length}
@@ -997,11 +1116,11 @@ export default function App() {
         </div>
       )}
 
-      <div className={activeTab === 'home' || activeTab === 'about' ? 'hidden' : 'flex h-screen bg-[#f8fafc] font-sans text-slate-800 overflow-hidden relative selection:bg-indigo-100 selection:text-indigo-900'}>
+      <div className={activeTab === 'home' || activeTab === 'about' ? 'hidden' : 'flex h-[100dvh] bg-[#f8fafc] font-sans text-slate-800 overflow-hidden relative selection:bg-indigo-100 selection:text-indigo-900'}>
       {/* Custom Clear Confirmation Dialog */}
       {showClearConfirm && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-6 shadow-2xl relative overflow-hidden">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl relative overflow-hidden">
             <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-rose-500 to-amber-500" />
             <div className="flex items-center gap-3 mb-4">
               <div className="w-10 h-10 rounded-xl bg-rose-50 flex items-center justify-center border border-rose-200 shrink-0">
@@ -1012,16 +1131,16 @@ export default function App() {
             <p className="text-slate-600 text-sm mb-6 leading-relaxed">
               This action will permanently delete all <span className="text-slate-900 font-semibold">{images.length} assets</span> and their generated metadata from your library. This cannot be undone.
             </p>
-            <div className="flex justify-end gap-3">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 sm:gap-3">
               <button
                 onClick={() => setShowClearConfirm(false)}
-                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 rounded-xl text-sm font-semibold transition-all cursor-pointer"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 rounded-xl text-sm font-semibold transition-all cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 onClick={clearAllImages}
-                className="px-4 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-sm font-bold transition-all shadow-md shadow-rose-600/20 cursor-pointer"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-sm font-bold transition-all shadow-md shadow-rose-600/20 cursor-pointer"
               >
                 Yes, Clear All
               </button>
@@ -1033,7 +1152,7 @@ export default function App() {
       {/* Custom Reset Session Confirmation Dialog */}
       {showResetConfirm && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-6 shadow-2xl relative overflow-hidden">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl relative overflow-hidden">
             <div className="flex items-center gap-3 mb-4">
               <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center border border-amber-200 shrink-0">
                 <RotateCcw className="text-amber-600 w-5 h-5" />
@@ -1043,16 +1162,16 @@ export default function App() {
             <p className="text-slate-600 text-sm mb-6 leading-relaxed">
               Are you sure you want to reset your studio session? Your current workspace assets will be cleared and a fresh guest session will start.
             </p>
-            <div className="flex justify-end gap-3">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 sm:gap-3">
               <button
                 onClick={() => setShowResetConfirm(false)}
-                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 rounded-xl text-sm font-semibold transition-all cursor-pointer"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 rounded-xl text-sm font-semibold transition-all cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 onClick={confirmResetSession}
-                className="px-4 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-sm font-bold transition-all shadow-md shadow-amber-600/20 cursor-pointer"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-sm font-bold transition-all shadow-md shadow-amber-600/20 cursor-pointer"
               >
                 Reset Session
               </button>
@@ -1068,7 +1187,7 @@ export default function App() {
       </div>
 
       {/* Sidebar (Desktop Studio Style - Light Theme) */}
-      <aside className="w-72 h-full bg-white/90 backdrop-blur-xl border-r border-slate-200/80 flex flex-col z-30 shadow-xs">
+      <aside className="hidden lg:flex w-72 h-full shrink-0 bg-white/90 backdrop-blur-xl border-r border-slate-200/80 flex-col z-30 shadow-xs">
         <div className="p-6 flex-1 overflow-y-auto custom-scrollbar">
           {/* Logo — Click to return Home */}
           <button
@@ -1096,7 +1215,7 @@ export default function App() {
               <SidebarItem 
                 active={activeTab === 'studio'} 
                 icon={<Layers className="w-4 h-4 text-indigo-600" />} 
-                label="PSD & Vector Studio" 
+                label="PSD Zip Maker" 
                 onClick={() => setActiveTab('studio')} 
               />
               <SidebarItem 
@@ -1293,13 +1412,297 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Main Workspace */}
-      <main className="flex-1 relative overflow-y-auto custom-scrollbar h-full bg-[#f8fafc]">
-        <div className="max-w-7xl mx-auto p-6 lg:p-12">
-          
-            <div className={activeTab === 'metadata' ? 'space-y-6 block' : 'hidden'}>
-                {!serverGeminiConfigured && !settings.apiKeys.some(k => Boolean(k.key?.trim())) && (
-                  <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-center gap-3.5 shadow-xs">
+      {/* Mobile Slide-Over Navigation & Settings Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-900/45 backdrop-blur-xs"
+            onClick={() => setMobileNavOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative w-[min(20.5rem,86vw)] max-w-xs h-full bg-white border-r border-slate-200 shadow-2xl flex flex-col z-10 animate-in slide-in-from-left duration-200">
+            <div className="px-4 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleSelectTab('home')}
+                title="Back to Home"
+                className="inline-flex items-center cursor-pointer focus:outline-none"
+              >
+                <img
+                  src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
+                  alt="SNYMETADATA"
+                  className="h-8 w-auto object-contain"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                aria-label="Close navigation menu"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 flex-1 overflow-y-auto custom-scrollbar space-y-6">
+              <nav className="space-y-1.5">
+                <SidebarItem
+                  active={activeTab === 'home'}
+                  icon={<Home className="w-4 h-4 text-indigo-600" />}
+                  label="Home"
+                  onClick={() => handleSelectTab('home')}
+                />
+                <SidebarItem
+                  active={activeTab === 'metadata'}
+                  icon={<Sparkles className="w-4 h-4 text-indigo-600" />}
+                  label="Metadata Generator"
+                  count={images.length}
+                  onClick={() => handleSelectTab('metadata')}
+                />
+                <SidebarItem
+                  active={activeTab === 'studio'}
+                  icon={<Layers className="w-4 h-4 text-indigo-600" />}
+                  label="PSD Zip Maker"
+                  onClick={() => handleSelectTab('studio')}
+                />
+                <SidebarItem
+                  active={activeTab === 'techbg'}
+                  icon={<Cpu className="w-4 h-4 text-indigo-600" />}
+                  label="BG Studio"
+                  onClick={() => handleSelectTab('techbg')}
+                />
+                <SidebarItem
+                  active={activeTab === 'filesize'}
+                  icon={<HardDrive className="w-4 h-4 text-indigo-600" />}
+                  label="File Size Expander"
+                  onClick={() => handleSelectTab('filesize')}
+                />
+                <SidebarItem
+                  active={activeTab === 'settings'}
+                  icon={<Settings className="w-4 h-4" />}
+                  label="AI Configuration"
+                  onClick={() => handleSelectTab('settings')}
+                />
+                {userProfile?.role === 'admin' && (
+                  <SidebarItem
+                    active={activeTab === 'admin'}
+                    icon={<Shield className="w-4 h-4 text-indigo-600" />}
+                    label="Admin Dashboard"
+                    onClick={() => handleSelectTab('admin')}
+                  />
+                )}
+              </nav>
+
+              {images.length > 0 && (
+                <div className="pt-4 border-t border-slate-200/80 space-y-4 px-1">
+                  <header className="flex items-center justify-between">
+                    <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                      <Sliders className="w-3.5 h-3.5 text-indigo-600" />
+                      Metadata Settings
+                    </p>
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100">
+                      {images.length} {images.length === 1 ? 'file' : 'files'}
+                    </span>
+                  </header>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-slate-600 block">Title Length</label>
+                    <select
+                      value={settings.titleLength}
+                      onChange={(e) => setSettings(s => ({ ...s, titleLength: e.target.value }))}
+                      className="w-full min-h-[42px] bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-xs"
+                    >
+                      <option value="20-50">Short (20–50 chars)</option>
+                      <option value="20-100">Medium (20–100 chars)</option>
+                      <option value="20-200">Long (20–200 chars)</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] font-bold text-slate-600">
+                      <span>Keyword Count</span>
+                      <span className="text-indigo-600 font-mono font-bold">{settings.keywordCount || 30}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="10"
+                      max="50"
+                      step="1"
+                      value={settings.keywordCount || 30}
+                      onChange={(e) => setSettings(s => ({ ...s, keywordCount: parseInt(e.target.value, 10) || 30 }))}
+                      className="w-full accent-indigo-600 cursor-pointer h-2 bg-slate-200 rounded-lg appearance-none"
+                    />
+                    <div className="flex justify-between text-[9px] text-slate-400 font-medium">
+                      <span>10 min</span>
+                      <span>30 std</span>
+                      <span>50 max</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-slate-600 block">Title Prefix</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Premium"
+                      value={settings.prefix || ''}
+                      onChange={(e) => setSettings(s => ({ ...s, prefix: e.target.value }))}
+                      className="w-full min-h-[40px] bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 shadow-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-slate-600 block">Title Suffix</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 2025"
+                      value={settings.suffix || ''}
+                      onChange={(e) => setSettings(s => ({ ...s, suffix: e.target.value }))}
+                      className="w-full min-h-[40px] bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 shadow-xs"
+                    />
+                  </div>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-indigo-300 transition-colors cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.transparentBackground)}
+                      onChange={(e) => setSettings(s => ({ ...s, transparentBackground: e.target.checked }))}
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer accent-indigo-600 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-bold text-slate-800 block leading-tight">
+                        Transparent Background
+                      </span>
+                      <span className="text-[9px] text-slate-500 block mt-0.5 leading-snug">
+                        Adds &ldquo;transparent&rdquo; to title, removes &ldquo;white background&rdquo; &amp; adds PNG/transparent keywords
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-indigo-300 transition-colors cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.includeFormatInTitle)}
+                      onChange={(e) => setSettings(s => ({ ...s, includeFormatInTitle: e.target.checked }))}
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer accent-indigo-600 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-bold text-slate-800 block leading-tight">
+                        Include File Format in Title
+                      </span>
+                      <span className="text-[9px] text-slate-500 block mt-0.5 leading-snug">
+                        Adds file format (e.g. EPS Vector, PSD, PNG, JPG) to title when checked
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-slate-200/80 bg-slate-50/80 space-y-2.5 pb-safe">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] font-semibold text-slate-500 tracking-wide">Developed By</span>
+                <span className="text-xs font-extrabold tracking-tight text-slate-900">SNY247™</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <a
+                  href="https://sny247.vercel.app/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[42px] px-2.5 bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 rounded-xl font-bold transition-all shadow-2xs flex items-center justify-center gap-1.5 text-[11px]"
+                >
+                  <Globe className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span>Website</span>
+                </a>
+                <a
+                  href="https://wa.me/8801618985090"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[42px] px-2.5 bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 rounded-xl font-bold transition-all shadow-2xs flex items-center justify-center gap-1.5 text-[11px]"
+                >
+                  <svg viewBox="0 0 24 24" fill="currentColor" className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true">
+                    <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2m5.79 14.01c-.24.68-1.41 1.3-1.95 1.38-.5.07-1.13.1-1.82-.12-.42-.13-.96-.31-1.65-.61-2.91-1.26-4.81-4.19-4.96-4.38-.14-.19-1.18-1.57-1.18-3 0-1.43.75-2.13 1.01-2.42.27-.29.58-.36.77-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2 .89 2.15.07.15.12.32.02.51-.1.19-.15.32-.29.49-.14.17-.31.38-.44.51-.15.15-.3.31-.13.6.17.29.75 1.24 1.62 2.01 1.11.99 2.05 1.3 2.34 1.44.29.15.46.12.63-.07.17-.19.72-.84.91-1.13.19-.29.39-.24.65-.15.27.1 1.69.8 1.98.94.29.15.48.22.55.34.07.12.07.7-.17 1.38Z" />
+                  </svg>
+                  <span>WhatsApp</span>
+                </a>
+              </div>
+              <a
+                href="https://www.youtube.com/channel/UCV6frnsNl3RMtXbCTU57Z2A?sub_confirmation=1"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full min-h-[42px] px-3 bg-slate-900 hover:bg-indigo-600 text-white rounded-xl font-bold transition-all shadow-xs flex items-center justify-center gap-2 text-[11px]"
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true">
+                  <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
+                </svg>
+                <span>Subscribe on YouTube</span>
+              </a>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Workspace Column (Mobile App Bar + Scrollable Main + Mobile Bottom Tabs) */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        {/* Mobile Top App Bar */}
+        <header className="lg:hidden shrink-0 h-14 px-3 bg-white/95 backdrop-blur-xl border-b border-slate-200/80 flex items-center justify-between gap-2 z-20 pt-safe">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              className="min-w-[44px] min-h-[44px] -ml-1 flex items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 active:bg-slate-200/70 transition-colors cursor-pointer shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('home')}
+                className="flex items-center gap-2 cursor-pointer focus:outline-none min-w-0"
+                title="Back to Home"
+              >
+                <img
+                  src="/assets/aistudio/LOGO_SQUIRE_e4988ca5.png"
+                  alt="SNYMETADATA"
+                  className="w-6 h-6 object-contain shrink-0"
+                />
+                <span className="text-sm font-bold tracking-tight text-slate-900 truncate">
+                  {mobileTabLabels[activeTab]}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {activeTab === 'metadata' && images.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                className="min-h-[38px] px-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 rounded-xl text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                title="Metadata Settings"
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>Settings</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setActiveTab('home')}
+              aria-label="Go to Home"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+            >
+              <Home className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Main Workspace */}
+        <main className="flex-1 relative overflow-y-auto overflow-x-hidden custom-scrollbar bg-[#f8fafc]">
+          <div className="max-w-7xl mx-auto p-3.5 sm:p-6 lg:p-12 pb-6 lg:pb-12">
+            
+              <div className={activeTab === 'metadata' ? 'space-y-5 sm:space-y-6 block' : 'hidden'}>
+                  {!serverGeminiConfigured && !settings.apiKeys.some(k => Boolean(k.key?.trim())) && (
+                    <div className="bg-amber-50 border border-amber-200 p-3.5 sm:p-4 rounded-2xl flex items-start sm:items-center gap-3 sm:gap-3.5 shadow-xs">
                     <div className="p-2 bg-amber-100 rounded-xl text-amber-700 shrink-0">
                       <Key className="w-5 h-5" />
                     </div>
@@ -1333,20 +1736,20 @@ export default function App() {
 
                 {/* Batch Progress Bar */}
                 {batchProgress && (
-                  <div className="p-4 bg-indigo-50/80 border border-indigo-200/80 rounded-2xl shadow-xs space-y-2.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2">
-                        <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" />
-                        <span className="font-bold text-indigo-950">
+                  <div className="p-3.5 sm:p-4 bg-indigo-50/80 border border-indigo-200/80 rounded-2xl shadow-xs space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <RefreshCw className="w-4 h-4 animate-spin text-indigo-600 shrink-0" />
+                        <span className="font-bold text-indigo-950 shrink-0">
                           {batchProgress.isRateLimited
                             ? 'Cooling down briefly (rate limit)...'
                             : `Analyzing ${batchProgress.completed} of ${batchProgress.total}:`}
                         </span>
                         {!batchProgress.isRateLimited && (
-                          <span className="text-indigo-700 font-medium truncate max-w-xs">{batchProgress.currentName}</span>
+                          <span className="text-indigo-700 font-medium truncate min-w-0">{batchProgress.currentName}</span>
                         )}
                       </div>
-                      <span className="font-mono text-indigo-700 font-bold text-xs">
+                      <span className="font-mono text-indigo-700 font-bold text-xs shrink-0">
                         {Math.round((batchProgress.completed / Math.max(1, batchProgress.total)) * 100)}%
                       </span>
                     </div>
@@ -1360,10 +1763,10 @@ export default function App() {
                 )}
 
                 {images.length === 0 ? (
-                  <div className="space-y-8">
+                  <div className="space-y-6 sm:space-y-8">
                     <header>
-                      <h2 className="text-3xl lg:text-4xl font-bold tracking-tight text-slate-900 mb-2">Metadata Generator</h2>
-                      <p className="text-slate-600 text-base max-w-xl">
+                      <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-slate-900 mb-2">Metadata Generator</h2>
+                      <p className="text-slate-600 text-sm sm:text-base max-w-xl">
                         Generate your Assets Metadata for Adobe Stock, Shutterstock, and Freepik.
                       </p>
                     </header>
@@ -1371,21 +1774,21 @@ export default function App() {
                     <div 
                       {...getRootProps()} 
                       className={cn(
-                        "relative group h-[320px] rounded-3xl border-2 border-dashed flex flex-col items-center justify-center transition-all duration-200 cursor-pointer bg-white shadow-xs",
+                        "relative group min-h-[240px] sm:h-[320px] p-5 sm:p-8 rounded-3xl border-2 border-dashed flex flex-col items-center justify-center transition-all duration-200 cursor-pointer bg-white shadow-xs",
                         isDragActive 
                           ? "border-indigo-500 bg-indigo-50/40 shadow-lg shadow-indigo-500/10" 
                           : "border-slate-300 hover:border-indigo-400 hover:bg-slate-50/60 hover:shadow-md"
                       )}
                     >
                       <input {...getInputProps()} />
-                      <div className="w-16 h-16 rounded-2xl bg-indigo-50 group-hover:bg-indigo-100 flex items-center justify-center mb-5 transition-all duration-200">
-                        <Upload className={cn("w-7 h-7 transition-colors duration-200", isDragActive ? "text-indigo-600" : "text-indigo-500")} />
+                      <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-indigo-50 group-hover:bg-indigo-100 flex items-center justify-center mb-4 sm:mb-5 transition-all duration-200">
+                        <Upload className={cn("w-6 h-6 sm:w-7 sm:h-7 transition-colors duration-200", isDragActive ? "text-indigo-600" : "text-indigo-500")} />
                       </div>
                       <div className="text-center">
-                        <p className="text-lg font-bold text-slate-800">Drag & drop stock assets here</p>
-                        <p className="text-slate-500 text-sm mt-1">or <span className="text-indigo-600 font-semibold underline underline-offset-2">browse files</span> from your computer</p>
+                        <p className="text-base sm:text-lg font-bold text-slate-800">Drag & drop stock assets here</p>
+                        <p className="text-slate-500 text-xs sm:text-sm mt-1">or <span className="text-indigo-600 font-semibold underline underline-offset-2">browse files</span> from your computer</p>
                       </div>
-                      <div className="mt-7 flex flex-wrap items-center justify-center gap-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                      <div className="mt-5 sm:mt-7 flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                         <span>JPEG & PNG</span>
                         <span className="w-1 h-1 rounded-full bg-slate-300"></span>
                         <span>PSD Templates</span>
@@ -1401,97 +1804,99 @@ export default function App() {
                 ) : (
                   <>
                     {/* Sticky Action and Filter Bar */}
-                    <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between sticky top-0 py-3 bg-[#f8fafc]/95 backdrop-blur-md z-10 gap-3 border-b border-slate-200/80">
+                    <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between sm:sticky sm:top-0 py-2.5 sm:py-3 bg-[#f8fafc]/95 backdrop-blur-md z-10 gap-3 border-b border-slate-200/80">
                       <div>
-                        <h2 className="text-2xl font-bold tracking-tight text-slate-900">Metadata Generator</h2>
+                        <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">Metadata Generator</h2>
                         <p className="text-xs text-slate-500 mt-0.5">
                           {images.length} {images.length === 1 ? 'file' : 'files'} ({images.filter(i => i.status === 'completed').length} completed)
                         </p>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 sm:gap-2.5">
                         {/* Search Input */}
-                        <div className="relative">
+                        <div className="relative w-full sm:w-auto">
                           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                           <input 
                             type="text"
                             placeholder="Search assets..."
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            className="pl-8 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 w-44 lg:w-56 shadow-xs"
+                            className="pl-8 pr-3 py-2 min-h-[42px] sm:min-h-0 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 w-full sm:w-44 lg:w-56 shadow-xs"
                           />
                         </div>
 
-                        {/* Batch Action Buttons */}
-                        {(() => {
-                          const pendingCount = images.filter(
-                            i => (i.status === 'idle' || i.status === 'error') && (Boolean(i.preview) || (i.type !== 'Vector' && i.type !== 'Video' && i.type !== 'PSD'))
-                          ).length;
-                          if (pendingCount === 0) return null;
-                          const idleCount = images.filter(i => i.status === 'idle').length;
-                          return (
-                            <button 
-                              type="button"
-                              onClick={processBatch}
-                              disabled={isProcessingAll}
-                              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-sm hover:shadow flex items-center gap-2 cursor-pointer"
-                            >
-                              {isProcessingAll ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                              {idleCount > 0 ? `Generate All (${pendingCount})` : `Retry Failed (${pendingCount})`}
-                            </button>
-                          );
-                        })()}
+                        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+                          {/* Batch Action Buttons */}
+                          {(() => {
+                            const pendingCount = images.filter(
+                              i => (i.status === 'idle' || i.status === 'error') && (Boolean(i.preview) || (i.type !== 'Vector' && i.type !== 'Video' && i.type !== 'PSD'))
+                            ).length;
+                            if (pendingCount === 0) return null;
+                            const idleCount = images.filter(i => i.status === 'idle').length;
+                            return (
+                              <button 
+                                type="button"
+                                onClick={processBatch}
+                                disabled={isProcessingAll}
+                                className="col-span-2 sm:col-span-1 min-h-[42px] sm:min-h-0 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-sm hover:shadow flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                              >
+                                {isProcessingAll ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                                {idleCount > 0 ? `Generate All (${pendingCount})` : `Retry Failed (${pendingCount})`}
+                              </button>
+                            );
+                          })()}
 
-                        <div 
-                          {...getRootProps()}
-                          role="button"
-                          tabIndex={0}
-                          className="px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <input {...getInputProps()} />
-                          <Plus className="w-3.5 h-3.5" />
-                          Add More Files
+                          <div 
+                            {...getRootProps()}
+                            role="button"
+                            tabIndex={0}
+                            className="min-h-[42px] sm:min-h-0 px-3 sm:px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          >
+                            <input {...getInputProps()} />
+                            <Plus className="w-3.5 h-3.5" />
+                            Add More Files
+                          </div>
+
+                          <button 
+                            type="button"
+                            onClick={() => exportCSV('adobe')}
+                            className="min-h-[42px] sm:min-h-0 px-3 sm:px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            title="Export metadata CSV for Adobe Stock / Shutterstock (comma-separated)"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Adobe Stock CSV
+                          </button>
+
+                          <button 
+                            type="button"
+                            onClick={() => exportCSV('freepik')}
+                            className="min-h-[42px] sm:min-h-0 px-3 sm:px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            title="Export metadata CSV for Freepik (semicolon-separated, without quotes)"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Freepik CSV
+                          </button>
+
+                          <button 
+                            onClick={() => setShowClearConfirm(true)}
+                            className="min-h-[42px] sm:min-h-0 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 rounded-xl text-xs font-semibold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            title="Clear all assets from this session"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Clear All
+                          </button>
                         </div>
-
-                        <button 
-                          type="button"
-                          onClick={() => exportCSV('adobe')}
-                          className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-                          title="Export metadata CSV for Adobe Stock / Shutterstock (comma-separated)"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          Adobe Stock CSV
-                        </button>
-
-                        <button 
-                          type="button"
-                          onClick={() => exportCSV('freepik')}
-                          className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-                          title="Export metadata CSV for Freepik (semicolon-separated, without quotes)"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          Freepik CSV
-                        </button>
-
-                        <button 
-                          onClick={() => setShowClearConfirm(true)}
-                          className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 rounded-xl text-xs font-semibold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-                          title="Clear all assets from this session"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Clear All
-                        </button>
                       </div>
                     </div>
 
                     {/* Filter Pills */}
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
                       {(['all', 'Photo', 'Vector', 'PSD', 'Illustration', 'Video'] as const).map((type) => (
                         <button
                           key={type}
                           onClick={() => setFilterType(type)}
                           className={cn(
-                            "px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap",
+                            "min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0",
                             filterType === type 
                               ? "bg-slate-900 text-white shadow-xs" 
                               : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 hover:text-slate-900"
@@ -1557,17 +1962,17 @@ export default function App() {
             )}
 
             {activeTab === 'settings' && (
-              <div className="max-w-2xl mx-auto space-y-6">
+              <div className="max-w-2xl mx-auto space-y-5 sm:space-y-6">
                 <header>
-                  <h2 className="text-3xl font-bold tracking-tight text-slate-900 mb-1.5">AI Configuration</h2>
+                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mb-1.5">AI Configuration</h2>
                   <p className="text-sm text-slate-500">Fine-tune how SNYMETADATA analyzes your assets and configure your API keys.</p>
                 </header>
 
-                <div className="bg-white rounded-3xl border border-slate-200/90 p-7 space-y-7 shadow-xs">
+                <div className="bg-white rounded-3xl border border-slate-200/90 p-4 sm:p-7 space-y-6 sm:space-y-7 shadow-xs">
                   {/* API Management Section */}
                   <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <header>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <header className="min-w-0">
                         <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">API Keys</label>
                         <p className="text-xs text-slate-500 mt-0.5">Gemini &amp; Groq API keys (Unlimited — your own keys, zero app limits)</p>
                       </header>
@@ -1580,7 +1985,7 @@ export default function App() {
                             activeKeyId: id
                           }));
                         }}
-                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer shadow-xs flex items-center gap-1.5"
+                        className="min-h-[40px] sm:min-h-0 px-3.5 py-2 sm:py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer shadow-xs flex items-center gap-1.5 shrink-0"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Add Key
@@ -1594,7 +1999,7 @@ export default function App() {
                             <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
                               <Key className="w-4 h-4" />
                             </div>
-                            <div>
+                            <div className="min-w-0">
                               <p className="text-xs font-bold text-slate-900">Quick Setup: Paste Your API Key</p>
                               <p className="text-[11px] text-slate-600">Enter your Gemini or Groq API key below to start generating metadata immediately.</p>
                             </div>
@@ -1617,22 +2022,22 @@ export default function App() {
                                 activeKeyId: id
                               }));
                             }}
-                            className="w-full bg-white border border-indigo-200 rounded-xl px-3.5 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-600 font-mono shadow-xs"
+                            className="w-full min-h-[42px] sm:min-h-0 bg-white border border-indigo-200 rounded-xl px-3.5 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-600 font-mono shadow-xs"
                           />
                         </div>
                       )}
                       
                       {settings.apiKeys.map((entry) => (
                         <div key={entry.id} className={cn(
-                          "p-4 rounded-2xl border transition-all space-y-3",
+                          "p-3.5 sm:p-4 rounded-2xl border transition-all space-y-3",
                           settings.activeKeyId === entry.id ? "bg-indigo-50/40 border-indigo-200" : "bg-slate-50/60 border-slate-200"
                         )}>
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
                               <button 
                                 onClick={() => setSettings(s => ({ ...s, activeKeyId: entry.id }))}
                                 className={cn(
-                                  "w-4 h-4 rounded-full border flex items-center justify-center transition-all cursor-pointer",
+                                  "w-5 h-5 sm:w-4 sm:h-4 rounded-full border flex items-center justify-center transition-all cursor-pointer shrink-0",
                                   settings.activeKeyId === entry.id ? "border-indigo-600 bg-indigo-600" : "border-slate-300 bg-white"
                                 )}
                               >
@@ -1644,10 +2049,10 @@ export default function App() {
                                   const newKeys = settings.apiKeys.map(k => k.id === entry.id ? { ...k, label: e.target.value } : k);
                                   setSettings(s => ({ ...s, apiKeys: newKeys }));
                                 }}
-                                className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none border-b border-transparent focus:border-slate-400 w-36"
+                                className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none border-b border-transparent focus:border-slate-400 min-w-0 flex-1 sm:flex-none sm:w-36"
                               />
                               {settings.activeKeyId === entry.id && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200">
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200 shrink-0">
                                   Active
                                 </span>
                               )}
@@ -1661,26 +2066,26 @@ export default function App() {
                                   activeKeyId: s.activeKeyId === entry.id ? (newKeys[0]?.id || null) : s.activeKeyId
                                 }));
                               }}
-                              className="p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                              className="p-2 sm:p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer shrink-0"
                               title="Delete API Key"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
 
-                          <div className="flex gap-3">
+                          <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3">
                             <select 
                               value={entry.provider}
                               onChange={(e) => {
                                 const newKeys = settings.apiKeys.map(k => k.id === entry.id ? { ...k, provider: e.target.value as any } : k);
                                 setSettings(s => ({ ...s, apiKeys: newKeys }));
                               }}
-                              className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-xs"
+                              className="min-h-[42px] sm:min-h-0 bg-white border border-slate-200 rounded-lg px-3 py-2 sm:px-2.5 sm:py-1.5 text-xs text-slate-700 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-xs"
                             >
                               <option value="Gemini">Gemini</option>
                               <option value="Groq">Groq</option>
                             </select>
-                            <div className="flex-1 relative">
+                            <div className="flex-1 relative min-w-0">
                               <input 
                                 type={visibleKeyIds[entry.id] ? "text" : "password"}
                                 placeholder={entry.provider === 'Groq' ? "gsk_..." : "AIzaSy..."}
@@ -1695,12 +2100,12 @@ export default function App() {
                                   const newKeys = settings.apiKeys.map(k => k.id === entry.id ? { ...k, key: cleaned, provider: autoProvider } : k);
                                   setSettings(s => ({ ...s, apiKeys: newKeys, activeKeyId: s.activeKeyId || entry.id }));
                                 }}
-                                className="w-full bg-white border border-slate-200 rounded-lg pl-3 pr-9 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 font-mono shadow-xs"
+                                className="w-full min-h-[42px] sm:min-h-0 bg-white border border-slate-200 rounded-lg pl-3 pr-10 py-2 sm:py-1.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 font-mono shadow-xs"
                               />
                               <button
                                 type="button"
                                 onClick={() => setVisibleKeyIds(prev => ({ ...prev, [entry.id]: !prev[entry.id] }))}
-                                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
                                 title={visibleKeyIds[entry.id] ? "Hide API Key" : "Show API Key"}
                               >
                                 {visibleKeyIds[entry.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -1714,7 +2119,7 @@ export default function App() {
 
                   {/* AI Model Selection */}
                   <div className="space-y-3 pt-4 border-t border-slate-100">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest block">
                         Model Selection
                       </label>
@@ -1730,7 +2135,7 @@ export default function App() {
                         <select
                           value={settings.geminiModel || 'gemini-3.1-flash-lite'}
                           onChange={(e) => setSettings(s => ({ ...s, geminiModel: e.target.value as any }))}
-                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-xs"
+                          className="w-full min-h-[42px] sm:min-h-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-xs"
                         >
                           <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite (Recommended)</option>
                           <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Higher Token Use)</option>
@@ -1747,7 +2152,7 @@ export default function App() {
                         <select
                           value={settings.groqModel || 'auto'}
                           onChange={(e) => setSettings(s => ({ ...s, groqModel: e.target.value }))}
-                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-xs"
+                          className="w-full min-h-[42px] sm:min-h-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-xs"
                         >
                           <option value="auto">Auto Recommended (High Limit First)</option>
                           <option value="meta-llama/llama-4-scout-17b-16e-instruct">Llama 4 Scout 17B Vision (High Limit)</option>
@@ -1767,7 +2172,7 @@ export default function App() {
                     <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest block">
                       Batch Processing Mode
                     </label>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <button
                         type="button"
                         onClick={() => setSettings(s => ({ ...s, batchSpeed: 'safe' }))}
@@ -1827,8 +2232,92 @@ export default function App() {
               </div>
             )}
 
-        </div>
-      </main>
+          </div>
+        </main>
+
+        {/* Mobile Bottom App Navigation Bar */}
+        <nav
+          aria-label="Mobile Studio Navigation"
+          className="lg:hidden shrink-0 bg-white/95 backdrop-blur-xl border-t border-slate-200/80 px-1.5 pt-1 pb-safe z-20"
+        >
+          <div className="grid grid-cols-5 gap-0.5">
+            <button
+              type="button"
+              onClick={() => handleSelectTab('metadata')}
+              className={cn(
+                "relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-1",
+                activeTab === 'metadata'
+                  ? "text-indigo-700 bg-indigo-50/80 font-bold"
+                  : "text-slate-500 hover:text-slate-900"
+              )}
+            >
+              <Sparkles className={cn("w-4 h-4", activeTab === 'metadata' ? "text-indigo-600" : "text-slate-400")} />
+              <span className="truncate max-w-full">Metadata</span>
+              {images.length > 0 && (
+                <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white text-[9px] font-mono font-bold flex items-center justify-center">
+                  {images.length > 99 ? '99+' : images.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectTab('studio')}
+              className={cn(
+                "min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-1",
+                activeTab === 'studio'
+                  ? "text-indigo-700 bg-indigo-50/80 font-bold"
+                  : "text-slate-500 hover:text-slate-900"
+              )}
+            >
+              <Layers className={cn("w-4 h-4", activeTab === 'studio' ? "text-indigo-600" : "text-slate-400")} />
+              <span className="truncate max-w-full">PSD Zip</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectTab('techbg')}
+              className={cn(
+                "min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-1",
+                activeTab === 'techbg'
+                  ? "text-indigo-700 bg-indigo-50/80 font-bold"
+                  : "text-slate-500 hover:text-slate-900"
+              )}
+            >
+              <Cpu className={cn("w-4 h-4", activeTab === 'techbg' ? "text-indigo-600" : "text-slate-400")} />
+              <span className="truncate max-w-full">BG Studio</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectTab('filesize')}
+              className={cn(
+                "min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-1",
+                activeTab === 'filesize'
+                  ? "text-indigo-700 bg-indigo-50/80 font-bold"
+                  : "text-slate-500 hover:text-slate-900"
+              )}
+            >
+              <HardDrive className={cn("w-4 h-4", activeTab === 'filesize' ? "text-indigo-600" : "text-slate-400")} />
+              <span className="truncate max-w-full">File Size</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectTab('settings')}
+              className={cn(
+                "min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-1",
+                activeTab === 'settings'
+                  ? "text-indigo-700 bg-indigo-50/80 font-bold"
+                  : "text-slate-500 hover:text-slate-900"
+              )}
+            >
+              <Settings className={cn("w-4 h-4", activeTab === 'settings' ? "text-indigo-600" : "text-slate-400")} />
+              <span className="truncate max-w-full">AI Config</span>
+            </button>
+          </div>
+        </nav>
+      </div>
     </div>
     </>
   );
@@ -1875,6 +2364,13 @@ const MetadataRow = React.memo(function MetadataRow({
 }: any) {
   const [copied, setCopied] = useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // Maintain local state for snappy, zero-lag typing
   const [localTitle, setLocalTitle] = useState(image.title || "");
@@ -1892,7 +2388,8 @@ const MetadataRow = React.memo(function MetadataRow({
   const handleCopy = () => {
     onCopyKeywords();
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
   };
 
   const handlePreviewUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1920,8 +2417,8 @@ const MetadataRow = React.memo(function MetadataRow({
       animate={{ opacity: 1 }}
       className="hover:bg-slate-50/70 transition-colors group relative bg-white"
     >
-      <div className="flex flex-col lg:flex-row items-center p-5 gap-5">
-        <div className="w-full lg:w-48 relative h-36 lg:h-36 bg-slate-100 rounded-2xl border border-slate-200 overflow-hidden shadow-xs shrink-0">
+      <div className="flex flex-col lg:flex-row items-center p-3.5 sm:p-5 gap-3.5 sm:gap-5">
+        <div className="w-full lg:w-48 relative h-44 sm:h-48 lg:h-36 bg-slate-100 rounded-2xl border border-slate-200 overflow-hidden shadow-xs shrink-0">
           <input 
             type="file" 
             ref={fileInputRef}
@@ -1943,7 +2440,7 @@ const MetadataRow = React.memo(function MetadataRow({
               {(image.type === 'Vector' || image.type === 'Video' || image.type === 'PSD') && (
                 <button 
                   onClick={() => fileInputRef.current?.click()}
-                  className="absolute bottom-2 right-2 p-1.5 bg-slate-900/70 hover:bg-slate-900 text-white rounded-lg opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm cursor-pointer shadow-xs"
+                  className="absolute bottom-2 right-2 p-2 sm:p-1.5 bg-slate-900/75 hover:bg-slate-900 text-white rounded-lg opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity backdrop-blur-sm cursor-pointer shadow-xs"
                   title="Change Preview Image"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
@@ -1994,30 +2491,30 @@ const MetadataRow = React.memo(function MetadataRow({
 
           <button 
             onClick={onRemove}
-            className="absolute top-2 right-2 p-1.5 bg-white/90 hover:bg-rose-600 hover:text-white text-slate-600 rounded-lg backdrop-blur-sm transition-all cursor-pointer border border-slate-200/80 shadow-xs"
+            className="absolute top-2 right-2 p-2 sm:p-1.5 bg-white/90 hover:bg-rose-600 hover:text-white text-slate-600 rounded-lg backdrop-blur-sm transition-all cursor-pointer border border-slate-200/80 shadow-xs"
             title="Remove asset"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-3 w-full">
+        <div className="flex-1 space-y-3 w-full min-w-0">
           {image.status === 'idle' || image.status === 'error' ? (
-            <div className="h-full flex items-center justify-between p-4 bg-slate-50/80 rounded-xl border border-slate-200/80">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600">
+            <div className="h-full flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3.5 sm:p-4 bg-slate-50/80 rounded-xl border border-slate-200/80">
+              <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                <div className="p-2 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 shrink-0">
                   <ImageIcon className="w-4 h-4" />
                 </div>
-                <div className="text-left">
-                  <p className="text-xs font-bold text-slate-900">{image.fileName || image.file?.name || 'Asset'}</p>
+                <div className="text-left min-w-0 flex-1">
+                  <p className="text-xs font-bold text-slate-900 truncate">{image.fileName || image.file?.name || 'Asset'}</p>
                   {!image.preview && (image.type === 'Vector' || image.type === 'Video' || image.type === 'PSD') ? (
                     <p className="text-[10px] text-amber-600 font-bold uppercase tracking-wide flex items-center gap-1 mt-0.5">
-                      <AlertCircle className="w-3 h-3" /> Preview Image Required for AI
+                      <AlertCircle className="w-3 h-3 shrink-0" /> Preview Image Required for AI
                     </p>
                   ) : image.status === 'error' ? (
                     <div className="flex flex-wrap items-center gap-2 mt-0.5">
-                      <p className="text-[10px] text-rose-600 font-semibold tracking-wide flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3 shrink-0" /> {image.error || 'Generation Error'}
+                      <p className="text-[10px] text-rose-600 font-semibold tracking-wide flex items-start gap-1 break-words">
+                        <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" /> <span>{image.error || 'Generation Error'}</span>
                       </p>
                       {/api key/i.test(image.error || '') && onOpenSettings && (
                         <button
@@ -2034,11 +2531,11 @@ const MetadataRow = React.memo(function MetadataRow({
                   )}
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button 
                   onClick={onGenerate}
                   disabled={!image.preview && (image.type === 'Vector' || image.type === 'Video' || image.type === 'PSD')}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+                  className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   Analyze AI

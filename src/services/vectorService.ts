@@ -3,6 +3,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 // @ts-ignore - Vite asset URL import for PDF.js web worker
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
 import { loadImage, detectTransparency, drawCheckerboard, formatBytes, sanitizeFileName, injectJfifDpi } from './freepikService';
+import { injectJpegSrgbIcc, type ExportColorMode } from '../utils/srgbProfile';
 
 // Comprehensive polyfills for pdfjs-dist v6 across modern & legacy runtimes
 if (typeof window !== 'undefined') {
@@ -47,6 +48,7 @@ export interface FreepikVectorOptions {
   targetWidth?: number;
   targetHeight?: number;
   dpi?: number; // 300 PPI standard for Freepik
+  colorMode?: ExportColorMode; // 'RGB' (default for Vector EPS) or 'sRGB'
   previewBgStyle?: 'checkerboard' | 'solid';
   backgroundColor?: string;
   minEpsSizeBytes?: number; // 1MB = 1 * 1024 * 1024
@@ -69,6 +71,8 @@ export interface FreepikVectorResult {
   jpgSizeFormatted: string;
   dimensions: { width: number; height: number };
   dpi: number;
+  colorMode: ExportColorMode;
+  colorModeLabel: string;
   isCompliant: boolean;
   complianceMessage: string;
   sourceType: string;
@@ -82,6 +86,7 @@ export interface VectorPreviewInfo {
   isTransparent: boolean;
   sourceType: string;
   isPlaceholder?: boolean;
+  requiresCustomPreview?: boolean;
 }
 
 const MIN_EPS_SIZE = 1 * 1024 * 1024; // 1MB strictly required by Freepik
@@ -498,14 +503,16 @@ export async function renderAiOrPdfToCanvas(
   const naturalViewport = page.getViewport({ scale: 1.0 });
 
   const maxNatural = Math.max(naturalViewport.width, naturalViewport.height);
-  const targetMax = Math.max(targetWidth, targetHeight, 3000);
-  const scale = Math.max(1, Math.min(6, targetMax / maxNatural));
+  const targetMax = Math.max(targetWidth, targetHeight);
+  const rawScale = Math.max(1, Math.min(100, targetMax / Math.max(1, maxNatural)));
+  const maxSafeDim = 4500;
+  const scale = maxNatural * rawScale > maxSafeDim ? maxSafeDim / Math.max(1, maxNatural) : rawScale;
 
   const viewport = page.getViewport({ scale });
 
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(viewport.width);
-  canvas.height = Math.round(viewport.height);
+  canvas.width = Math.max(1, Math.round(viewport.width));
+  canvas.height = Math.max(1, Math.round(viewport.height));
 
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('Could not get 2D canvas context');
@@ -559,26 +566,55 @@ export function hasVisiblePixels(canvas: HTMLCanvasElement): boolean {
   return false;
 }
 
+function extractPsAliases(psText: string): Record<string, string> {
+  const aliases: Record<string, string> = {};
+  const canonicalOps = new Set([
+    'moveto', 'lineto', 'curveto', 'closepath', 'rmoveto', 'rlineto', 'rcurveto',
+    'newpath', 'fill', 'eofill', 'stroke', 'clip', 'eoclip', 'gsave', 'grestore',
+    'concat', 'translate', 'scale', 'rotate', 'setlinewidth', 'setlinecap',
+    'setlinejoin', 'setmiterlimit', 'setrgbcolor', 'setcmykcolor', 'setgray',
+    'rectfill', 'rectstroke', 'arc', 'arcn'
+  ]);
+
+  const headerSlice = psText.slice(0, Math.min(psText.length, 2097152));
+  const loadDefRe = /\/([A-Za-z0-9_.*@$-]+)\s+\/([A-Za-z0-9_]+)\s+(?:ldf|load\s+def|def|bd|bdef)\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = loadDefRe.exec(headerSlice)) !== null) {
+    if (canonicalOps.has(m[2])) {
+      aliases[m[1]] = m[2];
+    }
+  }
+
+  const procDefRe = /\/([A-Za-z0-9_.*@$-]+)\s*\{\s*([A-Za-z0-9_]+)\s*\}\s*(?:bind\s+def|def|bd|bdef)\b/g;
+  while ((m = procDefRe.exec(headerSlice)) !== null) {
+    if (canonicalOps.has(m[2])) {
+      aliases[m[1]] = m[2];
+    }
+  }
+
+  return aliases;
+}
+
 /**
  * Parses PostScript / EPS vector paths and renders them directly onto an HTML5 canvas.
- * Handles Illustrator EPS operators, CMYK/RGB/Grayscale, curves (c/v/y), transforms (cm/q/Q),
- * DOS EPS binary preambles, and preserves the document's natural aspect ratio.
+ * Handles Illustrator 8/10/CS/CC (Adobe_AGM_Core & AI5), Ghostscript, Cairo, CMYK/RGB/Grayscale,
+ * curves (c/v/y/cv), transforms (cm/concat/q/Q/gs/gr), DOS EPS preambles, and exact BoundingBox aspect ratio.
  */
 export function renderPostScriptPathsToCanvas(
   psText: string,
   targetW = 4000,
   targetH = 4000
-): { canvas: HTMLCanvasElement; isTransparent: boolean } | null {
+): { canvas: HTMLCanvasElement; isTransparent: boolean; paintedActions: number } | null {
   try {
-    // 1. Find BoundingBox before stripping prolog/comments (skipping `(atend)`)
+    // 1. Find BoundingBox and extract Prolog/ProcSet operator aliases before stripping headers
     let bbW = 0;
     let bbH = 0;
     let bbx = 0;
     let bby = 0;
 
     const bbMatch =
-      psText.match(/%%HiResBoundingBox:\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)/i) ||
-      psText.match(/%%BoundingBox:\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)/i);
+      psText.match(/%%HiResBoundingBox:\s*([-+\deE.]+)\s+([-+\deE.]+)\s+([-+\deE.]+)\s+([-+\deE.]+)/i) ||
+      psText.match(/%%BoundingBox:\s*([-+\deE.]+)\s+([-+\deE.]+)\s+([-+\deE.]+)\s+([-+\deE.]+)/i);
 
     if (bbMatch) {
       const x1 = parseFloat(bbMatch[1]);
@@ -599,6 +635,8 @@ export function renderPostScriptPathsToCanvas(
       bbW = 1000;
       bbH = 1000;
     }
+
+    const aliasMap = extractPsAliases(psText);
 
     // Preserve exact BoundingBox aspect ratio within targetW x targetH
     const maxTarget = Math.max(targetW, targetH);
@@ -621,6 +659,11 @@ export function renderPostScriptPathsToCanvas(
       .replace(/%%BeginProcSet[\s\S]*?%%EndProcSet/gi, ' ')
       .replace(/%%BeginFont[\s\S]*?%%EndFont/gi, ' ')
       .replace(/%%BeginBinary[\s\S]*?%%EndBinary/gi, ' ')
+      .replace(/%%BeginData[\s\S]*?%%EndData/gi, ' ')
+      .replace(/%%BeginICCProfile[\s\S]*?%%EndICCProfile/gi, ' ')
+      .replace(/%%BeginXML[\s\S]*?%%EndXML/gi, ' ')
+      .replace(/<\?xpacket[\s\S]*?<\?xpacket[^>]*\?>/gi, ' ')
+      .replace(/<\?xpacket[\s\S]*?end=["']?[wr]["']?\s*\?>/gi, ' ')
       .replace(/%AI9_PrivateDataBegin[\s\S]*?%AI9_PrivateDataEnd/gi, ' ')
       .replace(/%[^\r\n]*/g, ' ');
 
@@ -628,7 +671,7 @@ export function renderPostScriptPathsToCanvas(
     const tokens: string[] = [];
     const len = workingText.length;
     let idx = 0;
-    const maxTokens = 250000;
+    const maxTokens = 2500000;
 
     while (idx < len && tokens.length < maxTokens) {
       const ch = workingText.charCodeAt(idx);
@@ -690,6 +733,9 @@ export function renderPostScriptPathsToCanvas(
     let currentX = 0;
     let currentY = 0;
     let paintedActions = 0;
+    let compoundDepth = 0;
+    let compoundPaintOp: 'fill' | 'stroke' | 'fillstroke' | null = null;
+    let fillRule: CanvasFillRule = 'nonzero';
 
     const popN = (n: number): number[] | null => {
       if (numStack.length < n) return null;
@@ -697,8 +743,8 @@ export function renderPostScriptPathsToCanvas(
     };
 
     for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i];
-      const firstChar = tok.charCodeAt(0);
+      const rawTok = tokens[i];
+      const firstChar = rawTok.charCodeAt(0);
 
       // Fast numeric check (digits, '.', '-', '+')
       if (
@@ -707,7 +753,7 @@ export function renderPostScriptPathsToCanvas(
         firstChar === 43 ||
         firstChar === 46
       ) {
-        const val = parseFloat(tok);
+        const val = parseFloat(rawTok);
         if (!isNaN(val)) {
           numStack.push(val);
           if (numStack.length > 32) numStack.shift();
@@ -715,14 +761,18 @@ export function renderPostScriptPathsToCanvas(
         }
       }
 
+      const tok = aliasMap[rawTok] || rawTok;
+
       switch (tok) {
         // Graphics state save / restore & transforms
         case 'q':
+        case 'gs':
         case 'gsave':
           ctx.save();
           numStack.length = 0;
           break;
         case 'Q':
+        case 'gr':
         case 'grestore':
           ctx.restore();
           numStack.length = 0;
@@ -761,9 +811,10 @@ export function renderPostScriptPathsToCanvas(
           break;
         }
 
-        // Colors: RGB
+        // Colors: RGB (PDF & Illustrator Xa/XA)
         case 'rg':
-        case 'xa': {
+        case 'xa':
+        case 'Xa': {
           const vals = popN(3);
           if (vals) {
             const r = Math.max(0, Math.min(255, Math.round(vals[0] * 255)));
@@ -786,6 +837,8 @@ export function renderPostScriptPathsToCanvas(
           numStack.length = 0;
           break;
         }
+        case 'rgb':
+        case 'srgb':
         case 'setrgbcolor': {
           const vals = popN(3);
           if (vals) {
@@ -800,9 +853,11 @@ export function renderPostScriptPathsToCanvas(
           break;
         }
 
-        // Colors: CMYK & Illustrator spot color (x / X)
+        // Colors: CMYK & Illustrator spot color (x / X / Xx / Xk / cmyk / scmyk)
         case 'k':
         case 'K':
+        case 'cmyk':
+        case 'scmyk':
         case 'setcmykcolor': {
           const vals = popN(4);
           if (vals) {
@@ -843,10 +898,74 @@ export function renderPostScriptPathsToCanvas(
           numStack.length = 0;
           break;
         }
+        case 'Xx':
+        case 'XX':
+        case 'Xk':
+        case 'XK': {
+          if (numStack.length >= 9) {
+            const vals = popN(9)!;
+            const tint = Math.max(0, Math.min(1, 1 - vals[8]));
+            const r = Math.max(0, Math.min(255, Math.round(255 * (1 - (1 - vals[4]) * tint))));
+            const g = Math.max(0, Math.min(255, Math.round(255 * (1 - (1 - vals[5]) * tint))));
+            const b = Math.max(0, Math.min(255, Math.round(255 * (1 - (1 - vals[6]) * tint))));
+            const col = `rgb(${r},${g},${b})`;
+            if (tok === 'Xx' || tok === 'Xk') ctx.fillStyle = col;
+            else ctx.strokeStyle = col;
+          } else if (numStack.length >= 8) {
+            const vals = popN(8)!;
+            const tint = Math.max(0, Math.min(1, 1 - vals[7]));
+            const r = Math.max(0, Math.min(255, Math.round(255 * (1 - (1 - vals[4]) * tint))));
+            const g = Math.max(0, Math.min(255, Math.round(255 * (1 - (1 - vals[5]) * tint))));
+            const b = Math.max(0, Math.min(255, Math.round(255 * (1 - (1 - vals[6]) * tint))));
+            const col = `rgb(${r},${g},${b})`;
+            if (tok === 'Xx' || tok === 'Xk') ctx.fillStyle = col;
+            else ctx.strokeStyle = col;
+          }
+          numStack.length = 0;
+          break;
+        }
+        case 'sc':
+        case 'scn':
+        case 'SC':
+        case 'SCN':
+        case 'sep':
+        case 'setcolor': {
+          let col: string | null = null;
+          if (numStack.length >= 4) {
+            const c = Math.max(0, Math.min(1, numStack[0]));
+            const m = Math.max(0, Math.min(1, numStack[1]));
+            const y = Math.max(0, Math.min(1, numStack[2]));
+            const k = Math.max(0, Math.min(1, numStack[3]));
+            const r = Math.round(255 * (1 - c) * (1 - k));
+            const g = Math.round(255 * (1 - m) * (1 - k));
+            const b = Math.round(255 * (1 - y) * (1 - k));
+            col = `rgb(${r},${g},${b})`;
+          } else if (numStack.length === 3) {
+            const r = Math.max(0, Math.min(255, Math.round(numStack[0] * 255)));
+            const g = Math.max(0, Math.min(255, Math.round(numStack[1] * 255)));
+            const b = Math.max(0, Math.min(255, Math.round(numStack[2] * 255)));
+            col = `rgb(${r},${g},${b})`;
+          } else if (numStack.length === 1) {
+            const gray = Math.max(0, Math.min(255, Math.round(numStack[0] * 255)));
+            col = `rgb(${gray},${gray},${gray})`;
+          }
+          if (col) {
+            if (tok === 'sc' || tok === 'scn') ctx.fillStyle = col;
+            else if (tok === 'SC' || tok === 'SCN') ctx.strokeStyle = col;
+            else {
+              ctx.fillStyle = col;
+              ctx.strokeStyle = col;
+            }
+          }
+          numStack.length = 0;
+          break;
+        }
 
         // Colors: Grayscale
         case 'g':
         case 'G':
+        case 'gry':
+        case 'sgry':
         case 'setgray': {
           const vals = popN(1);
           if (vals) {
@@ -863,12 +982,51 @@ export function renderPostScriptPathsToCanvas(
           break;
         }
 
-        // Line width
+        // Line width, caps, joins, miter, fill rule
         case 'w':
+        case 'lw':
         case 'setlinewidth': {
           const vals = popN(1);
-          if (vals && vals[0] > 0) {
-            ctx.lineWidth = Math.max(1 / baseScale, vals[0]);
+          if (vals && vals[0] >= 0) {
+            ctx.lineWidth = vals[0] === 0 ? 1 / baseScale : Math.max(1e-4, vals[0]);
+          }
+          numStack.length = 0;
+          break;
+        }
+        case 'J':
+        case 'lc':
+        case 'setlinecap': {
+          const vals = popN(1);
+          if (vals) {
+            ctx.lineCap = vals[0] === 1 ? 'round' : vals[0] === 2 ? 'square' : 'butt';
+          }
+          numStack.length = 0;
+          break;
+        }
+        case 'j':
+        case 'lj':
+        case 'setlinejoin': {
+          const vals = popN(1);
+          if (vals) {
+            ctx.lineJoin = vals[0] === 1 ? 'round' : vals[0] === 2 ? 'bevel' : 'miter';
+          }
+          numStack.length = 0;
+          break;
+        }
+        case 'M':
+        case 'ml':
+        case 'setmiterlimit': {
+          const vals = popN(1);
+          if (vals && vals[0] >= 1) {
+            ctx.miterLimit = vals[0];
+          }
+          numStack.length = 0;
+          break;
+        }
+        case 'XR': {
+          const vals = popN(1);
+          if (vals) {
+            fillRule = vals[0] === 1 ? 'evenodd' : 'nonzero';
           }
           numStack.length = 0;
           break;
@@ -876,6 +1034,7 @@ export function renderPostScriptPathsToCanvas(
 
         // Path construction
         case 'm':
+        case 'mo':
         case 'moveto': {
           const vals = popN(2);
           if (vals) {
@@ -890,6 +1049,7 @@ export function renderPostScriptPathsToCanvas(
           numStack.length = 0;
           break;
         }
+        case 'rm':
         case 'rmoveto': {
           const vals = popN(2);
           if (vals) {
@@ -906,6 +1066,7 @@ export function renderPostScriptPathsToCanvas(
         }
         case 'l':
         case 'L':
+        case 'li':
         case 'lineto': {
           const vals = popN(2);
           if (vals) {
@@ -920,6 +1081,7 @@ export function renderPostScriptPathsToCanvas(
           numStack.length = 0;
           break;
         }
+        case 'rl':
         case 'rlineto': {
           const vals = popN(2);
           if (vals) {
@@ -936,6 +1098,7 @@ export function renderPostScriptPathsToCanvas(
         }
         case 'c':
         case 'C':
+        case 'cv':
         case 'curveto': {
           const vals = popN(6);
           if (vals) {
@@ -950,6 +1113,7 @@ export function renderPostScriptPathsToCanvas(
           numStack.length = 0;
           break;
         }
+        case 'rc':
         case 'rcurveto': {
           const vals = popN(6);
           if (vals) {
@@ -1051,8 +1215,52 @@ export function renderPostScriptPathsToCanvas(
         }
         case 'h':
         case 'H':
+        case 'cp':
         case 'closepath':
           if (pathStarted) ctx.closePath();
+          numStack.length = 0;
+          break;
+
+        // Compound path & clipping
+        case '*u':
+          compoundDepth++;
+          if (compoundDepth === 1) {
+            compoundPaintOp = null;
+            ctx.beginPath();
+            pathStarted = false;
+          }
+          numStack.length = 0;
+          break;
+        case '*U':
+          if (compoundDepth > 0) {
+            compoundDepth--;
+            if (compoundDepth === 0 && pathStarted) {
+              if (compoundPaintOp === 'stroke') {
+                ctx.stroke();
+                paintedActions++;
+              } else if (compoundPaintOp === 'fillstroke') {
+                ctx.fill('evenodd');
+                ctx.stroke();
+                paintedActions++;
+              } else {
+                ctx.fill('evenodd');
+                paintedActions++;
+              }
+              pathStarted = false;
+              compoundPaintOp = null;
+            }
+          }
+          numStack.length = 0;
+          break;
+        case 'W':
+        case 'W*':
+        case 'clp':
+        case 'eoclp':
+        case 'clip':
+        case 'eoclip':
+          if (pathStarted) {
+            ctx.clip(tok === 'W*' || tok === 'eoclip' || tok === 'eoclp' ? 'evenodd' : 'nonzero');
+          }
           numStack.length = 0;
           break;
 
@@ -1060,24 +1268,35 @@ export function renderPostScriptPathsToCanvas(
         case 'f':
         case 'F':
         case 'f*':
+        case 'ef':
+        case '@':
         case 'fill':
         case 'eofill':
           if (pathStarted) {
             if (tok === 'f') ctx.closePath();
-            ctx.fill(tok === 'f*' || tok === 'eofill' ? 'evenodd' : 'nonzero');
-            paintedActions++;
-            pathStarted = false;
+            if (compoundDepth > 0) {
+              compoundPaintOp = compoundPaintOp === 'stroke' || compoundPaintOp === 'fillstroke' ? 'fillstroke' : 'fill';
+            } else {
+              ctx.fill(tok === 'f*' || tok === 'ef' || tok === 'eofill' ? 'evenodd' : fillRule);
+              paintedActions++;
+              pathStarted = false;
+            }
           }
           numStack.length = 0;
           break;
         case 's':
         case 'S':
+        case '@s':
         case 'stroke':
           if (pathStarted) {
             if (tok === 's') ctx.closePath();
-            ctx.stroke();
-            paintedActions++;
-            pathStarted = false;
+            if (compoundDepth > 0) {
+              compoundPaintOp = compoundPaintOp === 'fill' || compoundPaintOp === 'fillstroke' ? 'fillstroke' : 'stroke';
+            } else {
+              ctx.stroke();
+              paintedActions++;
+              pathStarted = false;
+            }
           }
           numStack.length = 0;
           break;
@@ -1085,19 +1304,29 @@ export function renderPostScriptPathsToCanvas(
         case 'B':
         case '*b':
         case '*B':
+        case '@b':
           if (pathStarted) {
             if (tok === 'b' || tok === '*b') ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-            paintedActions++;
-            pathStarted = false;
+            if (compoundDepth > 0) {
+              compoundPaintOp = 'fillstroke';
+            } else {
+              ctx.fill(fillRule);
+              ctx.stroke();
+              paintedActions++;
+              pathStarted = false;
+            }
           }
           numStack.length = 0;
           break;
         case 'n':
         case 'N':
+        case 'np':
         case 'newpath':
-          pathStarted = false;
+          if (compoundDepth > 0) {
+            if (tok === 'n' && pathStarted) ctx.closePath();
+          } else {
+            pathStarted = false;
+          }
           numStack.length = 0;
           break;
         default:
@@ -1111,7 +1340,8 @@ export function renderPostScriptPathsToCanvas(
     if (paintedActions > 0 && hasVisiblePixels(canvas)) {
       return {
         canvas,
-        isTransparent: detectTransparency(canvas)
+        isTransparent: detectTransparency(canvas),
+        paintedActions
       };
     }
   } catch (e) {
@@ -1517,7 +1747,8 @@ export function buildCleanFreepikEps(
   title: string,
   width: number,
   height: number,
-  postScriptBody: string
+  postScriptBody: string,
+  colorMode: ExportColorMode = 'RGB'
 ): Uint8Array {
   const encoder = new TextEncoder();
   const now = new Date().toISOString().split('T')[0];
@@ -1530,7 +1761,7 @@ export function buildCleanFreepikEps(
 %%BoundingBox: 0 0 ${width} ${height}
 %%HiResBoundingBox: 0.0000 0.0000 ${width}.0000 ${height}.0000
 %%CropBox: 0 0 ${width} ${height}
-%%DocumentProcessColors: Cyan Magenta Yellow Black
+%ColorSpace: ${colorMode === 'sRGB' ? 'sRGB IEC61966-2.1' : 'RGB'}
 %%LanguageLevel: 2
 %%DocumentData: Clean7Bit
 %%Pages: 1
@@ -1638,7 +1869,7 @@ export async function loadVectorPreview(
 ): Promise<VectorPreviewInfo> {
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
   const baseName = sanitizeFileName(file.name);
-  const maxDim = options.maxDimension || 3000;
+  const maxDim = options.maxDimension || 4000;
 
   const decodePsTextWithBounds = (buffer: ArrayBuffer): string => {
     const decoder = new TextDecoder('latin1');
@@ -1656,7 +1887,7 @@ export async function loadVectorPreview(
         }
       }
     }
-    const sliceLen = Math.min(psEnd - psStart, 6291456); // up to 6MB of PostScript body
+    const sliceLen = Math.min(psEnd - psStart, 25165824); // up to 24MB of PostScript body
     let text = decoder.decode(bytes.subarray(psStart, psStart + sliceLen));
     // If BoundingBox is at the end (e.g. %%BoundingBox: (atend)), prepend tail header comments
     if (
@@ -1783,50 +2014,8 @@ export async function loadVectorPreview(
       return null;
     };
 
-    const upscaleSmallPreviewCanvas = (
-      source: HTMLImageElement | HTMLCanvasElement,
-      srcW: number,
-      srcH: number,
-      bounds: { w: number; h: number } | null
-    ): { canvas: HTMLCanvasElement; width: number; height: number } => {
-      let targetW = srcW;
-      let targetH = srcH;
-      const maxSrc = Math.max(srcW, srcH);
-
-      if (maxSrc < 1200) {
-        if (bounds && bounds.w > maxSrc && bounds.h > maxSrc) {
-          const srcRatio = srcW / srcH;
-          const bbRatio = bounds.w / bounds.h;
-          // Preserve artboard BoundingBox size when aspect ratios align, otherwise scale cleanly by thumbnail ratio
-          if (Math.abs(srcRatio - bbRatio) / Math.max(srcRatio, bbRatio) < 0.15) {
-            const fitScale = Math.min(maxDim / bounds.w, maxDim / bounds.h, 1);
-            targetW = Math.round(bounds.w * (bounds.w > maxDim || bounds.h > maxDim ? fitScale : 1));
-            targetH = Math.round(bounds.h * (bounds.w > maxDim || bounds.h > maxDim ? fitScale : 1));
-          } else {
-            const boost = Math.min(maxDim, 1400) / maxSrc;
-            targetW = Math.round(srcW * boost);
-            targetH = Math.round(srcH * boost);
-          }
-        } else {
-          const boost = Math.min(maxDim, 1400) / maxSrc;
-          targetW = Math.round(srcW * boost);
-          targetH = Math.round(srcH * boost);
-        }
-      }
-
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, targetW);
-      c.height = Math.max(1, targetH);
-      const ctx = c.getContext('2d');
-      if (ctx) {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(source, 0, 0, c.width, c.height);
-      }
-      return { canvas: c, width: c.width, height: c.height };
-    };
-
     const epsBounds = getEpsBounds();
+    const MIN_NATIVE_PREVIEW_DIM = 1800;
 
     // Strategy A: Render full-res embedded PDF stream when present (sharpest vector preview)
     try {
@@ -1838,94 +2027,120 @@ export async function loadVectorPreview(
         height: rendered.height,
         isTransparent: rendered.isTransparent,
         sourceType: 'PostScript Vector (.eps)',
-        isPlaceholder: false
+        isPlaceholder: false,
+        requiresCustomPreview: false
       };
     } catch {
       // ignore if pure PostScript EPS without PDF stream
     }
 
-    // Strategy B: Embedded XMP or binary JPEG thumbnail (scaled cleanly to full BoundingBox size if small)
-    const thumb = extractEmbeddedThumbnail(buffer);
-    if (thumb) {
-      try {
-        const img = await loadImage(thumb);
-        const rawW = img.naturalWidth || maxDim;
-        const rawH = img.naturalHeight || maxDim;
-        const scaled = upscaleSmallPreviewCanvas(img, rawW, rawH, epsBounds);
-        const isTransparent = detectTransparency(scaled.canvas);
-        return {
-          previewUrl: scaled.width > rawW ? scaled.canvas.toDataURL('image/png') : thumb,
-          canvas: scaled.canvas,
-          width: scaled.width,
-          height: scaled.height,
-          isTransparent,
-          sourceType: 'PostScript Vector (.eps)',
-          isPlaceholder: false
-        };
-      } catch (e) {
-        console.warn('Could not load EPS thumbnail:', e);
-      }
-    }
-
-    // Strategy C: Parse PostScript vector paths natively
+    // Strategy B: Parse & render PostScript vector paths directly at full resolution (never blurry!)
+    let partialPsRender: { canvas: HTMLCanvasElement; isTransparent: boolean; paintedActions: number } | null = null;
     try {
       const text = decodePsTextWithBounds(buffer);
       const psRender = renderPostScriptPathsToCanvas(text, maxDim, maxDim);
       if (psRender) {
-        return {
-          previewUrl: psRender.canvas.toDataURL('image/png'),
-          canvas: psRender.canvas,
-          width: psRender.canvas.width,
-          height: psRender.canvas.height,
-          isTransparent: psRender.isTransparent,
-          sourceType: 'PostScript Vector (.eps)',
-          isPlaceholder: false
-        };
+        const hasRasterImageOp = /\b(?:colorimage|AGMImage)\b/i.test(text) && psRender.paintedActions <= 2;
+        if (!hasRasterImageOp) {
+          return {
+            previewUrl: psRender.canvas.toDataURL('image/png'),
+            canvas: psRender.canvas,
+            width: psRender.canvas.width,
+            height: psRender.canvas.height,
+            isTransparent: psRender.isTransparent,
+            sourceType: 'PostScript Vector (.eps)',
+            isPlaceholder: false,
+            requiresCustomPreview: false
+          };
+        }
+        partialPsRender = psRender;
       }
     } catch (psErr) {
       console.warn('EPS path parsing error:', psErr);
     }
 
-    // Strategy D1: DOS EPS binary embedded TIFF preview
-    const dosTiffCanvas = extractDosEpsTiffPreviewCanvas(buffer);
-    if (dosTiffCanvas && hasVisiblePixels(dosTiffCanvas)) {
-      const scaled = upscaleSmallPreviewCanvas(dosTiffCanvas, dosTiffCanvas.width, dosTiffCanvas.height, epsBounds);
+    // Strategy C: Embedded XMP/JPEG thumbnail — ONLY accept if ALREADY high resolution (>= 1800px); NEVER upscale small thumbnails!
+    const thumb = extractEmbeddedThumbnail(buffer);
+    if (thumb) {
+      try {
+        const img = await loadImage(thumb);
+        const rawW = img.naturalWidth || 0;
+        const rawH = img.naturalHeight || 0;
+        if (Math.max(rawW, rawH) >= MIN_NATIVE_PREVIEW_DIM) {
+          const c = document.createElement('canvas');
+          c.width = rawW;
+          c.height = rawH;
+          const ctx = c.getContext('2d');
+          if (ctx) ctx.drawImage(img, 0, 0, rawW, rawH);
+          const isTransparent = detectTransparency(c);
+          return {
+            previewUrl: thumb,
+            canvas: c,
+            width: rawW,
+            height: rawH,
+            isTransparent,
+            sourceType: 'PostScript Vector (.eps)',
+            isPlaceholder: false,
+            requiresCustomPreview: false
+          };
+        }
+      } catch (e) {
+        console.warn('Could not load EPS thumbnail:', e);
+      }
+    }
+
+    if (partialPsRender) {
       return {
-        previewUrl: scaled.canvas.toDataURL('image/png'),
-        canvas: scaled.canvas,
-        width: scaled.width,
-        height: scaled.height,
-        isTransparent: detectTransparency(scaled.canvas),
+        previewUrl: partialPsRender.canvas.toDataURL('image/png'),
+        canvas: partialPsRender.canvas,
+        width: partialPsRender.canvas.width,
+        height: partialPsRender.canvas.height,
+        isTransparent: partialPsRender.isTransparent,
         sourceType: 'PostScript Vector (.eps)',
-        isPlaceholder: false
+        isPlaceholder: false,
+        requiresCustomPreview: false
       };
     }
 
-    // Strategy D2: EPSI ASCII hex embedded preview
-    const epsiCanvas = extractEpsiPreviewCanvas(buffer);
-    if (epsiCanvas && hasVisiblePixels(epsiCanvas)) {
-      const scaled = upscaleSmallPreviewCanvas(epsiCanvas, epsiCanvas.width, epsiCanvas.height, epsBounds);
+    // Strategy D1: DOS EPS binary embedded TIFF preview — ONLY accept if already high resolution (>= 1800px)
+    const dosTiffCanvas = extractDosEpsTiffPreviewCanvas(buffer);
+    if (dosTiffCanvas && hasVisiblePixels(dosTiffCanvas) && Math.max(dosTiffCanvas.width, dosTiffCanvas.height) >= MIN_NATIVE_PREVIEW_DIM) {
       return {
-        previewUrl: scaled.canvas.toDataURL('image/png'),
-        canvas: scaled.canvas,
-        width: scaled.width,
-        height: scaled.height,
+        previewUrl: dosTiffCanvas.toDataURL('image/png'),
+        canvas: dosTiffCanvas,
+        width: dosTiffCanvas.width,
+        height: dosTiffCanvas.height,
+        isTransparent: detectTransparency(dosTiffCanvas),
+        sourceType: 'PostScript Vector (.eps)',
+        isPlaceholder: false,
+        requiresCustomPreview: false
+      };
+    }
+
+    // Strategy D2: EPSI ASCII hex embedded preview — ONLY accept if already high resolution (>= 1800px)
+    const epsiCanvas = extractEpsiPreviewCanvas(buffer);
+    if (epsiCanvas && hasVisiblePixels(epsiCanvas) && Math.max(epsiCanvas.width, epsiCanvas.height) >= MIN_NATIVE_PREVIEW_DIM) {
+      return {
+        previewUrl: epsiCanvas.toDataURL('image/png'),
+        canvas: epsiCanvas,
+        width: epsiCanvas.width,
+        height: epsiCanvas.height,
         isTransparent: false,
         sourceType: 'PostScript Vector (.eps)',
-        isPlaceholder: false
+        isPlaceholder: false,
+        requiresCustomPreview: false
       };
     }
 
-    // Strategy E: Stylized vector presentation card (marked as placeholder)
-    const cardCanvas = generateVectorArtCardCanvas(baseName, maxDim, maxDim, 'PostScript Vector (.eps)');
+    // Strategy E: Compressed/unsupported EPS stream cannot be natively rendered cleanly — require Custom Preview instead of upscaling a blurry thumbnail
     return {
-      previewUrl: cardCanvas.toDataURL('image/png'),
-      canvas: cardCanvas,
-      width: cardCanvas.width,
-      height: cardCanvas.height,
+      previewUrl: '',
+      width: epsBounds ? Math.round(epsBounds.w) : 0,
+      height: epsBounds ? Math.round(epsBounds.h) : 0,
       isTransparent: false,
       sourceType: 'PostScript Vector (.eps)',
-      isPlaceholder: true
+      isPlaceholder: true,
+      requiresCustomPreview: true
     };
   }
 
@@ -1962,23 +2177,28 @@ export async function loadVectorPreview(
 
   // 4. Raster images (PNG, JPG, WebP)
   const objectUrl = URL.createObjectURL(file);
-  const img = await loadImage(objectUrl);
-  const isTransparent = detectTransparency(img);
-  const w = img.naturalWidth || 4000;
-  const h = img.naturalHeight || 4000;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  c.getContext('2d')?.drawImage(img, 0, 0);
+  try {
+    const img = await loadImage(objectUrl);
+    const isTransparent = detectTransparency(img);
+    const w = Math.max(1, img.naturalWidth || img.width || 4000);
+    const h = Math.max(1, img.naturalHeight || img.height || 4000);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d')?.drawImage(img, 0, 0);
 
-  return {
-    previewUrl: objectUrl,
-    canvas: c,
-    width: w,
-    height: h,
-    isTransparent,
-    sourceType: 'Graphic Image'
-  };
+    return {
+      previewUrl: objectUrl,
+      canvas: c,
+      width: w,
+      height: h,
+      isTransparent,
+      sourceType: 'Graphic Image'
+    };
+  } catch (err) {
+    URL.revokeObjectURL(objectUrl);
+    throw err;
+  }
 }
 
 /**
@@ -1994,6 +2214,8 @@ export async function convertFileToFreepikVectorPack(
   const fileExt = (fileOrUrl instanceof File ? fileOrUrl.name : fileName).split('.').pop()?.toLowerCase() || '';
 
   const targetDpi = options.dpi || 300;
+  const colorMode: ExportColorMode = options.colorMode || 'RGB';
+  const colorModeLabel = colorMode === 'sRGB' ? 'sRGB IEC61966-2.1' : 'RGB (Vector)';
   const solidBgColor = options.backgroundColor || '#ffffff';
 
   let finalEpsBytes: Uint8Array;
@@ -2010,38 +2232,32 @@ export async function convertFileToFreepikVectorPack(
 
     // If user provided a custom preview image (e.g. JPG or PNG matching their EPS)
     if (options.customPreviewSource) {
-      try {
-        const customImg = await loadImage(options.customPreviewSource);
-        isArtworkTransparent = detectTransparency(customImg);
-        const cw = customImg.naturalWidth || customImg.width;
-        const ch = customImg.naturalHeight || customImg.height;
-        const targetW = options.targetWidth || cw;
-        const targetH = options.targetHeight || ch;
-        artworkCanvas = document.createElement('canvas');
-        artworkCanvas.width = targetW;
-        artworkCanvas.height = targetH;
-        const cctx = artworkCanvas.getContext('2d')!;
-        cctx.drawImage(customImg, 0, 0, targetW, targetH);
-      } catch (e) {
-        console.warn('Failed to load custom preview image, falling back to auto extraction:', e);
-        const previewInfo = await loadVectorPreview(fileOrUrl);
-        isArtworkTransparent = previewInfo.isTransparent;
-        const pw = previewInfo.width || 3000;
-        const ph = previewInfo.height || 3000;
-        artworkCanvas = previewInfo.canvas || generateVectorArtCardCanvas(baseName, pw, ph, 'PostScript Vector (.eps)');
+      const customImg = await loadImage(options.customPreviewSource);
+      isArtworkTransparent = detectTransparency(customImg);
+      const cw = customImg.naturalWidth || customImg.width;
+      const ch = customImg.naturalHeight || customImg.height;
+      if (!cw || !ch) {
+        throw new Error('Could not read the attached Custom Preview image.');
       }
+      artworkCanvas = document.createElement('canvas');
+      artworkCanvas.width = cw;
+      artworkCanvas.height = ch;
+      const cctx = artworkCanvas.getContext('2d');
+      if (!cctx) {
+        throw new Error('Could not initialize 2D canvas context.');
+      }
+      cctx.drawImage(customImg, 0, 0, cw, ch);
     } else {
-      // Extract artwork canvas automatically for the matching JPG preview
-      const previewInfo = await loadVectorPreview(fileOrUrl);
-      isArtworkTransparent = previewInfo.isTransparent;
-      const pw = previewInfo.width || 3000;
-      const ph = previewInfo.height || 3000;
-
-      if (previewInfo.canvas) {
-        artworkCanvas = previewInfo.canvas;
-      } else {
-        artworkCanvas = generateVectorArtCardCanvas(baseName, pw, ph, 'PostScript Vector (.eps)');
+      // Render authentic vector paths or embedded PDF stream at crisp high resolution (never upscale small thumbnails)
+      const requestedMax = Math.max(4000, options.targetWidth || 0, options.targetHeight || 0);
+      const previewInfo = await loadVectorPreview(fileOrUrl, { maxDimension: requestedMax });
+      if (previewInfo.requiresCustomPreview || previewInfo.isPlaceholder || !previewInfo.canvas) {
+        throw new Error(
+          'This Illustrator EPS uses a compressed vector/PDF stream that cannot be natively rendered in the browser. Please attach a Custom Preview (.jpg / .png) for this EPS file.'
+        );
       }
+      isArtworkTransparent = previewInfo.isTransparent;
+      artworkCanvas = previewInfo.canvas;
     }
 
     // Preserve the user's authentic vector file and enforce Freepik's 1MB - 70MB requirement in pure binary
@@ -2068,7 +2284,7 @@ export async function convertFileToFreepikVectorPack(
     // Completely avoids %%AI8_CreatorVersion and %AI9_DataStream so Adobe Illustrator
     // opens the file directly onto the artboard with zero errors!
     const psBody = canvasToPostScriptColorImage(artworkCanvas, aiW, aiH);
-    finalEpsBytes = buildCleanFreepikEps(baseName, aiW, aiH, psBody);
+    finalEpsBytes = buildCleanFreepikEps(baseName, aiW, aiH, psBody, colorMode);
 
   } else if (fileExt === 'svg' || (typeof fileOrUrl === 'string' && fileOrUrl.startsWith('data:image/svg+xml'))) {
     // User uploaded an SVG vector file!
@@ -2081,7 +2297,11 @@ export async function convertFileToFreepikVectorPack(
       const meta = commaIdx >= 0 ? fileOrUrl.slice(0, commaIdx) : '';
       const payload = commaIdx >= 0 ? fileOrUrl.slice(commaIdx + 1) : '';
       if (/;base64/i.test(meta)) {
-        svgContent = atob(payload);
+        try {
+          svgContent = atob(payload);
+        } catch {
+          throw new Error('Invalid base64 SVG payload.');
+        }
       } else {
         try {
           svgContent = decodeURIComponent(payload);
@@ -2092,24 +2312,34 @@ export async function convertFileToFreepikVectorPack(
     }
 
     const { psCommands, width, height } = convertSvgToPostScriptBody(svgContent);
-    const docW = options.targetWidth || width;
-    const docH = options.targetHeight || height;
+    const docW = Math.max(1, Math.round(options.targetWidth || width || 1000));
+    const docH = Math.max(1, Math.round(options.targetHeight || height || 1000));
 
     const img = await loadImage(fileOrUrl);
     isArtworkTransparent = detectTransparency(img);
 
+    const svgMax = Math.max(docW, docH);
+    const svgScale = svgMax > 0 && svgMax < 3600 ? 3600 / svgMax : 1;
+    const renderW = Math.max(1, Math.round(docW * svgScale));
+    const renderH = Math.max(1, Math.round(docH * svgScale));
+
     artworkCanvas = document.createElement('canvas');
-    artworkCanvas.width = docW;
-    artworkCanvas.height = docH;
-    const sctx = artworkCanvas.getContext('2d')!;
-    sctx.drawImage(img, 0, 0, docW, docH);
+    artworkCanvas.width = renderW;
+    artworkCanvas.height = renderH;
+    const sctx = artworkCanvas.getContext('2d');
+    if (!sctx) {
+      throw new Error('Could not initialize 2D canvas context.');
+    }
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(img, 0, 0, renderW, renderH);
 
     let psBody = psCommands;
     if (!psBody.trim()) {
       psBody = canvasToPostScriptColorImage(artworkCanvas, docW, docH);
     }
 
-    finalEpsBytes = buildCleanFreepikEps(baseName, docW, docH, psBody);
+    finalEpsBytes = buildCleanFreepikEps(baseName, docW, docH, psBody, colorMode);
 
   } else {
     // Graphic image (PNG, JPG, WebP)
@@ -2117,27 +2347,34 @@ export async function convertFileToFreepikVectorPack(
     const img = await loadImage(fileOrUrl);
     isArtworkTransparent = detectTransparency(img);
 
-    const docW = options.targetWidth || img.naturalWidth || img.width || 4000;
-    const docH = options.targetHeight || img.naturalHeight || img.height || 4000;
+    const docW = Math.max(1, Math.round(options.targetWidth || img.naturalWidth || img.width || 4000));
+    const docH = Math.max(1, Math.round(options.targetHeight || img.naturalHeight || img.height || 4000));
 
     artworkCanvas = document.createElement('canvas');
     artworkCanvas.width = docW;
     artworkCanvas.height = docH;
-    const rctx = artworkCanvas.getContext('2d')!;
+    const rctx = artworkCanvas.getContext('2d');
+    if (!rctx) {
+      throw new Error('Could not initialize 2D canvas context.');
+    }
     rctx.drawImage(img, 0, 0, docW, docH);
 
     const psBody = canvasToPostScriptColorImage(artworkCanvas, docW, docH);
-    finalEpsBytes = buildCleanFreepikEps(baseName, docW, docH, psBody);
+    finalEpsBytes = buildCleanFreepikEps(baseName, docW, docH, psBody, colorMode);
   }
 
-  // 2. Build Matching 300 PPI JPEG Preview Canvas with exact natural dimensions
-  const previewWidth = options.targetWidth || artworkCanvas.width;
-  const previewHeight = options.targetHeight || artworkCanvas.height;
+  // 2. Build Matching High-Resolution JPEG Preview Canvas at exact rendered resolution (never upscale small rasters)
+  const previewWidth = Math.max(1, artworkCanvas.width);
+  const previewHeight = Math.max(1, artworkCanvas.height);
 
   const previewCanvas = document.createElement('canvas');
   previewCanvas.width = previewWidth;
   previewCanvas.height = previewHeight;
-  const pctx = previewCanvas.getContext('2d')!;
+  const pctx = previewCanvas.getContext('2d');
+  if (!pctx) {
+    throw new Error('Could not initialize 2D preview canvas context.');
+  }
+  pctx.imageSmoothingEnabled = false;
 
   // Freepik requirement: if transparent artwork, render checkerboard or solid as selected
   if (options.previewBgStyle === 'checkerboard' || (isArtworkTransparent && options.previewBgStyle !== 'solid')) {
@@ -2148,20 +2385,21 @@ export async function convertFileToFreepikVectorPack(
     pctx.fillRect(0, 0, previewWidth, previewHeight);
   }
 
-  // Draw the real artwork onto the preview canvas with 1:1 pixel fidelity
+  // Draw the real artwork onto the preview canvas 1:1 with zero resampling blur
   pctx.drawImage(artworkCanvas, 0, 0, previewWidth, previewHeight);
 
-  // Generate JPEG blob
+  // Generate ultra-high-quality JPEG blob (0.99 preserves razor-sharp vector edges)
   const rawJpgBlob = await new Promise<Blob>((resolve, reject) => {
     previewCanvas.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error('Failed to create JPG preview'))),
       'image/jpeg',
-      0.95
+      0.99
     );
   });
 
-  // Inject user-selected DPI JFIF segment
-  const finalJpgBlob = await injectJfif300Dpi(rawJpgBlob, targetDpi);
+  // Inject user-selected DPI JFIF segment & optional sRGB ICC profile
+  const dpiJpgBlob = await injectJfif300Dpi(rawJpgBlob, targetDpi);
+  const finalJpgBlob = colorMode === 'sRGB' ? await injectJpegSrgbIcc(dpiJpgBlob) : dpiJpgBlob;
 
   // 3. Bundle both files into Freepik ZIP Archive (or return raw blobs for batch folder packaging)
   const epsFileName = `${baseName}.eps`;
@@ -2186,6 +2424,8 @@ export async function convertFileToFreepikVectorPack(
       jpgSizeFormatted: formatBytes(finalJpgBlob.size),
       dimensions: { width: previewWidth, height: previewHeight },
       dpi: targetDpi,
+      colorMode,
+      colorModeLabel,
       isCompliant,
       complianceMessage: isCompliant
         ? `Freepik Verified: EPS size is ${formatBytes(epsSizeBytes)} (Within 1MB – 70MB required range)`
@@ -2218,6 +2458,8 @@ export async function convertFileToFreepikVectorPack(
     jpgSizeFormatted: formatBytes(finalJpgBlob.size),
     dimensions: { width: previewWidth, height: previewHeight },
     dpi: targetDpi,
+    colorMode,
+    colorModeLabel,
     isCompliant,
     complianceMessage: isCompliant
       ? `Freepik Verified: EPS size is ${formatBytes(epsSizeBytes)} (Within 1MB – 70MB required range)`

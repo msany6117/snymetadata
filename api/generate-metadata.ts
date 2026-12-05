@@ -123,6 +123,15 @@ function isTransientBusyError(err: any): boolean {
   );
 }
 
+function redactSensitiveTokens(text: string): string {
+  return text
+    .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, "[REDACTED_KEY]")
+    .replace(/\bgsk_[0-9A-Za-z_-]{16,}\b/g, "[REDACTED_KEY]")
+    .replace(/\bsk-[0-9A-Za-z_-]{16,}\b/g, "[REDACTED_KEY]")
+    .replace(/([?&]key=)[^&\s"']+/gi, "$1[REDACTED]")
+    .replace(/\bBearer\s+[0-9A-Za-z._-]{12,}\b/gi, "Bearer [REDACTED]");
+}
+
 function extractCleanUpstreamError(err: any, fallbackMsg: string): string {
   let raw = String(err?.message || fallbackMsg || "").trim();
   if (raw.startsWith("{") || raw.includes('"error"')) {
@@ -135,6 +144,7 @@ function extractCleanUpstreamError(err: any, fallbackMsg: string): string {
       if (match?.[1]) raw = match[1];
     }
   }
+  raw = redactSensitiveTokens(raw);
   if (raw.includes("high demand") || raw.includes("UNAVAILABLE") || raw.includes("503")) {
     return "Gemini AI servers are temporarily busy (503). Please try again in a moment.";
   }
@@ -161,7 +171,7 @@ function extractCleanUpstreamError(err: any, fallbackMsg: string): string {
   ) {
     return "AI request timed out under server load. Please retry in a moment.";
   }
-  return raw || fallbackMsg;
+  return raw.slice(0, 500) || fallbackMsg;
 }
 
 function getFormatLabel(
@@ -204,12 +214,25 @@ function getFormatLabel(
   return { extUpper: extUpper || "IMAGE", phrase: "stock visual asset" };
 }
 
+function cleanPromptField(val: unknown, maxLen: number): string {
+  return String(val ?? "")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
 function buildSeoPrompt(settings: any, assetType = "Photo", fileExtension?: string): string {
-  const platform = settings?.platform || "Adobe Stock";
-  const titleLength = settings?.titleLength || "20-200";
-  const keywordCount = Number(settings?.keywordCount) || 30;
-  const isTransparent = Boolean(settings?.transparentBackground);
-  const includeFormat = Boolean(settings?.includeFormatInTitle);
+  const safeSettings = settings && typeof settings === "object" ? settings : {};
+  const platform = cleanPromptField(safeSettings.platform, 40) || "Adobe Stock";
+  const titleLength = cleanPromptField(safeSettings.titleLength, 20) || "20-200";
+  const rawKwCount = Number(safeSettings.keywordCount);
+  const keywordCount = Number.isFinite(rawKwCount) ? Math.max(1, Math.min(60, Math.round(rawKwCount))) : 30;
+  const isTransparent = Boolean(safeSettings.transparentBackground);
+  const includeFormat = Boolean(safeSettings.includeFormatInTitle);
+  const safePrefix = cleanPromptField(safeSettings.prefix, 60).replace(/"/g, "'");
+  const safeSuffix = cleanPromptField(safeSettings.suffix, 60).replace(/"/g, "'");
+  const safeNegKeywords = cleanPromptField(safeSettings.negativeKeywords, 400);
   const { extUpper } = getFormatLabel(fileExtension, assetType, isTransparent);
 
   const isShortTitle = titleLength === "20-50";
@@ -261,7 +284,7 @@ TITLE RULES:
   3) Explicit Asset Type / Product Concept (Poster, Flyer, Banner, Brochure, Social Media Post, Vector Illustration, Icon Set, Silhouette, Seamless Pattern, Abstract Background, 3D Illustration, Logo, Mockup, Isolated Cutout, Photograph, etc.)
 - Do NOT merely copy inner text/headlines from a design, and do NOT write bare object-color captions (e.g., avoid just "Yellow Moon" or "Red Box"). Express the complete commercial product, observed visual character, and buyer purpose.
 - ${formatHint}
-- ${transparentRule}${settings?.prefix ? `\n- Prefix: Start title with "${settings.prefix}".` : ""}${settings?.suffix ? `\n- Suffix: End title with "${settings.suffix}".` : ""}
+- ${transparentRule}${safePrefix ? `\n- Prefix: Start title with "${safePrefix}".` : ""}${safeSuffix ? `\n- Suffix: End title with "${safeSuffix}".` : ""}
 
 DESCRIPTION RULE:
 - Write 1 accurate, concise commercial sentence describing the observed subject, real materials/textures/lighting/style, product concept, and practical buyer use-cases.
@@ -282,7 +305,7 @@ KEYWORDS RULES:
       ? '\n- Must include "transparent", "transparent background", "png", "isolated", "cutout", "no background"; NEVER include "white background" or "on white".'
       : ""
   }
-- No duplicates, filler spam, or inaccurate adjectives.${settings?.negativeKeywords ? ` Strictly exclude banned terms: ${settings.negativeKeywords}.` : ""}`;
+- No duplicates, filler spam, or inaccurate adjectives.${safeNegKeywords ? ` Strictly exclude banned terms: ${safeNegKeywords}.` : ""}`;
 }
 
 function sanitizeTransparentAndFormat(
@@ -291,8 +314,10 @@ function sanitizeTransparentAndFormat(
   assetType = "Photo",
   fileExtension?: string
 ) {
-  const keywordCount = Number(settings?.keywordCount) || 30;
-  const isTransparent = Boolean(settings?.transparentBackground);
+  const safeSettings = settings && typeof settings === "object" ? settings : {};
+  const rawKwCount = Number(safeSettings.keywordCount);
+  const keywordCount = Number.isFinite(rawKwCount) ? Math.max(1, Math.min(60, Math.round(rawKwCount))) : 30;
+  const isTransparent = Boolean(safeSettings.transparentBackground);
   const { extUpper } = getFormatLabel(fileExtension, assetType, isTransparent);
 
   let title = String(result?.title || "Stock Asset").trim();
@@ -417,13 +442,22 @@ function sanitizeTransparentAndFormat(
   return { title, description, keywords };
 }
 
+const MAX_IMAGE_BASE64_CHARS = 18 * 1024 * 1024;
+
 function parseImageDataPayload(base64Image: string): { mimeType: string; data: string } {
+  if (typeof base64Image !== "string" || base64Image.length > MAX_IMAGE_BASE64_CHARS) {
+    throw Object.assign(
+      new Error("Image payload is missing or exceeds maximum allowed size."),
+      { status: 400 }
+    );
+  }
   let mimeType = "image/jpeg";
   let data = "";
-  if (base64Image.startsWith("data:")) {
-    const commaIdx = base64Image.indexOf(",");
-    const header = commaIdx >= 0 ? base64Image.slice(0, commaIdx) : base64Image;
-    data = commaIdx >= 0 ? base64Image.slice(commaIdx + 1).trim() : "";
+  const trimmedInput = base64Image.trim();
+  if (trimmedInput.startsWith("data:")) {
+    const commaIdx = trimmedInput.indexOf(",");
+    const header = commaIdx >= 0 ? trimmedInput.slice(0, commaIdx) : trimmedInput;
+    data = (commaIdx >= 0 ? trimmedInput.slice(commaIdx + 1) : "").replace(/\s+/g, "");
     const detected = header.match(/data:([^;]+);/i)?.[1]?.toLowerCase() || "image/jpeg";
     if (detected === "image/svg+xml") {
       throw Object.assign(new Error("SVG image must be rasterized to PNG/JPEG before AI analysis."), {
@@ -437,16 +471,28 @@ function parseImageDataPayload(base64Image: string): { mimeType: string; data: s
       "image/heic",
       "image/heif",
     ]);
-    mimeType = allowedMimes.has(detected) ? detected : "image/jpeg";
+    if (!allowedMimes.has(detected)) {
+      throw Object.assign(new Error("Unsupported image MIME type. Please upload JPEG, PNG, WebP, or HEIC."), {
+        status: 400,
+      });
+    }
+    mimeType = detected;
   } else {
-    data = base64Image.trim();
+    data = trimmedInput.replace(/\s+/g, "");
   }
 
-  if (!data || data.length < 16) {
+  if (!data || data.length < 16 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
     throw Object.assign(
       new Error("Image payload is empty or corrupted. Please try re-uploading the asset."),
       { status: 400 }
     );
+  }
+
+  const headerSnippet = Buffer.from(data.slice(0, 128), "base64").toString("utf8").toLowerCase();
+  if (headerSnippet.includes("<svg") || headerSnippet.includes("<html") || headerSnippet.includes("<script")) {
+    throw Object.assign(new Error("SVG or markup content must be rasterized before AI analysis."), {
+      status: 400,
+    });
   }
   return { mimeType, data };
 }
@@ -807,8 +853,10 @@ async function generateGroqMetadataServer(params: {
 
 export default async function handler(req: any, res: any) {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "POST,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   if (req.method === "OPTIONS") {
     return res.status(204).end();
   }
@@ -847,10 +895,14 @@ export default async function handler(req: any, res: any) {
       ? base64Image.trim()
       : `data:${mimeType};base64,${data}`;
 
-    const prompt = buildSeoPrompt(settings || {}, assetType || "Photo", fileExtension);
-    const keywordCount = Number(settings?.keywordCount) || 30;
+    const safeSettings = settings && typeof settings === "object" && !Array.isArray(settings) ? settings : {};
+    const safeAssetType = typeof assetType === "string" && assetType.trim() ? assetType.trim().slice(0, 32) : "Photo";
+    const safeExt = typeof fileExtension === "string" ? fileExtension.trim().slice(0, 16) : undefined;
+    const prompt = buildSeoPrompt(safeSettings, safeAssetType, safeExt);
+    const rawKwCount = Number(safeSettings.keywordCount);
+    const keywordCount = Number.isFinite(rawKwCount) ? Math.max(1, Math.min(60, Math.round(rawKwCount))) : 30;
 
-    const useGroq = provider === "Groq" || customKey.startsWith("gsk_");
+    const useGroq = provider === "Groq" || (provider !== "Gemini" && customKey.startsWith("gsk_"));
     const result = useGroq
       ? await generateGroqMetadataServer({
           base64Image: dataUri,

@@ -440,13 +440,13 @@ export const CORE_BG_CATEGORIES = BG_TAXONOMY.map((c) => c.name);
 export type CoreBgCategory = string;
 
 export const CATEGORY_OPTIONS = [
-  'Auto / Market Trend (AI Choice)',
+  'Auto / Procedural Random',
   ...CORE_BG_CATEGORIES,
 ] as const;
 
 export type BgCategoryOption = string;
 
-// Legacy manual fallback algorithm IDs (used only when AI Director is disabled)
+// Procedural canvas algorithm IDs
 export type BgAlgorithmId =
   | 'circuit-board'
   | 'network-nodes'
@@ -510,43 +510,6 @@ export type BgShaderStyle =
 
 export type SymmetryMode = 'none' | 'mirror-x' | 'mirror-y' | 'kaleido-4';
 
-export interface ReferenceImagePayload {
-  mimeType: string;
-  data: string; // raw base64 without data URL prefix
-  previewUrl?: string;
-}
-
-export interface AiBlueprint {
-  visualAnalysis?: string;
-  mathematicalSystem?: string;
-  rarityRationale?: string;
-  conceptTitle: string;
-  marketDemandInsight: string;
-  creativeRationale: string;
-  resolvedCategory: string;
-  styleName: string;
-  renderMode: 'glsl' | 'canvas' | 'hybrid';
-  glslCode?: string;
-  canvasCode?: string;
-  supportsTransparency: boolean;
-  // Legacy / fallback hints
-  algorithmId?: BgAlgorithmId;
-  shaderStyle?: BgShaderStyle;
-  negativeSpaceZone: 'left' | 'right' | 'top' | 'bottom' | 'center-halo' | 'corners';
-  focalX: number;
-  focalY: number;
-  lightAngleDeg: number;
-  geometryScale: number;
-  densityFactor: number;
-  glowFactor: number;
-  depthFactor: number;
-  paletteBase: string;
-  palettePrimary: string;
-  paletteSecondary: string;
-  paletteAccent: string;
-  paletteHighlight: string;
-}
-
 export const ASPECT_RATIOS = [
   '16:9',
   '9:16',
@@ -563,7 +526,7 @@ export type AspectRatioOption = (typeof ASPECT_RATIOS)[number];
 export type ResolutionPreset = '4K' | '8K' | 'Custom';
 
 export const COLOR_STYLES = [
-  'Random / AI-Curated',
+  'Random / Procedural',
   'Blue & Cyan',
   'Purple & Violet',
   'Black & Gold',
@@ -596,10 +559,8 @@ export interface CustomColorPalette {
 
 export interface TechBgParams {
   category: BgCategoryOption;
-  styleSelection: 'ai-invention' | string;
+  styleSelection: 'procedural-auto' | string;
   algorithmOverride: 'auto' | BgAlgorithmId;
-  prompt: string;
-  useAiDirector: boolean;
   aspectRatio: AspectRatioOption;
   customRatioW: number;
   customRatioH: number;
@@ -630,7 +591,6 @@ export interface TechBgParams {
   grain: number;         // 0 - 100 (%)
   vignette: number;      // 0 - 100 (%)
   transparentBackground: boolean;
-  aiBlueprint?: AiBlueprint;
 }
 
 export interface ExportSettings {
@@ -669,8 +629,6 @@ export interface GeneratedBackground {
   resolvedCategory: string;
   styleName?: string;
   conceptTitle: string;
-  marketDemandInsight?: string;
-  creativeRationale?: string;
   qualityReport?: StockQualityReport;
 }
 
@@ -735,18 +693,16 @@ export function findStyleById(styleId: string): { category: BgCategoryDefinition
 }
 
 export const DEFAULT_TECH_BG_PARAMS: TechBgParams = {
-  category: 'Auto / Market Trend (AI Choice)',
-  styleSelection: 'ai-invention',
+  category: 'Auto / Procedural Random',
+  styleSelection: 'procedural-auto',
   algorithmOverride: 'auto',
-  prompt: '',
-  useAiDirector: true,
   aspectRatio: '16:9',
   customRatioW: 16,
   customRatioH: 9,
   resolutionPreset: '4K',
   customWidth: 3840,
   customHeight: 2160,
-  colorStyle: 'Random / AI-Curated',
+  colorStyle: 'Random / Procedural',
   customPalette: {
     primary: '#0f3460',
     secondary: '#1d6fa5',

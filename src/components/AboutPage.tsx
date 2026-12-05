@@ -6,6 +6,7 @@ import {
   FolderArchive,
   Globe,
   Key,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import type { PublicRouteTab } from './HomePage';
@@ -25,8 +26,8 @@ const FAQS = [
     a: 'Yes. Upload .psd, .eps, .ai, .pdf, or .svg files directly—SNYMETADATA extracts embedded previews automatically or pairs same-filename .jpg/.png references to generate accurate titles, descriptions, and keywords.',
   },
   {
-    q: 'How does 1-click batch packaging work in EPS & PSD Package Generator?',
-    a: 'Drop multiple images or EPS vectors at once and click Generate. All converted .psd or .eps files and their matching .jpg previews are auto-numbered sequentially (01, 02, 03...) and placed together inside one downloadable folder.',
+    q: 'How does 1-click batch packaging work in PSD Zip Maker?',
+    a: 'Drop multiple images at once and click Generate. All converted .psd files and their matching .jpg previews are auto-numbered sequentially (01, 02, 03...) and placed together inside one downloadable folder.',
   },
   {
     q: 'Are there any app-imposed limits on metadata generation?',
@@ -38,10 +39,10 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] text-slate-900 font-sans">
+    <div className="min-h-[100dvh] bg-[#f8fafc] text-slate-900 font-sans overflow-x-hidden pb-safe">
       {/* Top Navigation Bar — Three-Zone Contract */}
       <header className="sticky top-0 z-30 bg-[#f8fafc]/95 backdrop-blur-md border-b border-slate-200/80">
-        <div className="w-full px-6 lg:px-12 xl:px-16 h-16 flex items-center justify-between gap-8">
+        <div className="w-full px-4 sm:px-6 lg:px-12 xl:px-16 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
           <button
             type="button"
             onClick={() => onNavigate('home')}
@@ -51,38 +52,15 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
             <img
               src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
               alt="SNYMETADATA"
-              className="h-10 sm:h-11 w-auto object-contain"
+              className="h-8 sm:h-10 lg:h-11 w-auto object-contain"
             />
           </button>
 
-          <nav
-            aria-label="Primary Navigation"
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600"
-          >
-            <button
-              type="button"
-              onClick={() => onNavigate('home')}
-              className="hover:text-slate-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Home
-            </button>
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => onNavigate('metadata')}
-              className="hover:text-slate-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Tools
-            </button>
-            <span className="text-slate-950 font-semibold underline underline-offset-4 whitespace-nowrap shrink-0">
-              About
-            </span>
-          </nav>
-
-          <div className="shrink-0">
-            <button
-              type="button"
-              onClick={() => onNavigate('metadata')}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all duration-200 hover:-translate-y-0.5 shadow-xs cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[40px] sm:min-h-0 px-3.5 sm:px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all duration-200 hover:-translate-y-0.5 shadow-xs cursor-pointer whitespace-nowrap shrink-0"
             >
               {assetCount > 0 ? `Resume Studio (${assetCount})` : 'Open Studio'}
             </button>
@@ -90,7 +68,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
         </div>
       </header>
 
-      <main className="w-full px-6 lg:px-12 xl:px-16 py-14 lg:py-16 space-y-16">
+      <main className="w-full px-4 sm:px-6 lg:px-12 xl:px-16 py-8 sm:py-14 lg:py-16 space-y-12 sm:space-y-16">
         {/* Editorial About Hero */}
         <section className="max-w-3xl space-y-5">
           <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
@@ -101,22 +79,22 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
 
           <h1
             className="font-bold tracking-tight text-slate-950 leading-[1.1] text-balance"
-            style={{ fontSize: 'clamp(2rem, 3.6vw, 3rem)' }}
+            style={{ fontSize: 'clamp(1.75rem, 3.6vw, 3rem)' }}
           >
             Built for microstock contributors preparing Adobe Stock, Shutterstock, and Freepik portfolios.
           </h1>
 
-          <p className="text-base text-slate-600 leading-relaxed">
+          <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
             SNYMETADATA combines AI-driven stock SEO metadata generation, automated 1-click PSD
-            and EPS batch packaging, and procedural background creation inside one unified workspace—eliminating
+            batch packaging, and procedural background creation inside one unified workspace—eliminating
             manual CSV formatting and repetitive file exports.
           </p>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 pt-1">
             <button
               type="button"
               onClick={() => onNavigate('metadata')}
-              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all duration-200 hover:-translate-y-0.5 shadow-xs inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all duration-200 hover:-translate-y-0.5 shadow-xs inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
             >
               <span>Open Metadata Generator</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -124,9 +102,9 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
             <button
               type="button"
               onClick={() => onNavigate('studio')}
-              className="px-5 py-2.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 text-xs font-semibold rounded-xl transition-all duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-5 py-2.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 text-xs font-semibold rounded-xl transition-all duration-200 hover:-translate-y-0.5 inline-flex items-center justify-center cursor-pointer whitespace-nowrap shrink-0"
             >
-              Open Package Studio
+              Open PSD Zip Maker
             </button>
           </div>
         </section>
@@ -159,8 +137,8 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
                 <span>02. Sequential 1-Click Batch Folder Packaging</span>
               </div>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Upload multiple graphics or EPS vectors together in PSD &amp; Vector Studio to
-                produce one ZIP folder containing auto-numbered asset and JPG preview pairs (`01`,
+                Upload multiple graphics together in PSD Zip Maker to
+                produce one ZIP folder containing auto-numbered PSD and JPG preview pairs (`01`,
                 `02`, `03`...) with preserved original dimensions.
               </p>
             </article>
@@ -183,7 +161,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
               </div>
               <p className="text-sm text-slate-600 leading-relaxed">
                 Configure multiple Gemini and Groq keys with automatic health rotation. Switching
-                between Home, About, Metadata, Package Studio, and BG Studio preserves every active
+                between Home, About, Metadata, PSD Zip Maker, and BG Studio preserves every active
                 batch and result.
               </p>
             </article>
@@ -223,16 +201,10 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
                   <td className="py-3.5 px-5">Freepik Contributor Bulk Upload</td>
                 </tr>
                 <tr>
-                  <td className="py-3.5 px-5 font-bold text-slate-900">Photoshop PSD Pack</td>
+                  <td className="py-3.5 px-5 font-bold text-slate-900">PSD Zip Maker</td>
                   <td className="py-3.5 px-5 font-mono tabular-nums">PNG, JPG, SVG, WebP, AI, EPS</td>
                   <td className="py-3.5 px-5 font-mono">.psd + .jpg (1 numbered folder)</td>
                   <td className="py-3.5 px-5 font-mono tabular-nums">2 MB – 200 MB · 72–1200 PPI</td>
-                </tr>
-                <tr>
-                  <td className="py-3.5 px-5 font-bold text-slate-900">Illustrator EPS Pack</td>
-                  <td className="py-3.5 px-5 font-mono tabular-nums">EPS (+ optional JPG/PNG)</td>
-                  <td className="py-3.5 px-5 font-mono">.eps + .jpg (1 numbered folder)</td>
-                  <td className="py-3.5 px-5 font-mono tabular-nums">1 MB – 70 MB · 300 PPI default</td>
                 </tr>
                 <tr>
                   <td className="py-3.5 px-5 font-bold text-slate-900">BG Studio Export</td>
@@ -262,7 +234,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
                   <button
                     type="button"
                     onClick={() => setOpenFaq(isOpen ? null : idx)}
-                    className="w-full px-6 py-4 text-left flex items-center justify-between gap-4 hover:bg-slate-50 transition-colors cursor-pointer"
+                    className="w-full min-h-[48px] px-4 sm:px-6 py-4 text-left flex items-center justify-between gap-4 hover:bg-slate-50 transition-colors cursor-pointer"
                   >
                     <span className="text-sm font-bold text-slate-900">{item.q}</span>
                     <ChevronDown
@@ -272,13 +244,73 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
                     />
                   </button>
                   {isOpen && (
-                    <div className="px-6 pb-4 text-xs text-slate-600 leading-relaxed">
+                    <div className="px-4 sm:px-6 pb-4 text-xs text-slate-600 leading-relaxed">
                       {item.a}
                     </div>
                   )}
                 </div>
               );
             })}
+          </div>
+        </section>
+
+        {/* Privacy Policy Section */}
+        <section aria-labelledby="privacy-heading" className="pt-12 border-t border-slate-200 space-y-6">
+          <div className="space-y-1.5 max-w-2xl">
+            <p className="text-xs font-semibold text-indigo-600">Privacy Policy</p>
+            <h2 id="privacy-heading" className="text-2xl font-bold tracking-tight text-slate-950">
+              How SNYMETADATA handles your files, keys, and workspace data
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <article className="bg-white border border-slate-200 rounded-2xl p-6 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-indigo-600 font-semibold">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>01. Browser-First Asset Processing</span>
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Files opened in Metadata Generator, PSD Zip Maker, BG Studio, and File Size
+                Studio are processed directly inside your browser. Original source files, generated
+                backgrounds, and exported CSV or ZIP packages stay on your device.
+              </p>
+            </article>
+
+            <article className="bg-white border border-slate-200 rounded-2xl p-6 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-indigo-600 font-semibold">
+                <Key className="w-3.5 h-3.5 shrink-0" />
+                <span>02. API Keys &amp; AI Requests</span>
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Gemini and Groq API keys entered in AI Configuration are used strictly to generate
+                metadata for the previews you explicitly analyze. Keys are never sold, shared with
+                unauthorized third parties, or used to train external models.
+              </p>
+            </article>
+
+            <article className="bg-white border border-slate-200 rounded-2xl p-6 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-indigo-600 font-semibold">
+                <FolderArchive className="w-3.5 h-3.5 shrink-0" />
+                <span>03. Local Storage &amp; Account Persistence</span>
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Essential browser storage preserves your active workspace tabs, settings, and library
+                across refreshes. When signed in, only your account identifier and saved metadata
+                records are stored so you can resume work; you can clear your library anytime.
+              </p>
+            </article>
+
+            <article className="bg-white border border-slate-200 rounded-2xl p-6 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-indigo-600 font-semibold">
+                <Globe className="w-3.5 h-3.5 shrink-0" />
+                <span>04. No Ad Trackers &amp; Contact</span>
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                SNYMETADATA does not run third-party advertising trackers or sell contributor
+                analytics. For privacy questions or data deletion requests, reach out to SNY247™
+                through the official website or WhatsApp links below.
+              </p>
+            </article>
           </div>
         </section>
 
