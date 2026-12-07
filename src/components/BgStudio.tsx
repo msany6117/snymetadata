@@ -44,9 +44,11 @@ import {
 } from '../services/techBgTypes';
 import {
   canvasToBlobAsync,
+  createBatchItemVariation,
   createRandomParamVariation,
   generateGenerationId,
   generateRandomSeed,
+  generateUniqueNonRepeatingSeed,
   renderBackgroundToCanvas,
   resolvePaletteHexPreview,
 } from '../services/techBgEngine';
@@ -304,7 +306,7 @@ export default function BgStudio(_props: BgStudioProps) {
     setErrorMsg(null);
     setParams((prev) => ({
       ...prev,
-      seed: prev.seedLocked ? prev.seed : generateRandomSeed(),
+      seed: prev.seedLocked ? prev.seed : generateUniqueNonRepeatingSeed(prev),
     }));
   }, []);
 
@@ -505,18 +507,7 @@ export default function BgStudio(_props: BgStudioProps) {
 
           for (let i = 0; i < chunkCount; i++) {
             if (controller.signal.aborted) break;
-            const itemParams: TechBgParams = {
-              ...params,
-              seed: params.seedLocked ? params.seed : generateRandomSeed(),
-              density: clampNum(params.density + Math.round((Math.random() - 0.5) * 20), 15, 95),
-              scale: clampNum(params.scale + Math.round((Math.random() - 0.5) * 24), 55, 160),
-              rotation: (params.rotation + Math.round(Math.random() * 120)) % 360,
-              glowIntensity: clampNum(
-                params.glowIntensity + Math.round((Math.random() - 0.5) * 18),
-                10,
-                95
-              ),
-            };
+            const itemParams = createBatchItemVariation(params, generatedSoFar);
 
             setBatchProgress({
               active: true,
@@ -691,7 +682,7 @@ export default function BgStudio(_props: BgStudioProps) {
     try {
       const nextParams: TechBgParams = {
         ...existing.params,
-        seed: existing.params.seedLocked ? existing.params.seed : generateRandomSeed(),
+        seed: existing.params.seedLocked ? existing.params.seed : generateUniqueNonRepeatingSeed(existing.params),
       };
 
       const res = await renderBackgroundToCanvas(nextParams, {

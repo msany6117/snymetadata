@@ -506,7 +506,12 @@ export type BgShaderStyle =
   | 'voronoi-caustic'
   | 'fractal-julia'
   | 'noise-ridge'
-  | 'studio-minimal';
+  | 'studio-minimal'
+  | 'frosted-refraction'
+  | 'caustics-prism'
+  | 'volumetric-rays'
+  | 'turing-monolith'
+  | 'curl-aurora';
 
 export type SymmetryMode = 'none' | 'mirror-x' | 'mirror-y' | 'kaleido-4';
 

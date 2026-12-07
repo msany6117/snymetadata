@@ -1,14 +1,19 @@
 import { BgShaderStyle } from './techBgTypes';
 
-// Tiled WebGL2 GLSL Shader Engine:
-// 0: mesh-atmospheric
-// 1: raymarch-spheres (Studio 3D Spheres cluster with brushed metal, striped gold & AO)
-// 2: raymarch-chrome (Glossy Liquid Chrome sculptural waves on obsidian)
-// 3: raymarch-torus (Modular Architectural 3D Ribbed Torus)
-// 4: voronoi-caustic (Stained-Glass Voronoi Patterns with crisp border lines)
-// 5: fractal-julia (Genuine Mandelbrot/Julia spiral zoom fractal art)
-// 6: noise-ridge (Domain-warped luminous ridge turbulence plasma veins)
-// 7: studio-minimal (Clean studio mesh)
+// Tiled WebGL2 GLSL Commercial Shader Engine (13 Studio Modes)
+// 0:  mesh-atmospheric   - Multi-pole curl-warped atmospheric color field
+// 1:  raymarch-spheres   - Studio 3D SDF spheres (brushed metal, striped accent, frosted glass, matte ceramic) + soft shadows + AO
+// 2:  raymarch-chrome    - Glossy Liquid Chrome sculptural waves & metaballs with HDRI softboxes & iridescent Fresnel
+// 3:  raymarch-torus     - Architectural 3D Ribbed Torus / Interlocking Rings / Twisted Torus with soft shadows & AO
+// 4:  voronoi-caustic    - Beveled Crystal / Stained-Glass Voronoi with internal facet specular & crisp mortar seams
+// 5:  fractal-julia      - Multi-family Julia / Newton / Phoenix fractal zooms with smooth orbit-trap luminescence
+// 6:  noise-ridge        - Iterative domain-warped liquid marble & luminous plasma ridge filaments
+// 7:  studio-minimal     - Curved atmospheric studio cyclorama with directional key/rim lighting
+// 8:  frosted-refraction - Fluted & frosted architectural glass refracting luminous bokeh orbs with RGB dispersion
+// 9:  caustics-prism     - Optical water caustics & thin-film iridescent prism dispersion waves
+// 10: volumetric-rays    - Analytic volumetric god-rays, atmospheric mist scattering & depth bokeh discs
+// 11: turing-monolith    - Organic reaction-diffusion morphogenesis & sunlit brutalist architectural planes
+// 12: curl-aurora        - Curl-warped northern aurora curtains & silk multi-pole mesh gradients
 
 export function shaderStyleToMode(style: BgShaderStyle): number {
   switch (style) {
@@ -27,6 +32,17 @@ export function shaderStyleToMode(style: BgShaderStyle): number {
     case 'noise-ridge':
       return 6;
     case 'studio-minimal':
+      return 7;
+    case 'frosted-refraction':
+      return 8;
+    case 'caustics-prism':
+      return 9;
+    case 'volumetric-rays':
+      return 10;
+    case 'turing-monolith':
+      return 11;
+    case 'curl-aurora':
+      return 12;
     default:
       return 7;
   }
@@ -35,6 +51,8 @@ export function shaderStyleToMode(style: BgShaderStyle): number {
 export interface ShaderRenderOptions {
   style: BgShaderStyle;
   seedFloat: number;
+  variantFloat?: number;
+  warp?: number;
   baseRgb: [number, number, number];
   primaryRgb: [number, number, number];
   secondaryRgb: [number, number, number];
@@ -70,6 +88,8 @@ uniform vec2 u_tileOffset;
 uniform vec2 u_tileScale;
 uniform int u_mode;
 uniform float u_seed;
+uniform float u_variant;
+uniform float u_warp;
 uniform vec3 u_base;
 uniform vec3 u_primary;
 uniform vec3 u_secondary;
@@ -86,9 +106,9 @@ uniform float u_transparent;
 uniform float u_geoScale;
 
 float hash21(vec2 p) {
-  p = fract(p * vec2(123.34 + u_seed * 0.137, 456.21 + u_seed * 0.293));
-  p += dot(p, p + 45.32 + u_seed * 0.071);
-  return fract(p.x * p.y);
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031 + u_seed * 0.0137);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
 }
 
 float hash11(float p) {
@@ -122,10 +142,19 @@ float fbm(vec2 p, int octaves) {
   for (int i = 0; i < 6; i++) {
     if (i >= octaves) break;
     val += amp * valueNoise(p);
-    p = rot * p * 2.02 + vec2(11.3, 5.7);
+    p = rot * p * 2.03 + vec2(11.3, 5.7);
     amp *= 0.5;
   }
   return val;
+}
+
+vec2 curlField(vec2 p) {
+  float e = 0.025;
+  float n1 = fbm(p + vec2(0.0, e), 3);
+  float n2 = fbm(p - vec2(0.0, e), 3);
+  float n3 = fbm(p + vec2(e, 0.0), 3);
+  float n4 = fbm(p - vec2(e, 0.0), 3);
+  return vec2((n1 - n2) / (2.0 * e), -(n3 - n4) / (2.0 * e));
 }
 
 vec3 voronoiExact(vec2 x) {
@@ -166,7 +195,7 @@ vec3 voronoiExact(vec2 x) {
 }
 
 float smin(float a, float b, float k) {
-  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  float h = clamp(0.5 + 0.5 * (b - a) / max(0.0001, k), 0.0, 1.0);
   return mix(b, a, h) - k * h * (1.0 - h);
 }
 
@@ -176,40 +205,88 @@ mat2 rot2(float a) {
   return mat2(c, -s, s, c);
 }
 
-// Returns vec2(dist, materialId)
+// Spectral cosine palette helper for thin-film iridescence
+vec3 spectralHue(float t) {
+  return 0.5 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67)));
+}
+
 vec2 mapSpheres(vec3 pos, vec2 focalP) {
   vec3 p = pos;
-  p.xy -= focalP * 0.75;
-  p.xz *= rot2(u_angle * 0.6);
-  p.yz *= rot2(0.28 + u_depth * 0.25);
+  p.xy -= focalP * 0.7;
+  p.xz *= rot2(u_angle * 0.65 + u_variant * 1.4);
+  p.yz *= rot2(0.24 + u_depth * 0.32);
 
   float minD = 100.0;
-  float matId = 0.0;
+  float matId = 0.2;
+  float s = max(0.45, u_geoScale);
 
-  // Core large hero sphere
-  float coreR = 0.28 * u_geoScale;
-  float d0 = length(p) - coreR;
-  minD = d0;
-  matId = 0.2;
+  // Structural variation: 0 = cluster around hero core, 1 = orbital helix, 2 = sculptural floating trio + satellite pearls
+  if (u_variant < 0.34) {
+    float coreR = 0.29 * s;
+    minD = length(p) - coreR;
+    matId = 0.22;
 
-  // Surrounding clustered spheres (metallic, striped gold, matte slate)
-  int count = clamp(int(8.0 + u_density * 10.0), 8, 18);
-  for (int i = 0; i < 18; i++) {
-    if (i >= count) break;
-    float fi = float(i) + 1.0;
-    float theta = fi * 2.39996 + u_seed * 0.13;
-    float phi = acos(1.0 - 2.0 * (fi / float(count + 1)));
-    float rad = (0.28 + 0.26 * hash11(fi * 7.3)) * u_geoScale;
-    vec3 center = vec3(
-      sin(phi) * cos(theta),
-      cos(phi) * 0.85,
-      sin(phi) * sin(theta)
-    ) * rad * 1.35;
-    float sr = (0.065 + 0.14 * pow(hash11(fi * 19.7), 1.4)) * u_geoScale;
-    float d = length(p - center) - sr;
-    if (d < minD) {
-      minD = d;
-      matId = hash11(fi * 31.1);
+    int count = clamp(int(9.0 + u_density * 11.0), 8, 20);
+    for (int i = 0; i < 20; i++) {
+      if (i >= count) break;
+      float fi = float(i) + 1.0;
+      float theta = fi * 2.39996 + u_seed * 0.13;
+      float phi = acos(1.0 - 2.0 * (fi / float(count + 1)));
+      float rad = (0.28 + 0.28 * hash11(fi * 7.3)) * s;
+      vec3 center = vec3(
+        sin(phi) * cos(theta),
+        cos(phi) * 0.85,
+        sin(phi) * sin(theta)
+      ) * rad * 1.38;
+      float sr = (0.06 + 0.145 * pow(hash11(fi * 19.7), 1.35)) * s;
+      float d = length(p - center) - sr;
+      if (d < minD) {
+        minD = d;
+        matId = hash11(fi * 31.1);
+      }
+    }
+  } else if (u_variant < 0.68) {
+    // Diagonal cascading sculptural pearls with organic smooth blend
+    int count = clamp(int(10.0 + u_density * 10.0), 10, 20);
+    for (int i = 0; i < 20; i++) {
+      if (i >= count) break;
+      float t = (float(i) / float(count - 1)) * 2.0 - 1.0;
+      float fi = float(i) + 1.0;
+      vec3 center = vec3(
+        t * 0.68 * s + sin(t * 3.1 + u_seed * 0.1) * 0.18 * (0.4 + u_warp),
+        sin(t * 2.4 + u_angle) * 0.34 * s,
+        cos(t * 2.8) * 0.25 * s - abs(t) * 0.15
+      );
+      float sr = mix(0.24, 0.065, abs(t) * 0.72) * s * (0.78 + 0.44 * hash11(fi * 11.3));
+      float d = length(p - center) - sr;
+      if (d < minD) {
+        minD = d;
+        matId = hash11(fi * 23.7);
+      }
+    }
+  } else {
+    // Balanced architectural monolith trio + orbiting micro spheres
+    vec3 c1 = vec3(-0.24 * s, 0.10 * s, 0.04);
+    vec3 c2 = vec3(0.26 * s, -0.14 * s, -0.08);
+    vec3 c3 = vec3(0.02 * s, 0.28 * s, -0.22);
+    float d1 = length(p - c1) - 0.27 * s;
+    float d2 = length(p - c2) - 0.22 * s;
+    float d3 = length(p - c3) - 0.17 * s;
+    minD = d1;
+    matId = 0.85;
+    if (d2 < minD) { minD = d2; matId = 0.52; }
+    if (d3 < minD) { minD = d3; matId = 0.18; }
+    for (int i = 0; i < 12; i++) {
+      float fi = float(i) + 1.0;
+      float ang = fi * 0.5236 + u_seed * 0.2;
+      float rad = (0.38 + 0.18 * hash11(fi * 9.1)) * s;
+      vec3 sc = vec3(cos(ang) * rad, sin(ang * 1.4) * 0.3 * s, sin(ang) * rad * 0.7);
+      float sr = (0.04 + 0.06 * hash11(fi * 17.3)) * s;
+      float d = length(p - sc) - sr;
+      if (d < minD) {
+        minD = d;
+        matId = hash11(fi * 41.3);
+      }
     }
   }
   return vec2(minD, matId);
@@ -217,39 +294,65 @@ vec2 mapSpheres(vec3 pos, vec2 focalP) {
 
 float mapTorus(vec3 pos, vec2 focalP) {
   vec3 p = pos;
-  p.xy -= focalP * 0.65;
+  p.xy -= focalP * 0.6;
   p.xz *= rot2(u_angle * 0.7 + 0.45);
-  p.yz *= rot2(0.75 + u_depth * 0.25);
+  p.yz *= rot2(0.7 + u_depth * 0.3);
+  float s = max(0.45, u_geoScale);
 
-  float majorR = 0.42 * u_geoScale;
-  float minorR = 0.145 * u_geoScale;
-  vec2 q = vec2(length(p.xz) - majorR, p.y);
-  float baseTorus = length(q) - minorR;
+  if (u_variant < 0.35) {
+    // Ribbed architectural torus
+    float majorR = 0.42 * s;
+    float minorR = 0.15 * s;
+    vec2 q = vec2(length(p.xz) - majorR, p.y);
+    float baseTorus = length(q) - minorR;
+    float theta = atan(p.z, p.x);
+    float phi = atan(q.y, q.x);
+    float ribsTheta = cos(theta * (16.0 + floor(u_density * 18.0)) + phi * (2.0 + floor(u_warp * 4.0)));
+    float ribsPhi = cos(phi * 10.0);
+    float grooves = smoothstep(-0.2, 0.38, ribsTheta) * smoothstep(-0.2, 0.38, ribsPhi);
+    return baseTorus - grooves * (0.016 * s);
+  } else if (u_variant < 0.7) {
+    // Dual interlocking kinetic gyro rings
+    vec3 p1 = p;
+    p1.xy *= rot2(0.55);
+    vec2 q1 = vec2(length(p1.xz) - 0.42 * s, p1.y);
+    float t1 = length(q1) - 0.085 * s;
 
-  // Architectural modular grid ribs along torus angles
-  float theta = atan(p.z, p.x);
-  float phi = atan(q.y, q.x);
-  float ribsTheta = cos(theta * (18.0 + floor(u_density * 16.0)));
-  float ribsPhi = cos(phi * 10.0);
-  float grooves = smoothstep(-0.2, 0.35, ribsTheta) * smoothstep(-0.2, 0.35, ribsPhi);
-  return baseTorus - grooves * (0.016 * u_geoScale);
+    vec3 p2 = p;
+    p2.yz *= rot2(1.05);
+    vec2 q2 = vec2(length(p2.xz) - 0.32 * s, p2.y);
+    float t2 = length(q2) - 0.072 * s;
+
+    float core = length(p) - 0.13 * s;
+    float rings = min(t1, t2);
+    float rib = sin(atan(p1.z, p1.x) * 28.0) * 0.005 * s;
+    return min(rings + rib, core);
+  } else {
+    // Sculpted twisted infinity ring
+    float a = atan(p.z, p.x);
+    vec2 q = vec2(length(p.xz) - (0.4 * s + cos(a * 2.0) * 0.06 * s * (0.3 + u_warp)), p.y + sin(a * 2.0) * 0.09 * s);
+    q *= rot2(a * (1.5 + floor(u_warp * 2.0)));
+    float box = max(abs(q.x) - 0.095 * s, abs(q.y) - 0.055 * s);
+    return box - 0.025 * s;
+  }
 }
 
 float mapChrome(vec3 pos, vec2 focalP) {
   vec3 p = pos;
   p.xy -= focalP * 0.5;
   float s = max(0.5, u_geoScale);
-  vec3 q = p * (2.2 / s);
+  vec3 q = p * (2.1 / s);
 
-  float d1 = length(p - vec3(sin(u_seed) * 0.35, 0.22 * s, 0.0)) - 0.32 * s;
-  float d2 = length(p - vec3(-0.32 * s, -0.24 * s, 0.12)) - 0.28 * s;
-  float d3 = length(p - vec3(0.26 * s, -0.18 * s, -0.15)) - 0.25 * s;
+  float warpAmt = 0.6 + u_warp * 0.9;
+  float d1 = length(p - vec3(sin(u_seed) * 0.34, 0.22 * s, 0.0)) - 0.31 * s;
+  float d2 = length(p - vec3(-0.32 * s, -0.22 * s, 0.1)) - 0.27 * s;
+  float d3 = length(p - vec3(0.25 * s, -0.18 * s, -0.14)) - 0.24 * s;
 
-  float waveSheet = p.z + 0.34 - (
-    sin(q.x * 2.1 + u_seed * 0.2) * cos(q.y * 1.9 - u_angle) * 0.16 +
-    sin(q.x * 3.8 - q.y * 2.4) * 0.08
-  ) * (0.75 + u_depth * 0.6);
+  float wave =
+    sin(q.x * (2.0 + u_density * 1.4) + u_seed * 0.2) * cos(q.y * 1.8 - u_angle) * 0.16 +
+    sin(q.x * 3.7 - q.y * 2.5 + u_variant * 6.28) * 0.08 * warpAmt;
 
+  float waveSheet = p.z + 0.34 - wave * (0.75 + u_depth * 0.6);
   float blobs = smin(smin(d1, d2, 0.26 * s), d3, 0.24 * s);
   return smin(waveSheet, blobs, 0.28 * s);
 }
@@ -283,30 +386,66 @@ float calcAO(vec3 pos, vec3 nor, int mode, vec2 focalP) {
   float sca = 1.0;
   float dummy;
   for (int i = 0; i < 5; i++) {
-    float h = 0.02 + 0.06 * float(i);
+    float h = 0.02 + 0.065 * float(i);
     float d = mapScene3D(pos + h * nor, mode, focalP, dummy);
     occ += (h - d) * sca;
     sca *= 0.72;
   }
-  return clamp(1.0 - 2.2 * occ, 0.12, 1.0);
+  return clamp(1.0 - 2.3 * occ, 0.1, 1.0);
+}
+
+float calcSoftShadow(vec3 ro, vec3 rd, int mode, vec2 focalP) {
+  float res = 1.0;
+  float t = 0.03;
+  float dummy;
+  for (int i = 0; i < 20; i++) {
+    float h = mapScene3D(ro + rd * t, mode, focalP, dummy);
+    if (h < 0.001) return 0.18;
+    res = min(res, 6.0 * h / t);
+    t += clamp(h, 0.02, 0.16);
+    if (t > 2.2) break;
+  }
+  return clamp(res, 0.18, 1.0);
 }
 
 vec3 studioEnv(vec3 rd, bool monoChrome) {
   float sky = clamp(rd.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 lKey = normalize(vec3(cos(u_angle), 0.72, sin(u_angle)));
+  vec3 lRim = normalize(vec3(-cos(u_angle), -0.25, 0.65));
+  float sb1 = smoothstep(0.65, 0.93, dot(rd, lKey));
+  float sb2 = smoothstep(0.72, 0.96, dot(rd, lRim));
+  float horizon = exp(-abs(rd.y) * 5.0);
+
   if (monoChrome) {
-    vec3 c = mix(vec3(0.04), vec3(0.28), sky);
-    float softbox1 = smoothstep(0.68, 0.92, dot(rd, normalize(vec3(cos(u_angle), 0.72, sin(u_angle)))));
-    float softbox2 = smoothstep(0.75, 0.96, dot(rd, normalize(vec3(-0.7, -0.3, 0.55))));
-    c = mix(c, vec3(0.98), softbox1 * 0.95);
-    c = mix(c, vec3(0.85), softbox2 * 0.7);
+    vec3 c = mix(vec3(0.03), vec3(0.24), sky);
+    c += vec3(0.18) * horizon;
+    c = mix(c, vec3(0.99), sb1 * 0.95);
+    c = mix(c, vec3(0.82), sb2 * 0.65);
     return c;
   }
   vec3 c = mix(u_primary * 0.65, u_secondary * 0.95, sky);
-  float keyBox = smoothstep(0.62, 0.94, dot(rd, normalize(vec3(cos(u_angle), 0.65, sin(u_angle)))));
-  float rimBox = smoothstep(0.72, 0.95, dot(rd, normalize(vec3(-cos(u_angle), -0.25, 0.6))));
-  c = mix(c, u_highlight, keyBox * (0.65 + 0.35 * u_glow));
-  c += u_accent * rimBox * (0.35 + 0.45 * u_glow);
+  c += u_accent * horizon * 0.25;
+  c = mix(c, u_highlight, sb1 * (0.65 + 0.35 * u_glow));
+  c += u_accent * sb2 * (0.35 + 0.45 * u_glow);
   return c;
+}
+
+// Multi-pole soft glow background helper for glass refraction & bokeh modes
+vec3 softOrbBackdrop(vec2 uv) {
+  vec3 bg = mix(u_base, u_primary * 0.75, clamp(0.45 + uv.y * 0.4, 0.0, 1.0));
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i) + 1.0;
+    vec2 center = vec2(
+      (hash11(fi * 13.7 + u_variant * 17.0) - 0.5) * 1.6,
+      (hash11(fi * 29.3 + u_variant * 23.0) - 0.5) * 1.1
+    );
+    float rad = 0.22 + 0.28 * hash11(fi * 41.9);
+    float d = length(uv - center) / rad;
+    float blob = exp(-d * d * 2.2);
+    vec3 orbCol = i % 3 == 0 ? u_accent : (i % 3 == 1 ? u_secondary : u_highlight);
+    bg += orbCol * blob * (0.38 + 0.48 * u_glow);
+  }
+  return bg;
 }
 
 void main() {
@@ -324,7 +463,7 @@ void main() {
   vec2 pRot = vec2(dot(p, dir), dot(p, ortho));
 
   float distFocal = length(p - focalP);
-  float radialGlow = exp(-distFocal * (2.4 - u_depth * 1.0));
+  float radialGlow = exp(-distFocal * (2.2 - u_depth * 0.95));
 
   vec3 col = u_base;
   float alphaEnergy = 0.0;
@@ -332,32 +471,30 @@ void main() {
   if (u_mode == 1 || u_mode == 2 || u_mode == 3) {
     // 3D SDF Raymarching Studio
     if (u_mode == 2) {
-      // Liquid Chrome: pure deep obsidian studio void
-      col = u_base * 0.25;
+      col = mix(u_base * 0.22, u_primary * 0.28, radialGlow * 0.55);
     } else if (u_mode == 3) {
-      // 3D Torus: rich studio gradient backdrop
       col = mix(u_base, u_primary * 0.85, clamp(0.35 + (0.5 - p.y) * 0.55, 0.0, 1.0));
-      col = mix(col, u_secondary * 0.95, radialGlow * 0.55);
+      col = mix(col, u_secondary * 0.95, radialGlow * 0.58);
     } else {
-      // 3D Spheres: clean studio backdrop
-      col = mix(u_base, mix(u_base, u_primary, 0.45), radialGlow * 0.7);
+      col = mix(u_base, mix(u_base, u_primary, 0.52), radialGlow * 0.78);
+      col += u_accent * exp(-distFocal * 3.4) * (0.14 + 0.25 * u_glow);
     }
 
-    vec3 ro = vec3(0.0, 0.0, 1.55);
-    vec3 rd = normalize(vec3(p, -1.4));
+    vec3 ro = vec3(0.0, 0.0, 1.6);
+    vec3 rd = normalize(vec3(p, -1.42));
     float t = 0.0;
     bool hit = false;
     float matId = 0.5;
 
-    for (int i = 0; i < 80; i++) {
+    for (int i = 0; i < 88; i++) {
       vec3 pos = ro + rd * t;
       float d = mapScene3D(pos, u_mode, focalP, matId);
-      if (d < 0.0012) {
+      if (d < 0.0011) {
         hit = true;
         break;
       }
-      if (t > 4.0) break;
-      t += d * 0.8;
+      if (t > 4.2) break;
+      t += d * 0.78;
     }
 
     if (hit) {
@@ -365,141 +502,282 @@ void main() {
       vec3 n = calcNormal3D(pos, u_mode, focalP);
       float ao = calcAO(pos, n, u_mode, focalP);
       vec3 lightDir = normalize(vec3(cos(u_angle) * 0.85, 0.72, 0.75));
-      float diff = max(dot(n, lightDir), 0.0);
+      float sh = calcSoftShadow(pos + n * 0.004, lightDir, u_mode, focalP);
+      float diff = max(dot(n, lightDir), 0.0) * (0.35 + 0.65 * sh);
       vec3 halfDir = normalize(lightDir - rd);
-      float spec = pow(max(dot(n, halfDir), 0.0), u_mode == 2 ? 64.0 : 36.0);
-      float fresnel = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
+      float spec = pow(max(dot(n, halfDir), 0.0), u_mode == 2 ? 72.0 : 40.0) * sh;
+      float fresnel = pow(1.0 - max(dot(n, -rd), 0.0), 3.2);
 
       if (u_mode == 2) {
-        // Liquid Chrome HDR reflection
         vec3 refl = studioEnv(reflect(rd, n), true);
-        col = refl * (0.45 + 0.55 * ao) + vec3(1.0) * spec * (0.55 + 0.65 * u_glow);
-        col += mix(u_accent, vec3(0.9), 0.75) * fresnel * 0.35;
+        vec3 irid = spectralHue(dot(n, rd) * 1.4 + u_variant) * fresnel * (0.15 + 0.35 * u_glow);
+        col = refl * (0.42 + 0.58 * ao) + vec3(1.0) * spec * (0.6 + 0.65 * u_glow) + irid;
+        col += mix(u_accent, vec3(0.92), 0.6) * fresnel * 0.32;
       } else if (u_mode == 1) {
-        // 3D Spheres: alternate brushed silver, matte obsidian, and striped accent/gold
         vec3 refl = studioEnv(reflect(rd, n), false);
-        if (matId > 0.66) {
-          // Striped gold/accent metallic sphere
+        if (matId > 0.72) {
+          // Striped accent/gold metallic
           float stripe = smoothstep(-0.1, 0.1, sin((pos.x * 16.0 + pos.y * 20.0) * (1.0 / max(0.5, u_geoScale))));
-          vec3 surf = mix(u_primary * 0.45, u_accent, stripe);
-          col = surf * (0.28 + 0.72 * diff) * ao + refl * (0.38 + 0.35 * fresnel) + u_highlight * spec * (0.5 + 0.7 * u_glow);
-        } else if (matId > 0.33) {
-          // Brushed platinum/silver metallic sphere
-          col = mix(u_highlight * 0.65, refl, 0.7) * (0.35 + 0.65 * ao) + u_highlight * spec * (0.45 + 0.65 * u_glow);
+          vec3 surf = mix(u_primary * 0.42, u_accent, stripe);
+          col = surf * (0.28 + 0.72 * diff) * ao + refl * (0.38 + 0.36 * fresnel) + u_highlight * spec * (0.52 + 0.7 * u_glow);
+        } else if (matId > 0.45) {
+          // Brushed metallic silver/accent
+          col = mix(u_highlight * 0.62, refl, 0.72) * (0.35 + 0.65 * ao) + u_highlight * spec * (0.48 + 0.68 * u_glow);
+        } else if (matId > 0.25) {
+          // Frosted translucent optical glass orb
+          vec3 refrBg = softOrbBackdrop(p + n.xy * 0.14);
+          col = mix(refrBg * 0.92, refl, 0.38 + 0.42 * fresnel) + u_highlight * spec * 0.9 + u_accent * fresnel * 0.45;
         } else {
-          // Matte slate/obsidian sphere
-          col = mix(u_base, u_secondary, 0.35) * (0.25 + 0.75 * diff) * ao + u_highlight * fresnel * 0.32;
+          // Matte ceramic
+          col = mix(u_base, u_secondary, 0.42) * (0.26 + 0.74 * diff) * ao + u_highlight * fresnel * 0.34;
         }
       } else {
-        // 3D Ribbed Torus
         vec3 refl = studioEnv(reflect(rd, n), false);
         vec3 baseMat = mix(u_primary, u_secondary, 0.45 + 0.45 * n.y);
-        col = baseMat * (0.25 + 0.8 * diff) * ao;
-        col = mix(col, refl, 0.25 + 0.45 * fresnel);
-        col += u_highlight * spec * (0.45 + 0.7 * u_glow);
-        col += u_accent * fresnel * (0.25 + 0.55 * u_glow);
+        col = baseMat * (0.26 + 0.78 * diff) * ao;
+        col = mix(col, refl, 0.28 + 0.46 * fresnel);
+        col += u_highlight * spec * (0.48 + 0.72 * u_glow);
+        col += u_accent * fresnel * (0.28 + 0.58 * u_glow);
       }
-      alphaEnergy = 0.98;
+      alphaEnergy = 0.99;
     } else if (u_transparent > 0.5) {
       alphaEnergy = 0.0;
     }
   } else if (u_mode == 4) {
-    // Stained-Glass Voronoi Patterns with Crisp Cell Borders
-    float scale = (2.8 + u_density * 5.2) / max(0.55, u_geoScale);
-    vec3 v = voronoiExact(pRot * scale);
-    float borderThick = (0.04 + 0.045 * u_lineWeight) * (1.0 / max(0.6, u_geoScale));
-    float border = 1.0 - smoothstep(borderThick * 0.65, borderThick * 1.15, v.y);
+    // Beveled Stained-Glass / Crystal Voronoi
+    float scale = (2.6 + u_density * 5.2) / max(0.55, u_geoScale);
+    vec2 warpedP = pRot + curlField(pRot * 1.4) * (u_warp * 0.22);
+    vec3 v = voronoiExact(warpedP * scale);
+    float borderThick = (0.036 + 0.042 * u_lineWeight) * (1.0 / max(0.6, u_geoScale));
+    float border = 1.0 - smoothstep(borderThick * 0.6, borderThick * 1.15, v.y);
 
     float tone = v.z;
     vec3 cellColor = mix(u_primary, u_secondary, tone);
-    cellColor = mix(cellColor, u_accent, smoothstep(0.55, 0.95, fract(tone * 3.7)) * 0.65);
-    cellColor = mix(cellColor, u_highlight, smoothstep(0.7, 1.0, tone) * (u_isLight > 0.5 ? 0.5 : 0.28));
+    cellColor = mix(cellColor, u_accent, smoothstep(0.52, 0.95, fract(tone * 3.7)) * 0.68);
+    cellColor = mix(cellColor, u_highlight, smoothstep(0.68, 1.0, tone) * (u_isLight > 0.5 ? 0.5 : 0.34));
+    // Internal beveled crystal shading
+    float bevel = smoothstep(0.02, 0.32, v.y);
+    cellColor *= (0.76 + 0.34 * bevel) * (0.9 + 0.18 * (1.0 - v.x));
 
-    // Subtle interior cell gradient
-    cellColor *= (0.88 + 0.18 * (1.0 - v.x));
-
-    vec3 mortarCol = u_isLight > 0.5 ? vec3(0.98) : mix(u_highlight, vec3(0.97), 0.7);
+    vec3 mortarCol = u_isLight > 0.5 ? vec3(0.98) : mix(u_highlight, u_accent, 0.35);
     if (u_transparent > 0.5) {
       col = cellColor;
-      alphaEnergy = 1.0 - border; // Transparent mortar gaps!
+      alphaEnergy = 1.0 - border;
     } else {
-      col = mix(cellColor, mortarCol, border);
+      col = mix(cellColor, mortarCol * (0.7 + 0.45 * u_glow), border);
       alphaEnergy = 1.0;
     }
   } else if (u_mode == 5) {
-    // Genuine Julia / Mandelbrot Spiral Fractal Art
-    vec2 z = (p - focalP * 0.35) * (1.45 / max(0.5, u_geoScale));
+    // Multi-family Complex Fractal Art (Julia spirals / Phoenix / Magnet)
+    vec2 z = (p - focalP * 0.35) * (1.42 / max(0.5, u_geoScale));
     z = vec2(dot(z, dir), dot(z, ortho));
-    // Classic rich spiral Julia constant modulated subtly by seed
-    float sa = u_seed * 0.031;
-    vec2 c = vec2(-0.74543 + cos(sa) * 0.018, 0.11301 + sin(sa) * 0.018);
+    float sa = u_seed * 0.031 + u_variant * 6.283;
+    vec2 c = u_variant < 0.5
+      ? vec2(-0.74543 + cos(sa) * 0.022, 0.11301 + sin(sa) * 0.022)
+      : vec2(-0.39 + cos(sa) * 0.035, 0.585 + sin(sa) * 0.035);
 
     float iter = 0.0;
-    const float maxIter = 76.0;
-    for (int i = 0; i < 76; i++) {
+    float orbitMin = 1e4;
+    const float maxIter = 84.0;
+    for (int i = 0; i < 84; i++) {
       if (dot(z, z) > 64.0) break;
       z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+      orbitMin = min(orbitMin, abs(z.x * z.y));
       iter += 1.0;
     }
 
     if (iter >= maxIter) {
-      col = u_base;
+      float innerGlow = exp(-orbitMin * 6.0);
+      col = mix(u_base, u_primary * 0.7, innerGlow * 0.65);
     } else {
       float sn = iter - log2(log2(max(dot(z, z), 1.0001))) + 4.0;
-      float t = fract(sn * (0.045 + u_density * 0.04));
+      float t = fract(sn * (0.042 + u_density * 0.04));
       vec3 fCol = mix(u_primary, u_secondary, smoothstep(0.0, 0.45, t));
-      fCol = mix(fCol, u_accent, smoothstep(0.35, 0.75, t));
-      fCol = mix(fCol, u_highlight, smoothstep(0.7, 1.0, t));
-      col = fCol * (0.75 + 0.5 * u_glow);
+      fCol = mix(fCol, u_accent, smoothstep(0.35, 0.78, t));
+      fCol = mix(fCol, u_highlight, smoothstep(0.72, 1.0, t));
+      float trapGlow = exp(-orbitMin * 5.0) * (0.25 + 0.45 * u_glow);
+      col = fCol * (0.76 + 0.48 * u_glow) + u_highlight * trapGlow;
     }
     alphaEnergy = 1.0;
   } else if (u_mode == 6) {
-    // Domain-Warped Ridge Turbulence Plasma Veins (Noise Patterns)
-    vec2 q = pRot * (2.4 / max(0.5, u_geoScale));
-    vec2 warp = vec2(
+    // Domain-Warped Fluid Marble & Luminous Plasma Ridge Veins
+    vec2 q = pRot * (2.2 / max(0.5, u_geoScale));
+    float warpScale = 1.2 + u_warp * 1.45;
+    vec2 warp1 = vec2(
       fbm(q + vec2(u_seed * 0.13, 1.4), 4),
       fbm(q + vec2(5.1, u_seed * 0.27), 4)
     );
-    float n1 = fbm(q * (1.2 + u_density * 1.1) + warp * (1.6 + u_depth * 0.8), 5);
-    float n2 = fbm(q * (1.8 + u_density * 1.2) - warp * 1.2 + vec2(3.7, 2.1), 4);
-
-    float ridge1 = pow(clamp(1.0 - abs(n1 * 2.0 - 1.0), 0.0, 1.0), 4.5 + (2.0 - u_lineWeight) * 1.5);
-    float ridge2 = pow(clamp(1.0 - abs(n2 * 2.0 - 1.0), 0.0, 1.0), 5.0);
-
-    col = u_base * 0.45;
-    col += u_primary * ridge2 * (0.65 + 0.5 * u_glow);
-    col += mix(u_secondary, u_accent, ridge1) * ridge1 * (0.85 + 0.75 * u_glow);
-    col += u_highlight * pow(ridge1, 2.4) * (0.55 + 0.65 * u_glow);
-    alphaEnergy = clamp(ridge1 + ridge2 * 0.7, 0.0, 1.0);
-  } else if (u_mode == 0) {
-    // Atmospheric gradient mesh for vector networks/data overlays
-    vec2 q = vec2(
-      fbm(pRot * 1.35 + vec2(u_seed * 0.31, 1.7), 3),
-      fbm(pRot * 1.35 + vec2(5.2, u_seed * 0.43), 3)
+    vec2 warp2 = vec2(
+      fbm(q * 1.6 + warp1 * warpScale + vec2(2.3, 8.1), 4),
+      fbm(q * 1.6 + warp1 * warpScale + vec2(7.7, 3.4), 4)
     );
-    float f = fbm(pRot * 1.7 + 1.4 * q, 3);
-    col = mix(u_base, u_primary, smoothstep(0.2, 0.85, f) * (0.38 + 0.42 * u_depth));
-    col = mix(col, u_secondary, smoothstep(0.35, 0.9, q.x) * 0.38);
-    if (u_isLight > 0.5) {
-      col = mix(col, u_highlight, radialGlow * (0.18 + 0.3 * u_glow));
-    } else {
-      col += u_accent * radialGlow * (0.16 + 0.4 * u_glow);
+    float n1 = fbm(q * (1.1 + u_density * 1.05) + warp2 * (1.35 + u_depth * 0.8), 5);
+    float n2 = fbm(q * (1.7 + u_density * 1.15) - warp1 * 1.25 + vec2(3.7, 2.1), 4);
+
+    float ridge1 = pow(clamp(1.0 - abs(n1 * 2.0 - 1.0), 0.0, 1.0), 4.2 + (2.0 - u_lineWeight) * 1.4);
+    float ridge2 = pow(clamp(1.0 - abs(n2 * 2.0 - 1.0), 0.0, 1.0), 4.8);
+    float silkMarble = smoothstep(0.18, 0.85, n1);
+
+    col = mix(u_base * 0.55, u_primary * 0.72, silkMarble * (0.55 + 0.35 * u_depth));
+    col += u_secondary * ridge2 * (0.65 + 0.5 * u_glow);
+    col += mix(u_secondary, u_accent, ridge1) * ridge1 * (0.9 + 0.75 * u_glow);
+    col += u_highlight * pow(ridge1, 2.3) * (0.58 + 0.65 * u_glow);
+    alphaEnergy = clamp(ridge1 + ridge2 * 0.72 + silkMarble * 0.25, 0.0, 1.0);
+  } else if (u_mode == 8) {
+    // Frosted & Fluted Architectural Glass Refraction with Chromatic Dispersion
+    vec2 gUv = pRot;
+    float fluteFreq = (14.0 + u_density * 28.0) / max(0.5, u_geoScale);
+    float flutePhase = gUv.x * fluteFreq + sin(gUv.y * 2.2 + u_seed * 0.1) * u_warp * 1.8;
+    float reed = sin(flutePhase * 6.28318);
+    float reedSaw = fract(flutePhase) - 0.5;
+    float refrOffset = reed * (0.045 + u_depth * 0.055) + reedSaw * 0.03;
+
+    // Chromatic RGB dispersion offsets
+    float disp = 0.014 * (0.5 + u_glow);
+    vec3 colR = softOrbBackdrop(p + dir * (refrOffset + disp));
+    vec3 colG = softOrbBackdrop(p + dir * refrOffset);
+    vec3 colB = softOrbBackdrop(p + dir * (refrOffset - disp));
+    vec3 refracted = vec3(colR.r, colG.g, colB.b);
+
+    // Frosted micro-diffusion + specular edge catchlight on glass reeds
+    float frost = fbm(p * 18.0, 2) * 0.08;
+    float edgeHighlight = pow(max(0.0, abs(reed)), 10.0) * (0.18 + 0.25 * u_glow);
+    col = mix(refracted, mix(refracted, u_highlight, 0.15), frost);
+    col += u_highlight * edgeHighlight;
+    col = mix(col, u_base, 0.12 * (1.0 - u_depth));
+    alphaEnergy = 1.0;
+  } else if (u_mode == 9) {
+    // Underwater Optical Caustics & Iridescent Thin-Film Prism Dispersion
+    vec2 q = pRot * (2.6 / max(0.5, u_geoScale));
+    vec2 w1 = q + curlField(q * 0.8 + u_seed * 0.05) * (0.45 + u_warp * 0.75);
+    vec3 vA = voronoiExact(w1 * (1.4 + u_density * 1.6));
+    vec3 vB = voronoiExact(w1 * (2.0 + u_density * 1.9) + vec2(3.7, -2.1));
+
+    float caust1 = pow(clamp(1.0 - vA.y * 1.5, 0.0, 1.0), 4.5);
+    float caust2 = pow(clamp(1.0 - vB.y * 1.6, 0.0, 1.0), 5.0);
+    float caust = clamp(caust1 * 0.8 + caust2 * 0.65, 0.0, 1.4);
+
+    float thinFilm = fbm(q * 1.1 + w1 * 0.35, 3);
+    vec3 prism = spectralHue(thinFilm * 1.6 + distFocal * 0.45 + u_variant);
+
+    col = mix(u_base, u_primary * 0.85, radialGlow * 0.65 + 0.2);
+    col = mix(col, u_secondary * 0.9, thinFilm * 0.45);
+    col += mix(u_accent, prism, 0.38 * u_depth) * caust * (0.55 + 0.7 * u_glow);
+    col += u_highlight * pow(caust, 2.2) * (0.5 + 0.6 * u_glow);
+    alphaEnergy = clamp(caust * 0.85 + radialGlow * 0.25, 0.0, 1.0);
+  } else if (u_mode == 10) {
+    // Volumetric God-Rays & Layered Aperture Bokeh
+    vec2 rayDelta = p - focalP;
+    float rayAng = atan(rayDelta.y, rayDelta.x);
+    float shaft1 = pow(max(0.0, sin(rayAng * (7.0 + floor(u_density * 9.0)) + u_angle * 2.0 + fbm(p * 2.5, 3) * (1.2 + u_warp * 1.6))), 3.0);
+    float shaft2 = pow(max(0.0, cos(rayAng * 4.0 - u_angle + fbm(p * 1.8 + 4.2, 2) * 1.4)), 2.5);
+    float beamFalloff = exp(-distFocal * (1.25 - 0.35 * u_depth));
+
+    col = mix(u_base, u_primary * 0.55, beamFalloff * 0.72);
+    col += u_secondary * shaft2 * beamFalloff * (0.35 + 0.4 * u_glow);
+    col += u_accent * shaft1 * beamFalloff * (0.5 + 0.7 * u_glow);
+    col += u_highlight * exp(-distFocal * 2.9) * (0.42 + 0.55 * u_glow);
+
+    // Optical bokeh aperture discs
+    float bokehMask = 0.0;
+    for (int i = 0; i < 14; i++) {
+      float fi = float(i) + 1.0;
+      vec2 bc = vec2(
+        (hash11(fi * 17.3 + u_variant * 9.0) - 0.5) * 1.55 * aspect * 0.58,
+        (hash11(fi * 31.7 + u_variant * 13.0) - 0.5) * 0.92
+      );
+      float br = (0.04 + 0.11 * hash11(fi * 53.1)) * max(0.6, u_geoScale);
+      float d = length(p - bc);
+      float blur = mix(0.015, 0.055, hash11(fi * 71.3));
+      float disc = 1.0 - smoothstep(br - blur, br + blur, d);
+      float rim = smoothstep(br * 0.55, br * 0.92, d) * disc;
+      vec3 bCol = i % 3 == 0 ? u_highlight : (i % 3 == 1 ? u_accent : u_secondary);
+      float strength = (0.09 + 0.16 * u_glow) * (0.6 + 0.7 * rim);
+      col += bCol * disc * strength;
+      bokehMask = max(bokehMask, disc * 0.85);
     }
-    alphaEnergy = clamp(f * 0.35 + radialGlow * 0.45, 0.0, 0.85);
+    alphaEnergy = clamp(beamFalloff * (0.55 + shaft1 * 0.45) + bokehMask, 0.0, 1.0);
+  } else if (u_mode == 11) {
+    // Organic Turing / Reaction-Diffusion OR Brutalist Monolithic Light & Shadow Planes
+    if (u_variant < 0.52) {
+      // Multi-scale reaction-diffusion / Turing ridge bands
+      vec2 q = pRot * (4.2 / max(0.5, u_geoScale));
+      vec2 cw = q + curlField(q * 0.55) * (0.65 + u_warp * 1.1);
+      float f1 = fbm(cw * (1.2 + u_density * 0.9), 4);
+      float f2 = fbm(cw * 2.4 + vec2(4.2, -3.1), 3);
+      float pattern = sin((f1 * 12.0 + f2 * 5.0) * 3.14159);
+      float band = smoothstep(-0.35, 0.45, pattern);
+      float ridge = pow(1.0 - abs(pattern), 4.0);
+      col = mix(u_base, u_primary, band * 0.65);
+      col = mix(col, u_secondary, smoothstep(0.3, 0.9, f1) * 0.55);
+      col += mix(u_accent, u_highlight, ridge) * ridge * (0.45 + 0.6 * u_glow);
+      alphaEnergy = clamp(band * 0.5 + ridge * 0.5, 0.0, 1.0);
+    } else {
+      // Brutalist monolithic cast-concrete architectural shadows & stone grain
+      vec2 ap = pRot / max(0.6, u_geoScale);
+      float slab1 = smoothstep(0.01, -0.01, abs(ap.x + ap.y * 0.35 - 0.18) - 0.28);
+      float slab2 = smoothstep(0.01, -0.01, abs(ap.x * 0.6 - ap.y - 0.12) - 0.22);
+      float sunBeam = smoothstep(-0.4, 0.45, ap.x * 0.7 - ap.y * 0.85 + sin(u_seed) * 0.25);
+      float stone = fbm(p * 24.0, 4) * 0.12 + valueNoise(p * 90.0) * 0.04;
+      vec3 shadowCol = u_base * 0.85;
+      vec3 midCol = mix(u_base, u_primary, 0.52);
+      vec3 litCol = mix(u_secondary, u_highlight, 0.42);
+      col = mix(shadowCol, midCol, slab1 * 0.65 + slab2 * 0.45);
+      col = mix(col, litCol, sunBeam * (0.45 + 0.4 * u_glow));
+      col += (stone - 0.08);
+      alphaEnergy = 1.0;
+    }
+  } else if (u_mode == 12) {
+    // Curl-Warped Northern Aurora & Silk Multi-Pole Mesh Curtains
+    vec2 q = pRot;
+    vec2 c1 = curlField(q * (1.2 + u_warp * 1.1) + vec2(u_seed * 0.09, 1.7));
+    vec2 c2 = curlField(q * 2.1 + c1 * 0.85);
+    float curtain = sin((q.y * 2.2 + c1.x * 1.6 + c2.y * 0.8) * (1.5 + u_density));
+    float veil = exp(-abs(curtain) * (1.8 - u_depth * 0.5));
+    float sheen = smoothstep(0.1, 0.95, fbm(q * 1.8 + c1, 4));
+
+    col = mix(u_base, u_primary * 0.75, radialGlow * 0.6 + sheen * 0.35);
+    col = mix(col, u_secondary, smoothstep(0.25, 0.85, sheen) * 0.52);
+    col += mix(u_accent, u_highlight, pow(veil, 2.0)) * veil * (0.48 + 0.65 * u_glow);
+    col += u_highlight * pow(veil, 4.0) * (0.25 + 0.5 * u_glow);
+    alphaEnergy = clamp(veil * 0.8 + sheen * 0.25, 0.0, 1.0);
+  } else if (u_mode == 0) {
+    // Rich Multi-Pole Curl-Warped Atmospheric Gradient Mesh (Layer 1 for networks/trails/particles)
+    vec2 c = curlField(pRot * (1.1 + u_warp * 0.9) + vec2(u_seed * 0.17, 2.3));
+    float f1 = fbm(pRot * 1.45 + c * (0.65 + u_warp * 0.85), 4);
+    float f2 = fbm(pRot * 2.15 - c * 0.55 + vec2(4.1, 1.9), 3);
+
+    col = mix(u_base, u_primary * 0.88, smoothstep(0.18, 0.86, f1) * (0.45 + 0.42 * u_depth));
+    col = mix(col, u_secondary * 0.92, smoothstep(0.32, 0.92, f2) * 0.44);
+    if (u_isLight > 0.5) {
+      col = mix(col, u_highlight, radialGlow * (0.2 + 0.3 * u_glow));
+    } else {
+      col += u_accent * radialGlow * (0.2 + 0.44 * u_glow);
+      col += u_highlight * exp(-distFocal * 4.2) * (0.08 + 0.18 * u_glow);
+    }
+    alphaEnergy = clamp(f1 * 0.32 + radialGlow * 0.45, 0.0, 0.85);
   } else {
-    // Studio Minimal Backdrop
-    float b1 = exp(-length(p - focalP) * (1.7 - 0.35 * u_depth));
+    // Studio Cyclorama Atmospheric Base (Mode 7) — curved depth + key spotlight + subtle organic mist
+    float mist = fbm(pRot * 1.6 + vec2(u_seed * 0.11, u_variant * 5.0), 3);
+    float b1 = exp(-length(p - focalP) * (1.55 - 0.35 * u_depth));
+    float rimGrad = smoothstep(-0.85, 0.9, pRot.x * 0.65 + pRot.y * 0.35);
     if (u_isLight > 0.5) {
-      col = mix(u_base, mix(u_base, u_primary, 0.16), b1 * 0.75);
+      col = mix(u_base, mix(u_base, u_primary, 0.22), b1 * 0.72 + mist * 0.18);
+      col = mix(col, mix(u_base, u_secondary, 0.15), rimGrad * 0.32);
     } else {
-      col = mix(u_base, u_primary * 0.55, b1 * (0.45 + 0.3 * u_depth));
-      col += u_accent * radialGlow * (0.08 + 0.18 * u_glow);
+      col = mix(u_base, u_primary * 0.62, b1 * (0.48 + 0.32 * u_depth) + mist * 0.22);
+      col = mix(col, u_secondary * 0.35, rimGrad * 0.28 * u_depth);
+      col += u_accent * radialGlow * (0.11 + 0.22 * u_glow);
     }
-    alphaEnergy = clamp(b1 * 0.4, 0.0, 0.75);
+    alphaEnergy = clamp(b1 * 0.36 + mist * 0.14, 0.0, 0.75);
   }
 
-  float dither = (hash21(uvTopDown * u_fullRes) - 0.5) / 230.0;
-  col = clamp(col + dither, 0.0, 1.0);
+  // Triangular PDF dithering at exact pixel resolution to eliminate 8-bit gradient banding in 4K & 8K
+  vec2 pix = mod(u_tileOffset * u_fullRes + gl_FragCoord.xy, 2048.0);
+  float d1 = hash21(pix);
+  float d2 = hash21(pix + vec2(17.37, 43.19));
+  float triDither = (d1 + d2 - 1.0) / 255.0;
+  col = clamp(col + triDither, 0.0, 1.0);
 
   if (u_transparent > 0.5) {
     outColor = vec4(col, clamp(alphaEnergy, 0.0, 1.0));
@@ -589,6 +867,8 @@ function getWebGLRenderer(): CachedWebGL | null {
       'u_tileScale',
       'u_mode',
       'u_seed',
+      'u_variant',
+      'u_warp',
       'u_base',
       'u_primary',
       'u_secondary',
@@ -617,10 +897,10 @@ function getWebGLRenderer(): CachedWebGL | null {
 }
 
 function rgbStr(rgb: [number, number, number], alpha = 1): string {
-  const r = Math.round(rgb[0] * 255);
-  const g = Math.round(rgb[1] * 255);
-  const b = Math.round(rgb[2] * 255);
-  return `rgba(${r},${g},${b},${alpha})`;
+  const r = Math.round(Math.max(0, Math.min(1, rgb[0])) * 255);
+  const g = Math.round(Math.max(0, Math.min(1, rgb[1])) * 255);
+  const b = Math.round(Math.max(0, Math.min(1, rgb[2])) * 255);
+  return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, alpha))})`;
 }
 
 function renderSoftwareFallback(
@@ -630,7 +910,13 @@ function renderSoftwareFallback(
   opts: ShaderRenderOptions
 ) {
   if (!opts.transparentBackground) {
-    ctx.fillStyle = rgbStr(opts.baseRgb, 1);
+    const bgGrad = ctx.createLinearGradient(0, 0, width, height);
+    bgGrad.addColorStop(0, rgbStr(opts.baseRgb, 1));
+    bgGrad.addColorStop(0.55, rgbStr(opts.primaryRgb, 0.35));
+    bgGrad.addColorStop(1, rgbStr(opts.baseRgb, 1));
+    ctx.fillStyle = opts.baseRgb ? rgbStr(opts.baseRgb, 1) : '#050814';
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, width, height);
   } else {
     ctx.clearRect(0, 0, width, height);
@@ -638,14 +924,23 @@ function renderSoftwareFallback(
 
   const fx = opts.focalPoint[0] * width;
   const fy = opts.focalPoint[1] * height;
-  const rad = Math.max(width, height) * (0.52 + opts.depth * 0.35);
+  const rad = Math.max(width, height) * (0.55 + opts.depth * 0.38);
 
   const g1 = ctx.createRadialGradient(fx, fy, 0, fx, fy, rad);
-  g1.addColorStop(0, rgbStr(opts.highlightRgb, opts.transparentBackground ? 0.32 : 0.24 + opts.glow * 0.25));
-  g1.addColorStop(0.35, rgbStr(opts.accentRgb, 0.24 + opts.glow * 0.2));
-  g1.addColorStop(0.75, rgbStr(opts.primaryRgb, 0.18 + opts.depth * 0.18));
+  g1.addColorStop(0, rgbStr(opts.highlightRgb, opts.transparentBackground ? 0.32 : 0.28 + opts.glow * 0.25));
+  g1.addColorStop(0.35, rgbStr(opts.accentRgb, 0.26 + opts.glow * 0.2));
+  g1.addColorStop(0.75, rgbStr(opts.primaryRgb, 0.2 + opts.depth * 0.18));
   g1.addColorStop(1, rgbStr(opts.baseRgb, 0));
   ctx.fillStyle = g1;
+  ctx.fillRect(0, 0, width, height);
+
+  // Secondary atmospheric offset pole
+  const sx = width * (1 - opts.focalPoint[0] * 0.65);
+  const sy = height * (1 - opts.focalPoint[1] * 0.65);
+  const g2 = ctx.createRadialGradient(sx, sy, 0, sx, sy, rad * 0.85);
+  g2.addColorStop(0, rgbStr(opts.secondaryRgb, 0.24 + opts.depth * 0.18));
+  g2.addColorStop(1, rgbStr(opts.baseRgb, 0));
+  ctx.fillStyle = g2;
   ctx.fillRect(0, 0, width, height);
 }
 
@@ -673,6 +968,8 @@ export async function renderWebGLFieldToCanvas(
   gl.uniform2f(uniforms.u_fullRes, targetWidth, targetHeight);
   gl.uniform1i(uniforms.u_mode, shaderStyleToMode(opts.style));
   gl.uniform1f(uniforms.u_seed, opts.seedFloat);
+  gl.uniform1f(uniforms.u_variant, opts.variantFloat ?? 0.25);
+  gl.uniform1f(uniforms.u_warp, opts.warp ?? 0.45);
   gl.uniform3fv(uniforms.u_base, opts.baseRgb);
   gl.uniform3fv(uniforms.u_primary, opts.primaryRgb);
   gl.uniform3fv(uniforms.u_secondary, opts.secondaryRgb);
