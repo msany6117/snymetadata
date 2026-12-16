@@ -195,9 +195,9 @@ export async function injectJpegSrgbIcc(jpegBlob: Blob): Promise<Blob> {
 
     // Insert right after APP0 (if present) so JFIF remains first segment after SOI
     let insertPos = 2;
-    if (bytes[2] === 0xff && bytes[3] === 0xe0 && bytes.length >= 6) {
+    if (bytes.length >= 6 && bytes[2] === 0xff && bytes[3] === 0xe0) {
       const app0Len = (bytes[4] << 8) | bytes[5];
-      if (2 + 2 + app0Len <= bytes.length) {
+      if (app0Len >= 2 && 4 + app0Len <= bytes.length) {
         insertPos = 4 + app0Len;
       }
     }

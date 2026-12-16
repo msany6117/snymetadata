@@ -1396,28 +1396,40 @@ export async function exportOverlayBlob(
   // Yield one frame so UI loading indicators paint smoothly before heavy 4K/6K/8K render
   await new Promise((r) => setTimeout(r, 16));
   const canvas = renderOverlayToCanvas(doc);
+  let flatCanvas: HTMLCanvasElement | null = null;
   let outCanvas = canvas;
 
-  // JPEG does not support alpha transparency; composite over pure black if transparent mode is active
-  if (format === 'jpeg' && doc.backgroundMode === 'transparent') {
-    const flat = document.createElement('canvas');
-    flat.width = canvas.width;
-    flat.height = canvas.height;
-    const fctx = flat.getContext('2d');
-    if (fctx) {
-      fctx.fillStyle = '#000000';
-      fctx.fillRect(0, 0, flat.width, flat.height);
-      fctx.drawImage(canvas, 0, 0);
-      outCanvas = flat;
+  try {
+    // JPEG does not support alpha transparency; composite over pure black if transparent mode is active
+    if (format === 'jpeg' && doc.backgroundMode === 'transparent') {
+      flatCanvas = document.createElement('canvas');
+      flatCanvas.width = canvas.width;
+      flatCanvas.height = canvas.height;
+      const fctx = flatCanvas.getContext('2d');
+      if (fctx) {
+        fctx.fillStyle = '#000000';
+        fctx.fillRect(0, 0, flatCanvas.width, flatCanvas.height);
+        fctx.drawImage(canvas, 0, 0);
+        outCanvas = flatCanvas;
+      }
+    }
+
+    const outWidth = outCanvas.width;
+    const outHeight = outCanvas.height;
+    const blob = await canvasToBlobAsync(outCanvas, format, qualityPct);
+    return {
+      blob,
+      width: outWidth,
+      height: outHeight,
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    if (flatCanvas) {
+      flatCanvas.width = 0;
+      flatCanvas.height = 0;
     }
   }
-
-  const blob = await canvasToBlobAsync(outCanvas, format, qualityPct);
-  return {
-    blob,
-    width: outCanvas.width,
-    height: outCanvas.height,
-  };
 }
 
 // ============================================================================

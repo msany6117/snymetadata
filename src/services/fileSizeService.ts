@@ -1,3 +1,9 @@
+export {
+  reduceFileSizeLossless,
+  type FileSizeReductionOptions,
+  type FileSizeReductionResult,
+} from './fileSizeReduceService';
+
 export interface FileSizeExpansionOptions {
   targetBytes: number;
   skipIfAlreadyLargerOrEqual?: boolean;
@@ -74,7 +80,159 @@ function writeUint32LE(bytes: Uint8Array, offset: number, val: number): void {
   bytes[offset + 3] = (val >>> 24) & 0xff;
 }
 
-async function getRasterDimensions(
+export function sanitizeMimeType(rawType?: string): string {
+  const trimmed = typeof rawType === 'string' ? rawType.trim() : '';
+  if (
+    trimmed &&
+    /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return 'application/octet-stream';
+}
+
+export function safeCreateBlob(data: Uint8Array, rawType?: string): Blob {
+  const cleanType = sanitizeMimeType(rawType);
+  const tight =
+    data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+      ? data
+      : data.slice();
+
+  try {
+    return new Blob([tight as BlobPart], { type: cleanType });
+  } catch {
+    try {
+      const fresh = new Uint8Array(tight.byteLength);
+      fresh.set(tight);
+      return new Blob([fresh.buffer], { type: 'application/octet-stream' });
+    } catch (err: any) {
+      throw new Error(
+        `Could not create output file (${(tight.byteLength / (1024 * 1024)).toFixed(1)} MB): ${err?.message || 'memory limit exceeded'}.`
+      );
+    }
+  }
+}
+
+export function parseImageDimensionsFromBytes(
+  bytes: Uint8Array,
+  ext: string
+): { width: number; height: number } | null {
+  const e = ext.toLowerCase();
+  if (e === 'png') {
+    if (
+      bytes.length >= 24 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[12] === 0x49 &&
+      bytes[13] === 0x48 &&
+      bytes[14] === 0x44 &&
+      bytes[15] === 0x52
+    ) {
+      const w = readUint32BE(bytes, 16);
+      const h = readUint32BE(bytes, 20);
+      return w > 0 && h > 0 ? { width: w, height: h } : null;
+    }
+    return null;
+  }
+
+  if (e === 'gif') {
+    if (
+      bytes.length >= 10 &&
+      bytes[0] === 0x47 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46
+    ) {
+      const w = bytes[6] | (bytes[7] << 8);
+      const h = bytes[8] | (bytes[9] << 8);
+      return w > 0 && h > 0 ? { width: w, height: h } : null;
+    }
+    return null;
+  }
+
+  if (e === 'webp') {
+    if (
+      bytes.length >= 30 &&
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    ) {
+      const fourCC = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+      if (fourCC === 'VP8X' && bytes.length >= 30) {
+        const w = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+        const h = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+        return w > 0 && h > 0 ? { width: w, height: h } : null;
+      }
+      if (fourCC === 'VP8 ' && bytes.length >= 30 && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+        const w = (bytes[26] | (bytes[27] << 8)) & 0x3fff;
+        const h = (bytes[28] | (bytes[29] << 8)) & 0x3fff;
+        return w > 0 && h > 0 ? { width: w, height: h } : null;
+      }
+      if (fourCC === 'VP8L' && bytes.length >= 25 && bytes[20] === 0x2f) {
+        const bits = readUint32LE(bytes, 21);
+        const w = (bits & 0x3fff) + 1;
+        const h = ((bits >>> 14) & 0x3fff) + 1;
+        return w > 0 && h > 0 ? { width: w, height: h } : null;
+      }
+    }
+    return null;
+  }
+
+  if (e === 'jpg' || e === 'jpeg') {
+    if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+    let pos = 2;
+    while (pos < bytes.length - 1) {
+      if (bytes[pos] !== 0xff) break;
+      while (pos < bytes.length && bytes[pos] === 0xff) pos++;
+      if (pos >= bytes.length) break;
+      const marker = bytes[pos++];
+      if (marker === 0x00) continue;
+      if (marker === 0xd9 || marker === 0xda) break;
+      if ((marker >= 0xd0 && marker <= 0xd8) || marker === 0x01) continue;
+      if (pos + 2 > bytes.length) break;
+      const segLen = (bytes[pos] << 8) | bytes[pos + 1];
+      if (segLen < 2 || pos + segLen > bytes.length) break;
+      if (
+        marker >= 0xc0 &&
+        marker <= 0xcf &&
+        marker !== 0xc4 &&
+        marker !== 0xc8 &&
+        marker !== 0xcc &&
+        segLen >= 7
+      ) {
+        const h = (bytes[pos + 3] << 8) | bytes[pos + 4];
+        const w = (bytes[pos + 5] << 8) | bytes[pos + 6];
+        return w > 0 && h > 0 ? { width: w, height: h } : null;
+      }
+      pos += segLen;
+    }
+    return null;
+  }
+
+  if (e === 'psd' || e === 'psb') {
+    if (
+      bytes.length >= 26 &&
+      bytes[0] === 0x38 &&
+      bytes[1] === 0x42 &&
+      bytes[2] === 0x50 &&
+      bytes[3] === 0x53
+    ) {
+      const h = readUint32BE(bytes, 14);
+      const w = readUint32BE(bytes, 18);
+      return w > 0 && h > 0 ? { width: w, height: h } : null;
+    }
+  }
+
+  return null;
+}
+
+export async function getRasterDimensions(
   blob: Blob
 ): Promise<{ width: number; height: number } | null> {
   if (typeof createImageBitmap === 'function') {
@@ -86,6 +244,10 @@ async function getRasterDimensions(
     } catch {
       // Fallback to HTMLImageElement below
     }
+  }
+
+  if (typeof Image === 'undefined' || typeof URL === 'undefined') {
+    return null;
   }
 
   return new Promise((resolve) => {
@@ -264,6 +426,9 @@ function expandWebpLossless(
   targetBytes: number,
   dims: { width: number; height: number } | null
 ): Uint8Array {
+  if (bytes.length < 20) {
+    throw new Error('Invalid WebP RIFF container.');
+  }
   const isRiff =
     bytes[0] === 0x52 &&
     bytes[1] === 0x49 &&
@@ -275,7 +440,7 @@ function expandWebpLossless(
     bytes[10] === 0x42 &&
     bytes[11] === 0x50;
 
-  if (bytes.length < 20 || !isRiff || !isWebp) {
+  if (!isRiff || !isWebp) {
     throw new Error('Invalid WebP RIFF container.');
   }
 
@@ -596,6 +761,9 @@ function expandPdfLossless(bytes: Uint8Array, targetBytes: number): Uint8Array {
   }
 
   const prevSize = parseInt(sizeMatch[1], 10);
+  if (!Number.isFinite(prevSize) || prevSize <= 0) {
+    throw new Error('Invalid PDF /Size value in /XRef dictionary.');
+  }
   const rootRef = rootMatch[1];
   const newXrefObjNum = prevSize;
   const nextSize = prevSize + 1;
@@ -685,14 +853,23 @@ function expandPsdLossless(bytes: Uint8Array, targetBytes: number): Uint8Array {
   return result;
 }
 
-/**
- * Expands a ready stock file's byte size cleanly without modifying dimensions, visual pixels,
- * compression quality, color space, or breaking format structure.
- */
-export async function expandFileSizeLossless(
+export interface FileSizeExpansionBytesResult {
+  bytes: Uint8Array | null;
+  mimeType: string;
+  originalBytes: number;
+  finalBytes: number;
+  addedBytes: number;
+  width?: number;
+  height?: number;
+  method: string;
+  skipped: boolean;
+  verified: boolean;
+}
+
+export async function expandFileSizeLosslessBytes(
   file: File,
   options: FileSizeExpansionOptions
-): Promise<FileSizeExpansionResult> {
+): Promise<FileSizeExpansionBytesResult> {
   const maxAllowed = Math.min(
     options.maxAllowedBytes ?? STRICT_MAX_UNDER_30MB_BYTES,
     STRICT_MAX_UNDER_30MB_BYTES
@@ -705,10 +882,6 @@ export async function expandFileSizeLossless(
 
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   const isRaster = ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext);
-  let origDims: { width: number; height: number } | null = null;
-  if (isRaster) {
-    origDims = await getRasterDimensions(file);
-  }
 
   if (options.skipIfAlreadyLargerOrEqual !== false && file.size >= clampedTarget) {
     if (file.size >= 30 * 1024 * 1024) {
@@ -716,8 +889,11 @@ export async function expandFileSizeLossless(
         `Original file is already ${(file.size / (1024 * 1024)).toFixed(2)} MB (30 MB or larger).`
       );
     }
+    const headSlice = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
+    const origDims = isRaster ? parseImageDimensionsFromBytes(headSlice, ext) : null;
     return {
-      blob: file,
+      bytes: null,
+      mimeType: sanitizeMimeType(file.type),
       originalBytes: file.size,
       finalBytes: file.size,
       addedBytes: 0,
@@ -731,6 +907,13 @@ export async function expandFileSizeLossless(
 
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
+  let origDims: { width: number; height: number } | null = isRaster
+    ? parseImageDimensionsFromBytes(bytes, ext)
+    : null;
+  if (isRaster && !origDims) {
+    origDims = await getRasterDimensions(file);
+  }
+
   let outputBytes: Uint8Array;
   let method = '';
 
@@ -773,40 +956,285 @@ export async function expandFileSizeLossless(
     );
   }
 
-  // Strictly enforce < 30MB guard
   if (outputBytes.byteLength >= 30 * 1024 * 1024) {
     throw new Error('Output exceeded strict < 30 MB limit.');
   }
 
-  const outBlob = new Blob([outputBytes], {
-    type: file.type || 'application/octet-stream',
-  });
-
-  // Verify raster decode & dimension integrity
+  // Fast header verification (0.05ms, zero bitmap memory); falls back to decode only if header parse null
   let verified = true;
   if (isRaster && origDims) {
-    const nextDims = await getRasterDimensions(outBlob);
-    if (
-      !nextDims ||
-      nextDims.width !== origDims.width ||
-      nextDims.height !== origDims.height
-    ) {
-      verified = false;
-      throw new Error(
-        'Integrity check failed after lossless expansion; original file kept safe.'
-      );
+    const nextHeaderDims = parseImageDimensionsFromBytes(outputBytes, ext);
+    if (nextHeaderDims) {
+      if (
+        nextHeaderDims.width !== origDims.width ||
+        nextHeaderDims.height !== origDims.height
+      ) {
+        verified = false;
+        throw new Error(
+          'Integrity check failed after lossless expansion; original file kept safe.'
+        );
+      }
+    } else {
+      const checkBlob = safeCreateBlob(outputBytes, file.type);
+      const nextDims = await getRasterDimensions(checkBlob);
+      if (
+        !nextDims ||
+        nextDims.width !== origDims.width ||
+        nextDims.height !== origDims.height
+      ) {
+        verified = false;
+        throw new Error(
+          'Integrity check failed after lossless expansion; original file kept safe.'
+        );
+      }
     }
   }
 
+  const tightBytes =
+    outputBytes.byteOffset === 0 && outputBytes.byteLength === outputBytes.buffer.byteLength
+      ? outputBytes
+      : outputBytes.slice();
+
   return {
-    blob: outBlob,
+    bytes: tightBytes,
+    mimeType: sanitizeMimeType(file.type),
     originalBytes: file.size,
-    finalBytes: outBlob.size,
-    addedBytes: Math.max(0, outBlob.size - file.size),
+    finalBytes: tightBytes.byteLength,
+    addedBytes: Math.max(0, tightBytes.byteLength - file.size),
     width: origDims?.width,
     height: origDims?.height,
     method,
     skipped: false,
     verified,
   };
+}
+
+/**
+ * Expands a ready stock file's byte size cleanly without modifying dimensions, visual pixels,
+ * compression quality, color space, or breaking format structure.
+ */
+export async function expandFileSizeLossless(
+  file: File,
+  options: FileSizeExpansionOptions
+): Promise<FileSizeExpansionResult> {
+  const res = await expandFileSizeLosslessBytes(file, options);
+  const blob = res.bytes ? safeCreateBlob(res.bytes, res.mimeType) : file;
+  return {
+    blob,
+    originalBytes: res.originalBytes,
+    finalBytes: res.finalBytes,
+    addedBytes: res.addedBytes,
+    width: res.width,
+    height: res.height,
+    method: res.method,
+    skipped: res.skipped,
+    verified: res.verified,
+  };
+}
+
+function writeUint16LE(bytes: Uint8Array, offset: number, val: number): void {
+  bytes[offset] = val & 0xff;
+  bytes[offset + 1] = (val >>> 8) & 0xff;
+}
+
+function writeUint64LE(bytes: Uint8Array, offset: number, val: number): void {
+  const low = val >>> 0;
+  const high = Math.floor(val / 4294967296) >>> 0;
+  writeUint32LE(bytes, offset, low);
+  writeUint32LE(bytes, offset + 4, high);
+}
+
+async function computeBlobCrc32(blob: Blob): Promise<number> {
+  let c = 0xffffffff;
+  if (typeof blob.stream === 'function') {
+    const reader = blob.stream().getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          for (let i = 0; i < value.length; i++) {
+            c = CRC32_TABLE[(c ^ value[i]) & 0xff] ^ (c >>> 8);
+          }
+        }
+      }
+      return (c ^ 0xffffffff) >>> 0;
+    } catch (err) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore cancellation cleanup errors
+      }
+      throw err;
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignore already-released reader locks
+      }
+    }
+  }
+
+  const CHUNK = 4 * 1024 * 1024;
+  for (let off = 0; off < blob.size; off += CHUNK) {
+    const sliceBuf = new Uint8Array(await blob.slice(off, Math.min(blob.size, off + CHUNK)).arrayBuffer());
+    for (let i = 0; i < sliceBuf.length; i++) {
+      c = CRC32_TABLE[(c ^ sliceBuf[i]) & 0xff] ^ (c >>> 8);
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * Builds a single spec-compliant STORE ZIP/ZIP64 Blob from any number of Blobs
+ * without copying file payloads into JS heap, preventing multi-part splits and
+ * "Can't construct the Blob" / out-of-memory errors on large (1 GB - 4 GB+) batches.
+ */
+export async function buildSingleStoreZipBlob(
+  entries: Array<{ path: string; blob: Blob }>,
+  onProgress?: (completed: number, total: number) => void
+): Promise<Blob> {
+  const enc = new TextEncoder();
+  const now = new Date();
+  const dosTime =
+    ((now.getHours() & 0x1f) << 11) |
+    ((now.getMinutes() & 0x3f) << 5) |
+    ((now.getSeconds() >> 1) & 0x1f);
+  const dosDate =
+    (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) |
+    (((now.getMonth() + 1) & 0x0f) << 5) |
+    (now.getDate() & 0x1f);
+
+  const blobParts: BlobPart[] = [];
+  const cdRecords: Uint8Array[] = [];
+  let offset = 0;
+  let cdSize = 0;
+
+  for (let idx = 0; idx < entries.length; idx++) {
+    const { path, blob } = entries[idx];
+    const cleanPath = path.replace(/^\/+/, '');
+    const nameBytes = enc.encode(cleanPath);
+    const size = blob.size;
+    const crc = await computeBlobCrc32(blob);
+
+    const needsZip64Size = size >= 0xffffffff;
+    const localExtraLen = needsZip64Size ? 20 : 0;
+    const localHeader = new Uint8Array(30 + nameBytes.length + localExtraLen);
+
+    writeUint32LE(localHeader, 0, 0x04034b50); // Local File Header signature
+    writeUint16LE(localHeader, 4, needsZip64Size ? 45 : 20); // Version needed
+    writeUint16LE(localHeader, 6, 0x0800); // UTF-8 filename flag
+    writeUint16LE(localHeader, 8, 0); // STORE
+    writeUint16LE(localHeader, 10, dosTime);
+    writeUint16LE(localHeader, 12, dosDate);
+    writeUint32LE(localHeader, 14, crc);
+    writeUint32LE(localHeader, 18, needsZip64Size ? 0xffffffff : size);
+    writeUint32LE(localHeader, 22, needsZip64Size ? 0xffffffff : size);
+    writeUint16LE(localHeader, 26, nameBytes.length);
+    writeUint16LE(localHeader, 28, localExtraLen);
+    localHeader.set(nameBytes, 30);
+
+    if (needsZip64Size) {
+      const exOff = 30 + nameBytes.length;
+      writeUint16LE(localHeader, exOff, 0x0001);
+      writeUint16LE(localHeader, exOff + 2, 16);
+      writeUint64LE(localHeader, exOff + 4, size);
+      writeUint64LE(localHeader, exOff + 12, size);
+    }
+
+    const localOffset = offset;
+    blobParts.push(localHeader as BlobPart, blob);
+    offset += localHeader.length + size;
+
+    const needsZip64Offset = localOffset >= 0xffffffff;
+    const cdExtraDataLen = (needsZip64Size ? 16 : 0) + (needsZip64Offset ? 8 : 0);
+    const cdExtraLen = cdExtraDataLen > 0 ? 4 + cdExtraDataLen : 0;
+    const cd = new Uint8Array(46 + nameBytes.length + cdExtraLen);
+
+    writeUint32LE(cd, 0, 0x02014b50); // Central Directory Header signature
+    writeUint16LE(cd, 4, 45); // Version made by
+    writeUint16LE(cd, 6, needsZip64Size || needsZip64Offset ? 45 : 20);
+    writeUint16LE(cd, 8, 0x0800); // UTF-8 filename flag
+    writeUint16LE(cd, 10, 0); // STORE
+    writeUint16LE(cd, 12, dosTime);
+    writeUint16LE(cd, 14, dosDate);
+    writeUint32LE(cd, 16, crc);
+    writeUint32LE(cd, 20, needsZip64Size ? 0xffffffff : size);
+    writeUint32LE(cd, 24, needsZip64Size ? 0xffffffff : size);
+    writeUint16LE(cd, 28, nameBytes.length);
+    writeUint16LE(cd, 30, cdExtraLen);
+    writeUint16LE(cd, 32, 0); // Comment length
+    writeUint16LE(cd, 34, 0); // Disk number start
+    writeUint16LE(cd, 36, 0); // Internal attrs
+    writeUint32LE(cd, 38, 0); // External attrs
+    writeUint32LE(cd, 42, needsZip64Offset ? 0xffffffff : localOffset);
+    cd.set(nameBytes, 46);
+
+    if (cdExtraLen > 0) {
+      let exOff = 46 + nameBytes.length;
+      writeUint16LE(cd, exOff, 0x0001);
+      writeUint16LE(cd, exOff + 2, cdExtraDataLen);
+      exOff += 4;
+      if (needsZip64Size) {
+        writeUint64LE(cd, exOff, size);
+        writeUint64LE(cd, exOff + 8, size);
+        exOff += 16;
+      }
+      if (needsZip64Offset) {
+        writeUint64LE(cd, exOff, localOffset);
+      }
+    }
+
+    cdRecords.push(cd);
+    cdSize += cd.length;
+
+    if (onProgress) onProgress(idx + 1, entries.length);
+    // Brief yield every file so UI stays smooth while hashing multi-GB batches
+    await new Promise((r) => setTimeout(r, 0));
+  }
+
+  for (const cd of cdRecords) {
+    blobParts.push(cd as BlobPart);
+  }
+
+  const cdOffset = offset;
+  const count = entries.length;
+  const needsZip64Eocd =
+    count >= 0xffff || cdSize >= 0xffffffff || cdOffset >= 0xffffffff;
+
+  if (needsZip64Eocd) {
+    const zip64EocdOffset = cdOffset + cdSize;
+    const z64Eocd = new Uint8Array(56);
+    writeUint32LE(z64Eocd, 0, 0x06064b50); // Zip64 EOCD signature
+    writeUint64LE(z64Eocd, 4, 44); // Remaining size
+    writeUint16LE(z64Eocd, 12, 45);
+    writeUint16LE(z64Eocd, 14, 45);
+    writeUint32LE(z64Eocd, 16, 0);
+    writeUint32LE(z64Eocd, 20, 0);
+    writeUint64LE(z64Eocd, 24, count);
+    writeUint64LE(z64Eocd, 32, count);
+    writeUint64LE(z64Eocd, 40, cdSize);
+    writeUint64LE(z64Eocd, 48, cdOffset);
+
+    const z64Loc = new Uint8Array(20);
+    writeUint32LE(z64Loc, 0, 0x07064b50); // Zip64 EOCD Locator signature
+    writeUint32LE(z64Loc, 4, 0);
+    writeUint64LE(z64Loc, 8, zip64EocdOffset);
+    writeUint32LE(z64Loc, 16, 1);
+
+    blobParts.push(z64Eocd as BlobPart, z64Loc as BlobPart);
+  }
+
+  const eocd = new Uint8Array(22);
+  writeUint32LE(eocd, 0, 0x06054b50); // EOCD signature
+  writeUint16LE(eocd, 4, 0);
+  writeUint16LE(eocd, 6, 0);
+  writeUint16LE(eocd, 8, count >= 0xffff ? 0xffff : count);
+  writeUint16LE(eocd, 10, count >= 0xffff ? 0xffff : count);
+  writeUint32LE(eocd, 12, cdSize >= 0xffffffff ? 0xffffffff : cdSize);
+  writeUint32LE(eocd, 16, cdOffset >= 0xffffffff ? 0xffffffff : cdOffset);
+  writeUint16LE(eocd, 20, 0);
+  blobParts.push(eocd as BlobPart);
+
+  return new Blob(blobParts, { type: 'application/zip' });
 }

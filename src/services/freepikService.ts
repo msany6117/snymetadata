@@ -195,7 +195,7 @@ export async function injectJfifDpi(jpegBlob: Blob, dpi = 300): Promise<Blob> {
     const arrayBuffer = await jpegBlob.arrayBuffer();
     const bytes = new Uint8Array(arrayBuffer);
 
-    if (bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
       return jpegBlob;
     }
 
@@ -204,10 +204,11 @@ export async function injectJfifDpi(jpegBlob: Blob, dpi = 300): Promise<Blob> {
     const dpiLow = safeDpi & 0xff;
 
     // If APP0 JFIF already exists
-    if (bytes[2] === 0xff && bytes[3] === 0xe0) {
+    if (bytes.length >= 18 && bytes[2] === 0xff && bytes[3] === 0xe0) {
       const len = (bytes[4] << 8) | bytes[5];
       if (
         len >= 16 &&
+        4 + len <= bytes.length &&
         bytes[6] === 0x4a &&
         bytes[7] === 0x46 &&
         bytes[8] === 0x49 &&
@@ -273,8 +274,10 @@ export async function convertFileToFreepikPsdPack(
   const originalHeight = img.naturalHeight || img.height || 2400;
 
   // 1. Preserve 100% original dimensions from uploaded file (Zero squashing / Zero distortion)
-  let docWidth = Math.max(1, Math.round(options.targetWidth || originalWidth));
-  let docHeight = Math.max(1, Math.round(options.targetHeight || originalHeight));
+  const rawW = Number.isFinite(options.targetWidth) && (options.targetWidth ?? 0) > 0 ? options.targetWidth! : originalWidth;
+  const rawH = Number.isFinite(options.targetHeight) && (options.targetHeight ?? 0) > 0 ? options.targetHeight! : originalHeight;
+  let docWidth = Math.min(16384, Math.max(1, Math.round(rawW)));
+  let docHeight = Math.min(16384, Math.max(1, Math.round(rawH)));
 
   // 2. Detect Transparency in input
   const detectedTransparent = detectTransparency(img);

@@ -1677,7 +1677,7 @@ export default function LightingOverlaysStudio() {
                           onChange={(e) =>
                             setDoc((prev) => ({
                               ...prev,
-                              customWidth: Math.max(320, Number(e.target.value) || 3840),
+                              customWidth: Math.min(12000, Math.max(320, Number(e.target.value) || 3840)),
                             }))
                           }
                           className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-mono"
@@ -1696,7 +1696,7 @@ export default function LightingOverlaysStudio() {
                           onChange={(e) =>
                             setDoc((prev) => ({
                               ...prev,
-                              customHeight: Math.max(320, Number(e.target.value) || 2160),
+                              customHeight: Math.min(12000, Math.max(320, Number(e.target.value) || 2160)),
                             }))
                           }
                           className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-mono"

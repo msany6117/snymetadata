@@ -1,12 +1,28 @@
+import crypto from "crypto";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
 const aiClientCache = new Map<string, GoogleGenAI>();
 
+function hashKeyForCache(apiKey: string): string {
+  return crypto.createHash("sha256").update(apiKey).digest("hex");
+}
+
+function setBoundedCache<V>(cache: Map<string, V>, key: string, value: V, maxSize = 64) {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= maxSize) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(key, value);
+}
+
 export function getAiClient(customKey?: string) {
   const trimmed = typeof customKey === "string" ? customKey.trim() : "";
   const effectiveKey = trimmed || process.env.GEMINI_API_KEY || "";
-  if (effectiveKey && aiClientCache.has(effectiveKey)) {
-    return aiClientCache.get(effectiveKey)!;
+  const cacheKey = effectiveKey ? hashKeyForCache(effectiveKey) : "";
+  if (cacheKey && aiClientCache.has(cacheKey)) {
+    return aiClientCache.get(cacheKey)!;
   }
   const client = new GoogleGenAI({
     apiKey: effectiveKey,
@@ -16,9 +32,8 @@ export function getAiClient(customKey?: string) {
       },
     },
   });
-  if (effectiveKey) {
-    if (aiClientCache.size > 64) aiClientCache.clear();
-    aiClientCache.set(effectiveKey, client);
+  if (cacheKey) {
+    setBoundedCache(aiClientCache, cacheKey, client, 64);
   }
   return client;
 }
@@ -168,12 +183,19 @@ export function extractCleanUpstreamError(err: any, fallbackMsg: string): string
   return raw.slice(0, 500) || fallbackMsg;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export function getFormatLabel(
   fileExtension?: string,
   assetType = "Photo",
   isTransparent = false
 ): { extUpper: string; phrase: string } {
-  const ext = (fileExtension || "").toLowerCase().replace(/^\./, "");
+  const ext = (typeof fileExtension === "string" ? fileExtension : "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, 12);
   const extUpper = ext.toUpperCase();
   if (ext === "psd" || assetType === "PSD") {
     return {
@@ -322,7 +344,7 @@ export function sanitizeTransparentAndFormat(
     ? result.keywords.map((k: any) => String(k).trim()).filter((k: string) => k.length > 0)
     : [];
 
-  const negList = String(settings?.negativeKeywords || "")
+  const negList = (typeof safeSettings.negativeKeywords === "string" ? safeSettings.negativeKeywords : "")
     .split(",")
     .map((s: string) => s.trim().toLowerCase())
     .filter(Boolean);
@@ -368,12 +390,12 @@ export function sanitizeTransparentAndFormat(
     }
   }
 
-  if (Boolean(settings?.includeFormatInTitle)) {
+  if (Boolean(safeSettings.includeFormatInTitle)) {
     if (extUpper && !["PHOTO", "ILLUSTRATION", "VIDEO", "IMAGE"].includes(extUpper)) {
       const hasFormatToken =
         extUpper === "AI"
           ? /\bAI\s+(?:Vector|File|Format|Illustration|Template)\b|\bAI$/i.test(title)
-          : new RegExp(`\\b${extUpper}\\b`, "i").test(title);
+          : new RegExp(`\\b${escapeRegExp(extUpper)}\\b`, "i").test(title);
       if (!hasFormatToken) {
         if (extUpper === "EPS" || extUpper === "AI" || extUpper === "SVG" || extUpper === "PDF") {
           title = /\bvector\b/i.test(title)
@@ -428,11 +450,13 @@ export function sanitizeTransparentAndFormat(
     keywords = keywords.slice(0, keywordCount);
   }
 
-  if (settings?.prefix && !title.toLowerCase().startsWith(settings.prefix.trim().toLowerCase())) {
-    title = `${settings.prefix.trim()} ${title}`;
+  const safePrefix = typeof safeSettings.prefix === "string" ? safeSettings.prefix.trim() : "";
+  const safeSuffix = typeof safeSettings.suffix === "string" ? safeSettings.suffix.trim() : "";
+  if (safePrefix && !title.toLowerCase().startsWith(safePrefix.toLowerCase())) {
+    title = `${safePrefix} ${title}`;
   }
-  if (settings?.suffix && !title.toLowerCase().endsWith(settings.suffix.trim().toLowerCase())) {
-    title = `${title} ${settings.suffix.trim()}`;
+  if (safeSuffix && !title.toLowerCase().endsWith(safeSuffix.toLowerCase())) {
+    title = `${title} ${safeSuffix}`;
   }
 
   return { title, description, keywords };
@@ -573,8 +597,9 @@ export async function generateGeminiMetadataWithRecovery(params: {
   const preferredGeminiModel =
     settings?.geminiModel === "gemini-4-hydrogen" ? "gemini-4-hydrogen" : "gemini-3.1-flash-lite";
 
+  const apiKeyHash = apiKey ? hashKeyForCache(apiKey) : "";
   const liteMarkedUnavailable =
-    Boolean(apiKey) && (liteUnavailableKeysCache.get(apiKey) || 0) > Date.now();
+    Boolean(apiKeyHash) && (liteUnavailableKeysCache.get(apiKeyHash) || 0) > Date.now();
 
   const stages: Array<{
     model: string;
@@ -663,9 +688,8 @@ export async function generateGeminiMetadataWithRecovery(params: {
 
       if ((isModelNotFound || isZeroModelQuota) && stage.model === "gemini-3.1-flash-lite") {
         modelNotFound = true;
-        if (apiKey) {
-          if (liteUnavailableKeysCache.size > 64) liteUnavailableKeysCache.clear();
-          liteUnavailableKeysCache.set(apiKey, Date.now() + 5 * 60 * 1000);
+        if (apiKeyHash) {
+          setBoundedCache(liteUnavailableKeysCache, apiKeyHash, Date.now() + 5 * 60 * 1000, 64);
         }
         continue;
       }
@@ -701,7 +725,8 @@ async function discoverGroqVisionModels(apiKey: string, preferredModel?: string)
     return [normalizedPref, ...models];
   };
 
-  const cached = serverGroqModelsCache.get(apiKey);
+  const apiKeyHash = hashKeyForCache(apiKey);
+  const cached = serverGroqModelsCache.get(apiKeyHash);
   if (cached && Date.now() < cached.expiresAt && cached.models.length > 0) {
     return applyPreference(cached.models);
   }
@@ -773,10 +798,15 @@ async function discoverGroqVisionModels(apiKey: string, preferredModel?: string)
     ...visionCandidates.filter((id) => !preferredOrder.includes(id)),
   ];
 
-  serverGroqModelsCache.set(apiKey, {
-    models: ordered,
-    expiresAt: Date.now() + 5 * 60 * 1000,
-  });
+  setBoundedCache(
+    serverGroqModelsCache,
+    apiKeyHash,
+    {
+      models: ordered,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    },
+    64
+  );
 
   return applyPreference(ordered);
 }

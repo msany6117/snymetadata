@@ -1,43 +1,47 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import {
-  RefreshCw,
-  Shuffle,
-  Download,
-  Heart,
-  Trash2,
-  Maximize2,
-  X,
-  Check,
-  Copy,
-  ShieldCheck,
   AlertTriangle,
+  Check,
   CheckCircle2,
-  Sliders,
-  Package,
-  Plus,
-  Square,
-  CheckSquare,
+  Copy,
   Dices,
+  Download,
+  Eraser,
+  FlipHorizontal,
+  FlipVertical,
+  Grid3X3,
+  Heart,
   Lock,
+  Maximize2,
+  MousePointer2,
+  Move,
+  Package,
+  Pencil,
+  Plus,
+  Redo2,
+  RefreshCw,
+  ShieldCheck,
+  Shuffle,
+  SquareDashedMousePointer,
+  Trash2,
+  Undo2,
   Unlock,
-  RotateCcw,
-  ChevronDown,
+  X,
 } from 'lucide-react';
 import {
-  ASPECT_RATIOS,
-  BG_TAXONOMY,
-  CATEGORY_OPTIONS,
-  COLOR_STYLES,
-  COMPLEXITY_LEVELS,
   CoreBgCategory,
+  CustomElementType,
+  CustomOverlayElement,
+  DEFAULT_CLEAR_ZONE,
+  DEFAULT_LAYER_CONFIG,
   DEFAULT_TECH_BG_PARAMS,
+  EraseMaskRegion,
   ExportFormat,
   ExportSettings,
   GeneratedBackground,
-  ResolutionPreset,
+  MaskActionMode,
   StockQualityReport,
-  SymmetryMode,
   TechBgParams,
   findStyleById,
   resolveTargetDimensions,
@@ -47,20 +51,32 @@ import {
   createBatchItemVariation,
   createRandomParamVariation,
   generateGenerationId,
-  generateRandomSeed,
   generateUniqueNonRepeatingSeed,
   renderBackgroundToCanvas,
   resolvePaletteHexPreview,
 } from '../services/techBgEngine';
 import { analyzeStockQuality } from '../services/techBgQuality';
 import { cn } from '../lib/utils';
+import BgStudioInspector, { CanvasEditTool, InspectorTab } from './BgStudioInspector';
 
-const PREVIEW_MAX_EDGE = 1120;
+const PREVIEW_MAX_EDGE = 1100;
+const MAX_HISTORY = 35;
 
 function cloneTechBgParams(p: TechBgParams): TechBgParams {
   return {
     ...p,
     customPalette: { ...p.customPalette },
+    layerConfig: p.layerConfig ? { ...p.layerConfig } : { ...DEFAULT_LAYER_CONFIG },
+    clearZone: p.clearZone ? { ...p.clearZone } : { ...DEFAULT_CLEAR_ZONE },
+    eraseMasks: p.eraseMasks
+      ? p.eraseMasks.map((m) => ({
+          ...m,
+          points: m.points ? m.points.map((pt) => ({ ...pt })) : undefined,
+        }))
+      : [],
+    customElements: p.customElements
+      ? p.customElements.map((el) => ({ ...el }))
+      : [],
   };
 }
 
@@ -92,15 +108,50 @@ function clampNum(v: number, min: number, max: number): number {
 }
 
 export default function BgStudio(_props: BgStudioProps) {
-  const [params, setParams] = useState<TechBgParams>(() => ({
-    ...DEFAULT_TECH_BG_PARAMS,
-  }));
+  const [params, setParams] = useState<TechBgParams>(() =>
+    cloneTechBgParams(DEFAULT_TECH_BG_PARAMS)
+  );
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
     format: 'png',
     quality: 94,
     filenamePrefix: 'bg-studio',
     colorProfile: 'sRGB',
   });
+
+  // Undo / Redo Stacks
+  const [undoStack, setUndoStack] = useState<TechBgParams[]>([]);
+  const [redoStack, setRedoStack] = useState<TechBgParams[]>([]);
+  const lastHistoryPushTimeRef = useRef<number>(0);
+
+  // Workbench UI State
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('export');
+  const [activeTool, setActiveTool] = useState<CanvasEditTool>('focal');
+  const [showGridGuides, setShowGridGuides] = useState(false);
+  const [brushRadius, setBrushRadius] = useState(0.05);
+  const [brushFeather, setBrushFeather] = useState(55);
+  const [maskMode, setMaskMode] = useState<MaskActionMode>('erase');
+  const [maskPatchColor, setMaskPatchColor] = useState('#1e293b');
+  const [maskPatchOpacity, setMaskPatchOpacity] = useState(92);
+  const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [editingGalleryId, setEditingGalleryId] = useState<string | null>(null);
+
+  // Interactive Canvas Drag State
+  const stageContainerRef = useRef<HTMLDivElement | null>(null);
+  const [dragInteraction, setDragInteraction] = useState<{
+    kind: 'focal' | 'brush' | 'box' | 'element' | 'element-resize';
+    startX: number;
+    startY: number;
+    currX: number;
+    currY: number;
+    startOffsetX?: number;
+    startOffsetY?: number;
+    startSize?: number;
+    elementId?: string;
+    points?: Array<{ x: number; y: number }>;
+  } | null>(null);
 
   // Live Stage State
   const stageCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -121,7 +172,7 @@ export default function BgStudio(_props: BgStudioProps) {
 
   const [isRenderingStage, setIsRenderingStage] = useState(false);
   const [isSavingToGallery, setIsSavingToGallery] = useState(false);
-  const [justSavedGallery, setJustSavedGallery] = useState(false);
+  const [justSavedLabel, setJustSavedLabel] = useState<string | null>(null);
   const [stageQualityReport, setStageQualityReport] = useState<StockQualityReport | null>(null);
   const [showQualityDrawer, setShowQualityDrawer] = useState(false);
   const gallerySectionRef = useRef<HTMLElement | null>(null);
@@ -164,10 +215,6 @@ export default function BgStudio(_props: BgStudioProps) {
     qualityReport?: StockQualityReport;
   } | null>(null);
 
-  const [showBatchMenu, setShowBatchMenu] = useState(false);
-  const [showSlidersBar, setShowSlidersBar] = useState(true);
-  const batchMenuRef = useRef<HTMLDivElement | null>(null);
-
   const stageAbortRef = useRef<AbortController | null>(null);
   const batchAbortRef = useRef<AbortController | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
@@ -179,16 +226,69 @@ export default function BgStudio(_props: BgStudioProps) {
   const targetDims = useMemo(() => resolveTargetDimensions(params), [params]);
   const livePalette = useMemo(() => resolvePaletteHexPreview(params), [params]);
 
+  const applyParamsWithHistory = useCallback(
+    (updater: (prev: TechBgParams) => TechBgParams, forceHistory = true) => {
+      const now = Date.now();
+      const shouldPush = forceHistory || now - lastHistoryPushTimeRef.current > 450;
+      if (shouldPush) {
+        lastHistoryPushTimeRef.current = now;
+        const snapshot = cloneTechBgParams(paramsRef.current);
+        setUndoStack((u) => [...u.slice(-(MAX_HISTORY - 1)), snapshot]);
+        setRedoStack([]);
+      }
+      setParams((prev) => updater(prev));
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prevUndo) => {
+      if (prevUndo.length === 0) return prevUndo;
+      const previous = prevUndo[prevUndo.length - 1];
+      setRedoStack((r) => [...r.slice(-(MAX_HISTORY - 1)), cloneTechBgParams(paramsRef.current)]);
+      setParams(cloneTechBgParams(previous));
+      return prevUndo.slice(0, -1);
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prevRedo) => {
+      if (prevRedo.length === 0) return prevRedo;
+      const next = prevRedo[prevRedo.length - 1];
+      setUndoStack((u) => [...u.slice(-(MAX_HISTORY - 1)), cloneTechBgParams(paramsRef.current)]);
+      setParams(cloneTechBgParams(next));
+      return prevRedo.slice(0, -1);
+    });
+  }, []);
+
+  // Keyboard Undo / Redo support
   useEffect(() => {
-    if (!showBatchMenu) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (batchMenuRef.current && !batchMenuRef.current.contains(e.target as Node)) {
-        setShowBatchMenu(false);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if (
+        (e.key.toLowerCase() === 'z' && e.shiftKey) ||
+        e.key.toLowerCase() === 'y'
+      ) {
+        e.preventDefault();
+        handleRedo();
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [showBatchMenu]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -235,7 +335,8 @@ export default function BgStudio(_props: BgStudioProps) {
           supportsTransparency: res.supportsTransparency,
         });
 
-        const blob = await canvasToBlobAsync(res.canvas, 'png', 100);
+        const isStageAlpha = params.transparentBackground && res.supportsTransparency;
+        const blob = await canvasToBlobAsync(res.canvas, isStageAlpha ? 'png' : 'jpeg', 95);
         if (controller.signal.aborted) return;
 
         const nextUrl = URL.createObjectURL(blob);
@@ -264,7 +365,7 @@ export default function BgStudio(_props: BgStudioProps) {
           setIsRenderingStage(false);
         }
       }
-    }, 45);
+    }, 38);
 
     return () => {
       clearTimeout(timer);
@@ -272,47 +373,74 @@ export default function BgStudio(_props: BgStudioProps) {
     };
   }, [params, showQualityDrawer]);
 
-  const updateParam = useCallback(<K extends keyof TechBgParams>(key: K, value: TechBgParams[K]) => {
-    setParams((prev) => {
-      if (key === 'category') {
-        const nextCat = value as TechBgParams['category'];
-        const isAutoCat = !nextCat || nextCat.startsWith('Auto');
-        const currentStyleMatch =
-          prev.styleSelection !== 'procedural-auto' ? findStyleById(prev.styleSelection) : null;
-        const keepStyle =
-          prev.styleSelection === 'procedural-auto' ||
-          isAutoCat ||
-          currentStyleMatch?.category.name === nextCat;
-        return {
-          ...prev,
-          category: nextCat,
-          styleSelection: keepStyle ? prev.styleSelection : 'procedural-auto',
-          algorithmOverride: 'auto',
-        };
-      }
-      if (key === 'styleSelection') {
-        const nextStyle = value as string;
-        return {
-          ...prev,
-          styleSelection: nextStyle,
-          algorithmOverride: 'auto',
-        };
-      }
-      return { ...prev, [key]: value };
-    });
-  }, []);
+  const updateParam = useCallback(
+    <K extends keyof TechBgParams>(key: K, value: TechBgParams[K]) => {
+      const discreteKeys: Array<keyof TechBgParams> = [
+        'category',
+        'styleSelection',
+        'colorStyle',
+        'complexity',
+        'aspectRatio',
+        'resolutionPreset',
+        'symmetry',
+        'compositionMode',
+        'badgeShapeId',
+        'flipX',
+        'flipY',
+        'invertColors',
+        'transparentBackground',
+        'useCustomBaseColor',
+      ];
+      applyParamsWithHistory(
+        (prev) => {
+          if (key === 'category') {
+            const nextCat = value as TechBgParams['category'];
+            const isAutoCat = !nextCat || nextCat.startsWith('Auto');
+            const currentStyleMatch =
+              prev.styleSelection !== 'procedural-auto'
+                ? findStyleById(prev.styleSelection)
+                : null;
+            const keepStyle =
+              prev.styleSelection === 'procedural-auto' ||
+              isAutoCat ||
+              currentStyleMatch?.category.name === nextCat;
+            return {
+              ...prev,
+              category: nextCat,
+              styleSelection: keepStyle ? prev.styleSelection : 'procedural-auto',
+              algorithmOverride: 'auto',
+            };
+          }
+          if (key === 'styleSelection') {
+            const nextStyle = value as string;
+            return {
+              ...prev,
+              styleSelection: nextStyle,
+              algorithmOverride: 'auto',
+            };
+          }
+          return { ...prev, [key]: value };
+        },
+        discreteKeys.includes(key)
+      );
+    },
+    [applyParamsWithHistory]
+  );
 
   const handleRegenerateProcedural = useCallback(() => {
     setErrorMsg(null);
-    setParams((prev) => ({
-      ...prev,
-      seed: prev.seedLocked ? prev.seed : generateUniqueNonRepeatingSeed(prev),
-    }));
-  }, []);
+    applyParamsWithHistory(
+      (prev) => ({
+        ...prev,
+        seed: prev.seedLocked ? prev.seed : generateUniqueNonRepeatingSeed(prev),
+      }),
+      true
+    );
+  }, [applyParamsWithHistory]);
 
   const handleSwatchChange = useCallback(
     (slot: 'base' | 'primary' | 'secondary' | 'accent' | 'highlight', hex: string) => {
-      setParams((prev) => {
+      applyParamsWithHistory((prev) => {
         if (slot === 'base') {
           return {
             ...prev,
@@ -332,47 +460,62 @@ export default function BgStudio(_props: BgStudioProps) {
             highlight: slot === 'highlight' ? hex : currentPreview.highlight,
           },
         };
-      });
+      }, false);
     },
-    []
+    [applyParamsWithHistory]
   );
 
   const handleRandomizeAll = useCallback(() => {
     setErrorMsg(null);
-    setParams((prev) => createRandomParamVariation(prev));
-  }, []);
+    applyParamsWithHistory((prev) => createRandomParamVariation(prev), true);
+  }, [applyParamsWithHistory]);
 
   const handleResetDefaults = useCallback(() => {
     setErrorMsg(null);
-    setParams((prev) => ({
-      ...prev,
-      styleSelection: DEFAULT_TECH_BG_PARAMS.styleSelection,
-      algorithmOverride: DEFAULT_TECH_BG_PARAMS.algorithmOverride,
-      colorStyle: prev.colorStyle === 'Custom Palette' ? 'Random / Procedural' : prev.colorStyle,
-      seed: DEFAULT_TECH_BG_PARAMS.seed,
-      seedLocked: DEFAULT_TECH_BG_PARAMS.seedLocked,
-      density: DEFAULT_TECH_BG_PARAMS.density,
-      scale: DEFAULT_TECH_BG_PARAMS.scale,
-      rotation: DEFAULT_TECH_BG_PARAMS.rotation,
-      offsetX: DEFAULT_TECH_BG_PARAMS.offsetX,
-      offsetY: DEFAULT_TECH_BG_PARAMS.offsetY,
-      warp: DEFAULT_TECH_BG_PARAMS.warp,
-      lineWeight: DEFAULT_TECH_BG_PARAMS.lineWeight,
-      symmetry: DEFAULT_TECH_BG_PARAMS.symmetry,
-      glowIntensity: DEFAULT_TECH_BG_PARAMS.glowIntensity,
-      depth: DEFAULT_TECH_BG_PARAMS.depth,
-      saturation: DEFAULT_TECH_BG_PARAMS.saturation,
-      hueShift: DEFAULT_TECH_BG_PARAMS.hueShift,
-      contrast: DEFAULT_TECH_BG_PARAMS.contrast,
-      brightness: DEFAULT_TECH_BG_PARAMS.brightness,
-      grain: DEFAULT_TECH_BG_PARAMS.grain,
-      vignette: DEFAULT_TECH_BG_PARAMS.vignette,
-      useCustomBaseColor: DEFAULT_TECH_BG_PARAMS.useCustomBaseColor,
-      baseColor: DEFAULT_TECH_BG_PARAMS.baseColor,
-      customPalette: { ...DEFAULT_TECH_BG_PARAMS.customPalette },
-      transparentBackground: DEFAULT_TECH_BG_PARAMS.transparentBackground,
-    }));
-  }, []);
+    applyParamsWithHistory(
+      (prev) => ({
+        ...prev,
+        styleSelection: DEFAULT_TECH_BG_PARAMS.styleSelection,
+        algorithmOverride: DEFAULT_TECH_BG_PARAMS.algorithmOverride,
+        colorStyle: prev.colorStyle === 'Custom Palette' ? 'Random / Procedural' : prev.colorStyle,
+        seed: DEFAULT_TECH_BG_PARAMS.seed,
+        seedLocked: DEFAULT_TECH_BG_PARAMS.seedLocked,
+        density: DEFAULT_TECH_BG_PARAMS.density,
+        scale: DEFAULT_TECH_BG_PARAMS.scale,
+        rotation: DEFAULT_TECH_BG_PARAMS.rotation,
+        offsetX: DEFAULT_TECH_BG_PARAMS.offsetX,
+        offsetY: DEFAULT_TECH_BG_PARAMS.offsetY,
+        warp: DEFAULT_TECH_BG_PARAMS.warp,
+        lineWeight: DEFAULT_TECH_BG_PARAMS.lineWeight,
+        symmetry: DEFAULT_TECH_BG_PARAMS.symmetry,
+        glowIntensity: DEFAULT_TECH_BG_PARAMS.glowIntensity,
+        depth: DEFAULT_TECH_BG_PARAMS.depth,
+        saturation: DEFAULT_TECH_BG_PARAMS.saturation,
+        hueShift: DEFAULT_TECH_BG_PARAMS.hueShift,
+        contrast: DEFAULT_TECH_BG_PARAMS.contrast,
+        brightness: DEFAULT_TECH_BG_PARAMS.brightness,
+        grain: DEFAULT_TECH_BG_PARAMS.grain,
+        vignette: DEFAULT_TECH_BG_PARAMS.vignette,
+        useCustomBaseColor: DEFAULT_TECH_BG_PARAMS.useCustomBaseColor,
+        baseColor: DEFAULT_TECH_BG_PARAMS.baseColor,
+        customPalette: { ...DEFAULT_TECH_BG_PARAMS.customPalette },
+        transparentBackground: DEFAULT_TECH_BG_PARAMS.transparentBackground,
+        customPrompt: DEFAULT_TECH_BG_PARAMS.customPrompt,
+        compositionMode: DEFAULT_TECH_BG_PARAMS.compositionMode,
+        badgeShapeId: DEFAULT_TECH_BG_PARAMS.badgeShapeId,
+        flipX: false,
+        flipY: false,
+        warmth: 0,
+        invertColors: false,
+        layerConfig: { ...DEFAULT_LAYER_CONFIG },
+        clearZone: { ...DEFAULT_CLEAR_ZONE },
+        eraseMasks: [],
+        customElements: [],
+      }),
+      true
+    );
+    setSelectedElementId(null);
+  }, [applyParamsWithHistory]);
 
   const handleCopySeed = useCallback(() => {
     navigator.clipboard?.writeText(params.seed).catch(() => {});
@@ -393,92 +536,138 @@ export default function BgStudio(_props: BgStudioProps) {
     );
     setStageQualityReport(report);
     setShowQualityDrawer(true);
-  }, [params.transparentBackground, stageMeta.supportsTransparency, targetDims.height, targetDims.width]);
-
-  const handleSaveCurrentToGallery = useCallback(async () => {
-    if (isSavingToGallery) return;
-    setIsSavingToGallery(true);
-    setErrorMsg(null);
-    try {
-      let thumbCanvas: HTMLCanvasElement;
-      let width = targetDims.width;
-      let height = targetDims.height;
-      let aspectLabel = targetDims.aspectLabel;
-      let resolvedCategory = stageMeta.resolvedCategory;
-      let styleName = stageMeta.styleName;
-      let conceptTitle = stageMeta.conceptTitle;
-      let supportsTransparency = stageMeta.supportsTransparency;
-
-      if (stageCanvasRef.current && stageCanvasRef.current.width > 0) {
-        const src = stageCanvasRef.current;
-        const maxEdge = 960;
-        const factor = Math.min(1, maxEdge / Math.max(1, src.width, src.height));
-        const tw = Math.max(120, Math.round(src.width * factor));
-        const th = Math.max(120, Math.round(src.height * factor));
-        thumbCanvas = document.createElement('canvas');
-        thumbCanvas.width = tw;
-        thumbCanvas.height = th;
-        const tctx = thumbCanvas.getContext('2d');
-        if (tctx) {
-          tctx.drawImage(src, 0, 0, tw, th);
-        }
-      } else {
-        const res = await renderBackgroundToCanvas(params, {
-          previewMaxEdge: 960,
-        });
-        thumbCanvas = res.canvas;
-        width = res.width;
-        height = res.height;
-        aspectLabel = res.aspectLabel;
-        resolvedCategory = res.resolvedCategory;
-        styleName = res.styleName;
-        conceptTitle = res.conceptTitle;
-        supportsTransparency = res.supportsTransparency;
-      }
-
-      const isAlpha = params.transparentBackground && supportsTransparency;
-      const blob = await canvasToBlobAsync(thumbCanvas, isAlpha ? 'png' : 'jpeg', 90);
-      const url = URL.createObjectURL(blob);
-
-      const item: GeneratedBackground = {
-        id: generateGenerationId(),
-        createdAt: Date.now(),
-        previewUrl: url,
-        params: cloneTechBgParams(params),
-        width,
-        height,
-        aspectLabel,
-        favorite: false,
-        resolvedCategory,
-        styleName,
-        conceptTitle,
-      };
-      if (!mountedRef.current) {
-        URL.revokeObjectURL(url);
-        return;
-      }
-      setGallery((prev) => [item, ...prev]);
-      setJustSavedGallery(true);
-      if (savedGalleryTimerRef.current) clearTimeout(savedGalleryTimerRef.current);
-      savedGalleryTimerRef.current = setTimeout(() => {
-        if (mountedRef.current) setJustSavedGallery(false);
-      }, 1600);
-    } catch (err: any) {
-      if (mountedRef.current) setErrorMsg(err?.message || 'Unable to save to gallery.');
-    } finally {
-      if (mountedRef.current) setIsSavingToGallery(false);
-    }
   }, [
-    isSavingToGallery,
-    params,
-    stageMeta.conceptTitle,
-    stageMeta.resolvedCategory,
-    stageMeta.styleName,
+    params.transparentBackground,
     stageMeta.supportsTransparency,
-    targetDims.aspectLabel,
     targetDims.height,
     targetDims.width,
   ]);
+
+  const renderThumbnailForGallery = useCallback(async (p: TechBgParams) => {
+    const res = await renderBackgroundToCanvas(p, {
+      previewMaxEdge: 960,
+    });
+    const isAlpha = p.transparentBackground && res.supportsTransparency;
+    const blob = await canvasToBlobAsync(res.canvas, isAlpha ? 'png' : 'jpeg', 92);
+    res.canvas.width = 0;
+    res.canvas.height = 0;
+    const url = URL.createObjectURL(blob);
+    return { res, url };
+  }, []);
+
+  const handleSaveCurrentToGallery = useCallback(
+    async (updateExistingId?: string | null) => {
+      if (isSavingToGallery) return;
+      setIsSavingToGallery(true);
+      setErrorMsg(null);
+      try {
+        let thumbCanvas: HTMLCanvasElement;
+        let width = targetDims.width;
+        let height = targetDims.height;
+        let aspectLabel = targetDims.aspectLabel;
+        let resolvedCategory = stageMeta.resolvedCategory;
+        let styleName = stageMeta.styleName;
+        let conceptTitle = stageMeta.conceptTitle;
+        let supportsTransparency = stageMeta.supportsTransparency;
+
+        if (stageCanvasRef.current && stageCanvasRef.current.width > 0) {
+          const src = stageCanvasRef.current;
+          const maxEdge = 960;
+          const factor = Math.min(1, maxEdge / Math.max(1, src.width, src.height));
+          const tw = Math.max(120, Math.round(src.width * factor));
+          const th = Math.max(120, Math.round(src.height * factor));
+          thumbCanvas = document.createElement('canvas');
+          thumbCanvas.width = tw;
+          thumbCanvas.height = th;
+          const tctx = thumbCanvas.getContext('2d');
+          if (tctx) {
+            tctx.drawImage(src, 0, 0, tw, th);
+          }
+        } else {
+          const res = await renderBackgroundToCanvas(params, {
+            previewMaxEdge: 960,
+          });
+          thumbCanvas = res.canvas;
+          width = res.width;
+          height = res.height;
+          aspectLabel = res.aspectLabel;
+          resolvedCategory = res.resolvedCategory;
+          styleName = res.styleName;
+          conceptTitle = res.conceptTitle;
+          supportsTransparency = res.supportsTransparency;
+        }
+
+        const isAlpha = params.transparentBackground && supportsTransparency;
+        const blob = await canvasToBlobAsync(thumbCanvas, isAlpha ? 'png' : 'jpeg', 92);
+        thumbCanvas.width = 0;
+        thumbCanvas.height = 0;
+        const url = URL.createObjectURL(blob);
+
+        if (!mountedRef.current) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+
+        if (updateExistingId) {
+          setGallery((prev) =>
+            prev.map((g) => {
+              if (g.id !== updateExistingId) return g;
+              if (g.previewUrl.startsWith('blob:')) URL.revokeObjectURL(g.previewUrl);
+              return {
+                ...g,
+                previewUrl: url,
+                params: cloneTechBgParams(params),
+                width,
+                height,
+                aspectLabel,
+                resolvedCategory,
+                styleName,
+                conceptTitle,
+                qualityReport: undefined,
+              };
+            })
+          );
+          setJustSavedLabel('Updated!');
+        } else {
+          const item: GeneratedBackground = {
+            id: generateGenerationId(),
+            createdAt: Date.now(),
+            previewUrl: url,
+            params: cloneTechBgParams(params),
+            width,
+            height,
+            aspectLabel,
+            favorite: false,
+            resolvedCategory,
+            styleName,
+            conceptTitle,
+          };
+          setGallery((prev) => [item, ...prev]);
+          setJustSavedLabel('Added!');
+        }
+
+        if (savedGalleryTimerRef.current) clearTimeout(savedGalleryTimerRef.current);
+        savedGalleryTimerRef.current = setTimeout(() => {
+          if (mountedRef.current) setJustSavedLabel(null);
+        }, 1600);
+      } catch (err: any) {
+        if (mountedRef.current) setErrorMsg(err?.message || 'Unable to save to gallery.');
+      } finally {
+        if (mountedRef.current) setIsSavingToGallery(false);
+      }
+    },
+    [
+      isSavingToGallery,
+      params,
+      stageMeta.conceptTitle,
+      stageMeta.resolvedCategory,
+      stageMeta.styleName,
+      stageMeta.supportsTransparency,
+      targetDims.aspectLabel,
+      targetDims.height,
+      targetDims.width,
+    ]
+  );
 
   // Queue-based Procedural Batch Generation
   const handleRunBatch = useCallback(
@@ -523,7 +712,7 @@ export default function BgStudio(_props: BgStudioProps) {
             if (controller.signal.aborted) break;
 
             const isAlpha = itemParams.transparentBackground && res.supportsTransparency;
-            const blob = await canvasToBlobAsync(res.canvas, isAlpha ? 'png' : 'jpeg', 86);
+            const blob = await canvasToBlobAsync(res.canvas, isAlpha ? 'png' : 'jpeg', 92);
             const url = URL.createObjectURL(blob);
 
             const item: GeneratedBackground = {
@@ -543,10 +732,6 @@ export default function BgStudio(_props: BgStudioProps) {
             setGallery((prev) => [item, ...prev]);
             generatedSoFar++;
 
-            if (generatedSoFar === qty) {
-              setParams(cloneTechBgParams(itemParams));
-            }
-
             await new Promise((r) => setTimeout(r, 15));
           }
         }
@@ -561,7 +746,7 @@ export default function BgStudio(_props: BgStudioProps) {
     [batchProgress?.active, params]
   );
 
-  // Full-resolution direct export (renders directly at target 4K/8K/Custom pixel size)
+  // Full-resolution direct export
   const exportSingleFullRes = useCallback(
     async (itemParams: TechBgParams, itemId?: string) => {
       if (exportProgress?.active) return;
@@ -590,6 +775,8 @@ export default function BgStudio(_props: BgStudioProps) {
           isAlpha && exportSettings.format === 'jpeg' ? 'png' : exportSettings.format;
 
         const blob = await canvasToBlobAsync(res.canvas, effectiveFormat, exportSettings.quality);
+        res.canvas.width = 0;
+        res.canvas.height = 0;
         const prefix = sanitizeFilenamePart(exportSettings.filenamePrefix || 'bg-studio') || 'bg-studio';
         const catSlug = sanitizeFilenamePart(res.resolvedCategory);
         const idTag = itemId ? `-${itemId.toLowerCase()}` : '';
@@ -649,6 +836,8 @@ export default function BgStudio(_props: BgStudioProps) {
           isAlpha && exportSettings.format === 'jpeg' ? 'png' : exportSettings.format;
 
         const blob = await canvasToBlobAsync(res.canvas, effectiveFormat, exportSettings.quality);
+        res.canvas.width = 0;
+        res.canvas.height = 0;
         const ext = effectiveFormat === 'jpeg' ? 'jpg' : effectiveFormat;
         const catSlug = sanitizeFilenamePart(res.resolvedCategory);
         const fname = `${String(i + 1).padStart(2, '0')}-${prefix}-${catSlug}-${item.width}x${item.height}-${item.params.seed.toLowerCase()}.${ext}`;
@@ -674,42 +863,52 @@ export default function BgStudio(_props: BgStudioProps) {
     }
   }, [exportProgress?.active, exportSettings, gallery, selectedIds]);
 
-  const handleRegenerateGalleryItem = useCallback(async (id: string) => {
-    const existing = galleryRef.current.find((g) => g.id === id);
-    if (!existing) return;
-    setErrorMsg(null);
+  const handleRegenerateGalleryItem = useCallback(
+    async (id: string) => {
+      const existing = galleryRef.current.find((g) => g.id === id);
+      if (!existing) return;
+      setErrorMsg(null);
 
-    try {
-      const nextParams: TechBgParams = {
-        ...existing.params,
-        seed: existing.params.seedLocked ? existing.params.seed : generateUniqueNonRepeatingSeed(existing.params),
-      };
+      try {
+        const nextParams: TechBgParams = cloneTechBgParams({
+          ...existing.params,
+          seed: existing.params.seedLocked
+            ? existing.params.seed
+            : generateUniqueNonRepeatingSeed(existing.params),
+        });
 
-      const res = await renderBackgroundToCanvas(nextParams, {
-        previewMaxEdge: 880,
-      });
-      const isAlpha = nextParams.transparentBackground && res.supportsTransparency;
-      const blob = await canvasToBlobAsync(res.canvas, isAlpha ? 'png' : 'jpeg', 86);
-      const nextUrl = URL.createObjectURL(blob);
+        const { res, url: nextUrl } = await renderThumbnailForGallery(nextParams);
 
-      setGallery((prev) =>
-        prev.map((item) => {
-          if (item.id !== id) return item;
-          if (item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
-          return {
-            ...item,
-            previewUrl: nextUrl,
-            params: cloneTechBgParams(nextParams),
-            resolvedCategory: res.resolvedCategory,
-            styleName: res.styleName,
-            conceptTitle: res.conceptTitle,
-            qualityReport: undefined,
-          };
-        })
-      );
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to regenerate background.');
-    }
+        setGallery((prev) =>
+          prev.map((item) => {
+            if (item.id !== id) return item;
+            if (item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
+            return {
+              ...item,
+              previewUrl: nextUrl,
+              params: cloneTechBgParams(nextParams),
+              resolvedCategory: res.resolvedCategory,
+              styleName: res.styleName,
+              conceptTitle: res.conceptTitle,
+              qualityReport: undefined,
+            };
+          })
+        );
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Unable to regenerate background.');
+      }
+    },
+    [renderThumbnailForGallery]
+  );
+
+  const handleLoadIntoEditor = useCallback((item: GeneratedBackground) => {
+    const snapshot = cloneTechBgParams(paramsRef.current);
+    setUndoStack((u) => [...u.slice(-(MAX_HISTORY - 1)), snapshot]);
+    setRedoStack([]);
+    setParams(cloneTechBgParams(item.params));
+    setEditingGalleryId(item.id);
+    setSelectedElementId(item.params.customElements?.[0]?.id || null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const handleRunItemQualityCheck = useCallback(async (item: GeneratedBackground) => {
@@ -734,18 +933,24 @@ export default function BgStudio(_props: BgStudioProps) {
     }
   }, []);
 
-  const handleDeleteGalleryItem = useCallback((id: string) => {
-    setGallery((prev) => {
-      const found = prev.find((g) => g.id === id);
-      if (found?.previewUrl.startsWith('blob:')) URL.revokeObjectURL(found.previewUrl);
-      return prev.filter((g) => g.id !== id);
-    });
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-  }, []);
+  const handleDeleteGalleryItem = useCallback(
+    (id: string) => {
+      setGallery((prev) => {
+        const found = prev.find((g) => g.id === id);
+        if (found?.previewUrl.startsWith('blob:')) URL.revokeObjectURL(found.previewUrl);
+        return prev.filter((g) => g.id !== id);
+      });
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      if (editingGalleryId === id) {
+        setEditingGalleryId(null);
+      }
+    },
+    [editingGalleryId]
+  );
 
   const handleClearGallery = useCallback(() => {
     for (const item of galleryRef.current) {
@@ -753,6 +958,7 @@ export default function BgStudio(_props: BgStudioProps) {
     }
     setGallery([]);
     setSelectedIds(new Set());
+    setEditingGalleryId(null);
   }, []);
 
   const handleToggleFavorite = useCallback((id: string) => {
@@ -785,72 +991,456 @@ export default function BgStudio(_props: BgStudioProps) {
     }
   }, [filteredGallery, selectedIds]);
 
-  const stageAspectStyle = useMemo(() => {
-    return { aspectRatio: `${targetDims.width / Math.max(1, targetDims.height)}` };
-  }, [targetDims.height, targetDims.width]);
+  const getElementNormBounds = useCallback(
+    (el: CustomOverlayElement) => {
+      const stageW = Math.max(1, targetDims.width);
+      const stageH = Math.max(1, targetDims.height);
+      const minDim = Math.min(stageW, stageH);
+      const aspect = clampNum(el.aspect || 1, 0.25, 3.5);
+      const wNorm = (el.size * aspect * minDim) / stageW;
+      const hNorm = (el.size * minDim) / stageH;
+      return { wNorm, hNorm };
+    },
+    [targetDims.height, targetDims.width]
+  );
+
+  const handleConvertMaskToElement = useCallback(
+    (maskId: string, type: CustomElementType = 'glass-panel') => {
+      const targetMask = (paramsRef.current.eraseMasks || []).find((m) => m.id === maskId);
+      if (!targetMask || targetMask.kind !== 'rect') return;
+      const rw = Math.max(0.05, targetMask.w || 0.25);
+      const rh = Math.max(0.05, targetMask.h || 0.25);
+      const cx = clampNum((targetMask.x || 0) + rw * 0.5, 0.05, 0.95);
+      const cy = clampNum((targetMask.y || 0) + rh * 0.5, 0.05, 0.95);
+      const stageW = Math.max(1, targetDims.width);
+      const stageH = Math.max(1, targetDims.height);
+      const minDim = Math.min(stageW, stageH);
+      const sizeNorm = clampNum((rh * stageH) / minDim, 0.06, 0.88);
+      const aspect = clampNum((rw * stageW) / Math.max(1, rh * stageH), 0.3, 3.0);
+
+      const id = `EL-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const newEl: CustomOverlayElement = {
+        id,
+        type,
+        label: type === 'glass-panel' ? 'Replaced Card' : 'Replaced Element',
+        x: Number(cx.toFixed(3)),
+        y: Number(cy.toFixed(3)),
+        size: Number(sizeNorm.toFixed(3)),
+        aspect: Number(aspect.toFixed(2)),
+        rotation: 0,
+        color: livePalette.accent,
+        opacity: 84,
+        blur: type === 'glass-panel' ? 16 : 0,
+        enabled: true,
+      };
+
+      applyParamsWithHistory(
+        (prev) => ({
+          ...prev,
+          eraseMasks: (prev.eraseMasks || []).filter((m) => m.id !== maskId),
+          customElements: [...(prev.customElements || []), newEl],
+        }),
+        true
+      );
+      setSelectedElementId(id);
+      setActiveTool('element');
+      setInspectorTab('layers');
+    },
+    [applyParamsWithHistory, livePalette.accent, targetDims.height, targetDims.width]
+  );
+
+  // Interactive Stage Pointer Handlers
+  const getNormalizedCanvasCoord = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = stageContainerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      return { x: 0.5, y: 0.5 };
+    }
+    return {
+      x: clampNum((e.clientX - rect.left) / rect.width, 0, 1),
+      y: clampNum((e.clientY - rect.top) / rect.height, 0, 1),
+    };
+  };
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const pt = getNormalizedCanvasCoord(e);
+
+    if (activeTool === 'focal') {
+      const snapshot = cloneTechBgParams(paramsRef.current);
+      setUndoStack((u) => [...u.slice(-(MAX_HISTORY - 1)), snapshot]);
+      setRedoStack([]);
+      setDragInteraction({
+        kind: 'focal',
+        startX: pt.x,
+        startY: pt.y,
+        currX: pt.x,
+        currY: pt.y,
+        startOffsetX: params.offsetX,
+        startOffsetY: params.offsetY,
+      });
+    } else if (activeTool === 'brush') {
+      setDragInteraction({
+        kind: 'brush',
+        startX: pt.x,
+        startY: pt.y,
+        currX: pt.x,
+        currY: pt.y,
+        points: [pt],
+      });
+    } else if (activeTool === 'box') {
+      setDragInteraction({
+        kind: 'box',
+        startX: pt.x,
+        startY: pt.y,
+        currX: pt.x,
+        currY: pt.y,
+      });
+    } else if (activeTool === 'element') {
+      const enabledEls = (params.customElements || []).filter((el) => el.enabled);
+      if (enabledEls.length === 0) return;
+
+      // Check corner resize handle of currently selected element first
+      const curSel = enabledEls.find((el) => el.id === selectedElementId) || enabledEls[0];
+      if (curSel) {
+        const { wNorm, hNorm } = getElementNormBounds(curSel);
+        const handleX = clampNum(curSel.x + wNorm * 0.5, 0.02, 0.98);
+        const handleY = clampNum(curSel.y + hNorm * 0.5, 0.02, 0.98);
+        if (Math.hypot(pt.x - handleX, pt.y - handleY) < 0.045) {
+          const snapshot = cloneTechBgParams(paramsRef.current);
+          setUndoStack((u) => [...u.slice(-(MAX_HISTORY - 1)), snapshot]);
+          setRedoStack([]);
+          setDragInteraction({
+            kind: 'element-resize',
+            startX: pt.x,
+            startY: pt.y,
+            currX: pt.x,
+            currY: pt.y,
+            startSize: curSel.size,
+            elementId: curSel.id,
+          });
+          return;
+        }
+      }
+
+      let hit: CustomOverlayElement | null = null;
+      let bestDist = Infinity;
+      for (const el of enabledEls) {
+        const d = Math.hypot(pt.x - el.x, pt.y - el.y);
+        if (d < bestDist) {
+          bestDist = d;
+          hit = el;
+        }
+      }
+      if (hit) {
+        setSelectedElementId(hit.id);
+        const snapshot = cloneTechBgParams(paramsRef.current);
+        setUndoStack((u) => [...u.slice(-(MAX_HISTORY - 1)), snapshot]);
+        setRedoStack([]);
+        setDragInteraction({
+          kind: 'element',
+          startX: pt.x,
+          startY: pt.y,
+          currX: pt.x,
+          currY: pt.y,
+          elementId: hit.id,
+        });
+      }
+    }
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragInteraction) return;
+    const pt = getNormalizedCanvasCoord(e);
+
+    if (dragInteraction.kind === 'focal') {
+      const dx = (pt.x - dragInteraction.startX) * 180;
+      const dy = (pt.y - dragInteraction.startY) * 180;
+      const nextOx = clampNum(Math.round((dragInteraction.startOffsetX ?? 0) + dx), -100, 100);
+      const nextOy = clampNum(Math.round((dragInteraction.startOffsetY ?? 0) + dy), -100, 100);
+      setDragInteraction((prev) => (prev ? { ...prev, currX: pt.x, currY: pt.y } : null));
+      setParams((prev) => ({ ...prev, offsetX: nextOx, offsetY: nextOy }));
+    } else if (dragInteraction.kind === 'brush') {
+      setDragInteraction((prev) => {
+        if (!prev) return null;
+        const pts = prev.points || [];
+        const last = pts[pts.length - 1];
+        if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) > 0.008) {
+          return { ...prev, currX: pt.x, currY: pt.y, points: [...pts, pt] };
+        }
+        return { ...prev, currX: pt.x, currY: pt.y };
+      });
+    } else if (dragInteraction.kind === 'box') {
+      setDragInteraction((prev) => (prev ? { ...prev, currX: pt.x, currY: pt.y } : null));
+    } else if (dragInteraction.kind === 'element' && dragInteraction.elementId) {
+      const targetId = dragInteraction.elementId;
+      setDragInteraction((prev) => (prev ? { ...prev, currX: pt.x, currY: pt.y } : null));
+      setParams((prev) => ({
+        ...prev,
+        customElements: (prev.customElements || []).map((el) =>
+          el.id === targetId
+            ? {
+                ...el,
+                x: Number(pt.x.toFixed(3)),
+                y: Number(pt.y.toFixed(3)),
+              }
+            : el
+        ),
+      }));
+    } else if (dragInteraction.kind === 'element-resize' && dragInteraction.elementId) {
+      const targetId = dragInteraction.elementId;
+      const baseSize = dragInteraction.startSize ?? 0.25;
+      const delta = ((pt.x - dragInteraction.startX) + (pt.y - dragInteraction.startY)) * 0.9;
+      const nextSize = clampNum(Number((baseSize + delta).toFixed(3)), 0.04, 0.9);
+      setDragInteraction((prev) => (prev ? { ...prev, currX: pt.x, currY: pt.y } : null));
+      setParams((prev) => ({
+        ...prev,
+        customElements: (prev.customElements || []).map((el) =>
+          el.id === targetId ? { ...el, size: nextSize } : el
+        ),
+      }));
+    }
+  };
+
+  const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragInteraction) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+
+    if (dragInteraction.kind === 'brush' && dragInteraction.points && dragInteraction.points.length > 0) {
+      const newMask: EraseMaskRegion = {
+        id: `MASK-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        kind: 'brush',
+        mode: maskMode,
+        patchColor: maskPatchColor,
+        patchOpacity: maskPatchOpacity,
+        points: dragInteraction.points,
+        radius: brushRadius,
+        feather: brushFeather,
+        enabled: true,
+      };
+      applyParamsWithHistory(
+        (prev) => ({
+          ...prev,
+          eraseMasks: [...(prev.eraseMasks || []), newMask],
+        }),
+        true
+      );
+      setInspectorTab('layers');
+    } else if (dragInteraction.kind === 'box') {
+      const x = Math.min(dragInteraction.startX, dragInteraction.currX);
+      const y = Math.min(dragInteraction.startY, dragInteraction.currY);
+      const w = Math.abs(dragInteraction.currX - dragInteraction.startX);
+      const h = Math.abs(dragInteraction.currY - dragInteraction.startY);
+      if (w > 0.015 && h > 0.015) {
+        const newMask: EraseMaskRegion = {
+          id: `BOX-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'rect',
+          mode: maskMode,
+          patchColor: maskPatchColor,
+          patchOpacity: maskPatchOpacity,
+          x,
+          y,
+          w,
+          h,
+          radius: brushRadius,
+          feather: brushFeather,
+          enabled: true,
+        };
+        applyParamsWithHistory(
+          (prev) => ({
+            ...prev,
+            eraseMasks: [...(prev.eraseMasks || []), newMask],
+          }),
+          true
+        );
+        setInspectorTab('layers');
+      }
+    }
+
+    setDragInteraction(null);
+  };
+
+  const stageAspectRatio = targetDims.width / Math.max(1, targetDims.height);
+  const stageAspectStyle = useMemo(
+    () => ({ aspectRatio: `${stageAspectRatio}` }),
+    [stageAspectRatio]
+  );
+
+  const stageCursorClass =
+    activeTool === 'focal'
+      ? 'cursor-move'
+      : activeTool === 'brush' || activeTool === 'box'
+        ? 'cursor-crosshair'
+        : 'cursor-grab active:cursor-grabbing';
 
   return (
     <div className="space-y-3 pb-6 sm:pb-10">
-      {/* Compact Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-200 pb-3">
+      {/* Compact Top Studio Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-200 pb-2.5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
           <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
             BG Studio
           </h2>
           <p className="text-xs text-slate-500 truncate">
-            Procedural generator for commercial 4K &amp; 8K backgrounds.
+            Commercial 4K &amp; 8K procedural generator with non-destructive studio editor.
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 shrink-0 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 pr-1.5 border-r border-slate-200">
+            <input
+              type="text"
+              value={params.seed}
+              onChange={(e) => updateParam('seed', e.target.value)}
+              aria-label="Seed"
+              title="Seed"
+              className="w-24 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-mono text-slate-800 focus:outline-none focus:border-indigo-500"
+            />
+            <button
+              type="button"
+              onClick={handleCopySeed}
+              title="Copy seed"
+              className="p-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-slate-600 cursor-pointer"
+            >
+              {copiedSeed ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => updateParam('seedLocked', !params.seedLocked)}
+              aria-pressed={params.seedLocked}
+              title={params.seedLocked ? 'Unlock seed' : 'Lock seed'}
+              className={cn(
+                'p-1.5 border rounded-lg transition-colors cursor-pointer',
+                params.seedLocked
+                  ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                  : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+              )}
+            >
+              {params.seedLocked ? (
+                <Lock className="w-3.5 h-3.5" />
+              ) : (
+                <Unlock className="w-3.5 h-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyParamsWithHistory(
+                  (prev) => ({
+                    ...prev,
+                    seed: generateUniqueNonRepeatingSeed(prev),
+                  }),
+                  true
+                )
+              }
+              title="Roll unique seed"
+              className="p-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-indigo-600 cursor-pointer"
+            >
+              <Dices className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1 pr-1 border-r border-slate-200">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              title="Undo (Ctrl+Z)"
+              className="p-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-slate-700 disabled:opacity-35 cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              title="Redo (Ctrl+Y)"
+              className="p-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-slate-700 disabled:opacity-35 cursor-pointer"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
           <button
+            type="button"
             onClick={handleRandomizeAll}
-            className="min-h-[40px] sm:min-h-0 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Shuffle className="w-3.5 h-3.5 text-slate-600" />
             Randomize
           </button>
+
           <button
+            type="button"
             onClick={handleRegenerateProcedural}
-            className="min-h-[40px] sm:min-h-0 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <RefreshCw className={cn('w-3.5 h-3.5', isRenderingStage && 'animate-spin')} />
             Regenerate
           </button>
-          <button
-            disabled={isSavingToGallery}
-            onClick={handleSaveCurrentToGallery}
-            className={cn(
-              'col-span-2 sm:col-span-1 min-h-[40px] sm:min-h-0 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60',
-              justSavedGallery
-                ? 'bg-emerald-600 text-white'
-                : 'bg-slate-900 hover:bg-slate-800 text-white'
-            )}
-          >
-            {justSavedGallery ? (
-              <Check className="w-3.5 h-3.5" />
-            ) : (
-              <Plus className="w-3.5 h-3.5" />
-            )}
-            {isSavingToGallery
-              ? 'Saving...'
-              : justSavedGallery
-                ? 'Added!'
-                : gallery.length > 0
-                  ? `Add to Gallery (${gallery.length})`
-                  : 'Add to Gallery'}
-          </button>
+
+          {editingGalleryId ? (
+            <>
+              <button
+                type="button"
+                disabled={isSavingToGallery}
+                onClick={() => handleSaveCurrentToGallery(editingGalleryId)}
+                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                <Check className="w-3.5 h-3.5" />
+                {justSavedLabel === 'Updated!' ? 'Updated!' : 'Update Item'}
+              </button>
+              <button
+                type="button"
+                disabled={isSavingToGallery}
+                onClick={() => handleSaveCurrentToGallery(null)}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Save Copy
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={isSavingToGallery}
+              onClick={() => handleSaveCurrentToGallery(null)}
+              className={cn(
+                'px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60',
+                justSavedLabel
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-900 hover:bg-slate-800 text-white'
+              )}
+            >
+              {justSavedLabel ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : (
+                <Plus className="w-3.5 h-3.5" />
+              )}
+              {isSavingToGallery
+                ? 'Saving...'
+                : justSavedLabel ||
+                  (gallery.length > 0 ? `Add to Gallery (${gallery.length})` : 'Add to Gallery')}
+            </button>
+          )}
         </div>
       </div>
 
       {/* Render Error Alert */}
       {errorMsg && (
-        <div className="flex items-center justify-between gap-3 px-4 py-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
           <span className="flex items-center gap-2 font-medium">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             {errorMsg}
           </span>
           <button
+            type="button"
             onClick={() => setErrorMsg(null)}
             className="text-rose-500 hover:text-rose-700 cursor-pointer"
           >
@@ -859,1088 +1449,820 @@ export default function BgStudio(_props: BgStudioProps) {
         </div>
       )}
 
-      {/* TOP STUDIO CONTROL DECK (Sleek Console + Live Parameters Above Stage) */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2.5">
-        {/* Row 1: Compact Core Dropdowns */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-          <div className="space-y-0.5">
-            <label className="text-[10px] font-semibold text-slate-500 block">Category</label>
-            <select
-              value={params.category}
-              onChange={(e) => updateParam('category', e.target.value as any)}
-              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
-            >
-              {CATEGORY_OPTIONS.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+      {/* Editing Gallery Item Banner */}
+      {editingGalleryId && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-indigo-50/90 border border-indigo-200 rounded-xl text-xs text-indigo-950">
+          <div className="flex items-center gap-2 font-medium">
+            <Pencil className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <span>
+              Editing gallery item <span className="font-mono font-bold">{editingGalleryId}</span> — changes preview live and apply on Update Item or Export.
+            </span>
           </div>
+          <button
+            type="button"
+            onClick={() => setEditingGalleryId(null)}
+            className="text-[11px] font-semibold text-indigo-700 hover:text-indigo-950 cursor-pointer whitespace-nowrap"
+          >
+            Exit Edit Mode
+          </button>
+        </div>
+      )}
 
-          <div className="space-y-0.5">
-            <label className="text-[10px] font-semibold text-slate-500 block">Pattern / Style</label>
-            <select
-              value={params.styleSelection}
-              onChange={(e) => updateParam('styleSelection', e.target.value)}
-              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
-            >
-              <option value="procedural-auto">Procedural Auto (Unique)</option>
-              {params.category.startsWith('Auto')
-                ? BG_TAXONOMY.map((cat) => (
-                    <optgroup key={cat.id} label={cat.name}>
-                      {cat.styles.map((st) => (
-                        <option key={st.id} value={st.id}>
-                          {st.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))
-                : (BG_TAXONOMY.find((c) => c.name === params.category)?.styles || []).map(
-                    (st) => (
-                      <option key={st.id} value={st.id}>
-                        {st.name}
-                      </option>
-                    )
-                  )}
-            </select>
-          </div>
-
-          <div className="space-y-0.5">
-            <label className="text-[10px] font-semibold text-slate-500 block">Color Direction</label>
-            <select
-              value={params.colorStyle}
-              onChange={(e) => updateParam('colorStyle', e.target.value as any)}
-              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
-            >
-              {COLOR_STYLES.map((cs) => (
-                <option key={cs} value={cs}>
-                  {cs}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-0.5">
-            <label className="text-[10px] font-semibold text-slate-500 block">Complexity</label>
-            <select
-              value={params.complexity}
-              onChange={(e) => updateParam('complexity', e.target.value as any)}
-              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
-            >
-              {COMPLEXITY_LEVELS.map((lvl) => (
-                <option key={lvl} value={lvl}>
-                  {lvl}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-0.5">
-            <label className="text-[10px] font-semibold text-slate-500 block">Aspect Ratio</label>
-            <select
-              value={params.aspectRatio}
-              onChange={(e) => updateParam('aspectRatio', e.target.value as any)}
-              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-mono font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
-            >
-              {ASPECT_RATIOS.map((ratio) => (
-                <option key={ratio} value={ratio}>
-                  {ratio}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-0.5">
-            <div className="flex items-center justify-between gap-1">
-              <label className="text-[10px] font-semibold text-slate-500">Resolution</label>
-              <span className="text-[10px] font-mono tabular-nums text-indigo-600 font-semibold">
-                {targetDims.width}×{targetDims.height}
+      {/* Progress Banners */}
+      {batchProgress?.active && (
+        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 flex-1 min-w-0">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
+              <span className="truncate">{batchProgress.label}</span>
+              <span className="font-mono tabular-nums ml-2 text-indigo-600">
+                {batchProgress.completed}/{batchProgress.total}
               </span>
             </div>
-            <select
-              value={params.resolutionPreset}
-              onChange={(e) => updateParam('resolutionPreset', e.target.value as ResolutionPreset)}
-              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
-            >
-              {(['4K', '8K', 'Custom'] as ResolutionPreset[]).map((preset) => (
-                <option key={preset} value={preset}>
-                  {preset}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-0.5 col-span-2 sm:col-span-1">
-            <div className="flex items-center justify-between gap-1">
-              <label className="text-[10px] font-semibold text-slate-500">Format</label>
-              <span className="text-[10px] font-mono text-slate-400">sRGB</span>
+            <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-indigo-600 transition-all duration-150"
+                style={{
+                  width: `${Math.max(4, Math.round((batchProgress.completed / Math.max(1, batchProgress.total)) * 100))}%`,
+                }}
+              />
             </div>
-            <select
-              value={exportSettings.format}
-              onChange={(e) =>
-                setExportSettings((s) => ({ ...s, format: e.target.value as ExportFormat }))
-              }
-              className="w-full min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-semibold uppercase text-slate-800 focus:outline-none focus:border-indigo-500"
-            >
-              <option value="png">PNG (Lossless)</option>
-              <option value="jpeg">JPEG</option>
-              <option value="webp">WebP</option>
-            </select>
           </div>
+          <button
+            type="button"
+            onClick={() => batchAbortRef.current?.abort()}
+            className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 rounded-lg text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            Cancel Batch
+          </button>
         </div>
+      )}
 
-        {/* Conditional Custom Dimension / Custom Palette Inline Row */}
-        {(params.aspectRatio === 'Custom' ||
-          params.resolutionPreset === 'Custom' ||
-          params.colorStyle === 'Custom Palette') && (
-          <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-100">
-            {params.aspectRatio === 'Custom' && (
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-semibold text-slate-500">Custom Ratio:</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={params.customRatioW}
-                  onChange={(e) =>
-                    updateParam('customRatioW', Math.max(1, Number(e.target.value) || 1))
-                  }
-                  className="w-16 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tabular-nums"
-                  title="Ratio width"
-                />
-                <span className="text-xs text-slate-400">:</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={params.customRatioH}
-                  onChange={(e) =>
-                    updateParam('customRatioH', Math.max(1, Number(e.target.value) || 1))
-                  }
-                  className="w-16 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tabular-nums"
-                  title="Ratio height"
-                />
-              </div>
-            )}
+      {exportProgress?.active && (
+        <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 flex-1 min-w-0">
+            <div className="flex items-center justify-between text-xs font-semibold text-indigo-950">
+              <span className="truncate">{exportProgress.label}</span>
+              <span className="font-mono tabular-nums ml-2">
+                {exportProgress.completed}/{exportProgress.total}
+              </span>
+            </div>
+            <div className="w-full h-1.5 bg-indigo-200/60 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-indigo-600 transition-all duration-150"
+                style={{
+                  width: `${Math.max(8, Math.round((exportProgress.completed / Math.max(1, exportProgress.total)) * 100))}%`,
+                }}
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => exportAbortRef.current?.abort()}
+            className="px-3 py-1.5 bg-white border border-indigo-200 text-indigo-700 rounded-lg text-xs font-semibold hover:bg-indigo-100 cursor-pointer shrink-0"
+          >
+            Cancel Export
+          </button>
+        </div>
+      )}
 
-            {params.resolutionPreset === 'Custom' && (
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-semibold text-slate-500">Pixels:</span>
-                <input
-                  type="number"
-                  min={320}
-                  max={12000}
-                  value={params.customWidth}
-                  onChange={(e) =>
-                    updateParam('customWidth', clampNum(Number(e.target.value) || 3840, 320, 12000))
-                  }
-                  className="w-20 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tabular-nums"
-                  title="Width (px)"
-                />
-                <span className="text-xs text-slate-400">×</span>
-                <input
-                  type="number"
-                  min={320}
-                  max={12000}
-                  value={params.customHeight}
-                  onChange={(e) =>
-                    updateParam('customHeight', clampNum(Number(e.target.value) || 2160, 320, 12000))
-                  }
-                  className="w-20 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono tabular-nums"
-                  title="Height (px)"
-                />
-              </div>
-            )}
+      {/* MAIN SPLIT WORKBENCH: Large Interactive Preview Stage (Left) + Docked Side Editing Tools (Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_390px] xl:grid-cols-[minmax(0,1fr)_420px] gap-4 items-start">
+        {/* LEFT: Dominant Interactive Preview Stage */}
+        <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden min-w-0">
+          {/* Interactive Canvas Tool Bar */}
+          <div className="px-3 py-2 border-b border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { id: 'focal', label: 'Move Focal', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
+                  {
+                    id: 'brush',
+                    label: maskMode === 'erase' ? 'Erase Brush' : 'Patch Brush',
+                    icon: <Eraser className="w-3.5 h-3.5" />,
+                  },
+                  {
+                    id: 'box',
+                    label: maskMode === 'erase' ? 'Box Remove' : 'Box Patch',
+                    icon: <SquareDashedMousePointer className="w-3.5 h-3.5" />,
+                  },
+                  { id: 'element', label: 'Move / Resize', icon: <Move className="w-3.5 h-3.5" /> },
+                ] as const
+              ).map((tool) => {
+                const active = activeTool === tool.id;
+                const isMaskTool = tool.id === 'brush' || tool.id === 'box';
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTool(tool.id);
+                      if (isMaskTool || tool.id === 'element') {
+                        setInspectorTab('layers');
+                      }
+                    }}
+                    className={cn(
+                      'px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
+                      active
+                        ? isMaskTool && maskMode === 'erase'
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-indigo-600 text-white'
+                        : 'bg-white hover:bg-slate-100 border border-slate-200 text-slate-700'
+                    )}
+                  >
+                    {tool.icon}
+                    <span>{tool.label}</span>
+                  </button>
+                );
+              })}
 
-            {params.colorStyle === 'Custom Palette' && (
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-[11px] font-semibold text-slate-500">Palette:</span>
-                {(['primary', 'secondary', 'accent', 'highlight'] as const).map((slot) => (
-                  <label key={slot} className="flex items-center gap-1.5 cursor-pointer">
-                    <span className="text-[11px] font-medium text-slate-600 capitalize">
-                      {slot}
-                    </span>
+              {(activeTool === 'brush' || activeTool === 'box') && (
+                <div className="flex flex-wrap items-center gap-2 ml-1 pl-2 border-l border-slate-200">
+                  <select
+                    value={maskMode}
+                    onChange={(e) => setMaskMode(e.target.value as MaskActionMode)}
+                    aria-label="Mask tool action"
+                    className="px-2 py-1 bg-white border border-slate-200 rounded-md text-[10px] font-semibold text-slate-800 focus:outline-none"
+                  >
+                    <option value="erase">Mode: Erase Base</option>
+                    <option value="patch-color">Mode: Color Replace</option>
+                    <option value="patch-blur">Mode: Blur Patch</option>
+                  </select>
+                  {maskMode === 'patch-color' && (
                     <input
                       type="color"
-                      value={params.customPalette[slot]}
-                      onChange={(e) =>
-                        updateParam('customPalette', {
-                          ...params.customPalette,
-                          [slot]: e.target.value,
-                        })
-                      }
-                      className="w-7 h-6 rounded-md border border-slate-200 cursor-pointer"
+                      value={maskPatchColor}
+                      onChange={(e) => setMaskPatchColor(e.target.value)}
+                      title="Patch fill color"
+                      className="w-5 h-5 rounded border border-slate-300 cursor-pointer bg-transparent p-0"
+                    />
+                  )}
+                  {activeTool === 'brush' && (
+                    <label className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                      <span>Size</span>
+                      <input
+                        type="range"
+                        min={1}
+                        max={18}
+                        value={Math.round(brushRadius * 100)}
+                        onChange={(e) => setBrushRadius(Number(e.target.value) / 100)}
+                        className="w-14 h-1.5 accent-indigo-600 cursor-pointer"
+                      />
+                      <span className="font-mono tabular-nums w-6">
+                        {Math.round(brushRadius * 100)}%
+                      </span>
+                    </label>
+                  )}
+                  <label className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                    <span>Feather</span>
+                    <input
+                      type="range"
+                      min={5}
+                      max={100}
+                      value={brushFeather}
+                      onChange={(e) => setBrushFeather(Number(e.target.value))}
+                      className="w-14 h-1.5 accent-indigo-600 cursor-pointer"
                     />
                   </label>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Row 2: Alpha/Base Toggles, Seed Box & Batch/Export Dropdown */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 shrink-0">
-
-            <label
-              className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer whitespace-nowrap"
-              title={
-                stageMeta.supportsTransparency
-                  ? 'Active method supports clean PNG/WebP alpha transparency.'
-                  : 'Active opaque mesh/surface fills frame; switch structure for alpha overlay.'
-              }
-            >
-              <input
-                type="checkbox"
-                checked={params.transparentBackground}
-                onChange={(e) => updateParam('transparentBackground', e.target.checked)}
-                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-              />
-              Transparent BG
-            </label>
-
-            <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={params.useCustomBaseColor}
-                  onChange={(e) => updateParam('useCustomBaseColor', e.target.checked)}
-                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                />
-                Base Color
-              </label>
-              <input
-                type="color"
-                value={params.baseColor}
-                disabled={!params.useCustomBaseColor && params.colorStyle !== 'Custom Palette'}
-                onChange={(e) => updateParam('baseColor', e.target.value)}
-                className="w-6 h-5 rounded border border-slate-200 cursor-pointer disabled:opacity-40"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto sm:shrink-0 justify-between sm:justify-start">
-            <div className="flex items-center gap-1 min-w-0">
-              <input
-                type="text"
-                value={params.seed}
-                onChange={(e) => updateParam('seed', e.target.value)}
-                placeholder="BG-749102-K9"
-                aria-label="Seed"
-                className="w-28 sm:w-28 min-h-[38px] sm:min-h-0 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-mono text-slate-800 focus:outline-none focus:border-indigo-500"
-              />
-              <button
-                type="button"
-                onClick={handleCopySeed}
-                title="Copy seed"
-                className="min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 p-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-600 cursor-pointer flex items-center justify-center"
-              >
-                {copiedSeed ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => updateParam('seedLocked', !params.seedLocked)}
-                aria-pressed={params.seedLocked}
-                title={params.seedLocked ? 'Unlock seed' : 'Lock seed across generations'}
-                className={cn(
-                  'min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 p-1.5 border rounded-lg transition-colors cursor-pointer flex items-center justify-center',
-                  params.seedLocked
-                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
-                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
-                )}
-              >
-                {params.seedLocked ? (
-                  <Lock className="w-3.5 h-3.5" />
-                ) : (
-                  <Unlock className="w-3.5 h-3.5" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => updateParam('seed', generateRandomSeed())}
-                title="Roll new seed"
-                className="min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 p-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-600 cursor-pointer flex items-center justify-center"
-              >
-                <Dices className="w-3.5 h-3.5 text-indigo-600" />
-              </button>
-            </div>
-
-            {/* Batch & Export Settings Dropdown */}
-            <div className="relative" ref={batchMenuRef}>
-              <button
-                type="button"
-                onClick={() => setShowBatchMenu((v) => !v)}
-                className={cn(
-                  'min-h-[38px] sm:min-h-0 px-3 py-1.5 border rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
-                  showBatchMenu
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-                )}
-              >
-                <Package className="w-3.5 h-3.5" />
-                Batch &amp; Export
-                <ChevronDown
-                  className={cn(
-                    'w-3.5 h-3.5 transition-transform duration-150',
-                    showBatchMenu && 'rotate-180'
-                  )}
-                />
-              </button>
-
-              {showBatchMenu && (
-                <div className="max-sm:fixed max-sm:left-3 max-sm:right-3 max-sm:bottom-20 sm:bottom-auto sm:absolute sm:right-0 sm:mt-2 sm:w-80 bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 space-y-3.5 z-40">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Batch Generation
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowBatchMenu(false)}
-                      className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-                    >
-                      <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {[5, 10, 20, 50].map((qty) => (
-                      <button
-                        key={qty}
-                        type="button"
-                        disabled={Boolean(batchProgress?.active)}
-                        onClick={() => {
-                          setShowBatchMenu(false);
-                          handleRunBatch(qty);
-                        }}
-                        className="min-h-[38px] sm:min-h-0 py-1.5 rounded-lg bg-slate-50 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 text-xs font-semibold font-mono tabular-nums text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        +{qty}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={1}
-                      max={200}
-                      value={customBatchQty}
-                      onChange={(e) =>
-                        setCustomBatchQty(clampNum(Number(e.target.value) || 1, 1, 200))
-                      }
-                      className="w-20 min-h-[38px] sm:min-h-0 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      disabled={Boolean(batchProgress?.active)}
-                      onClick={() => {
-                        setShowBatchMenu(false);
-                        handleRunBatch(customBatchQty);
-                      }}
-                      className="flex-1 min-h-[38px] sm:min-h-0 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                    >
-                      Generate Batch ({customBatchQty})
-                    </button>
-                  </div>
-
-                  <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                      Export Options
-                    </span>
-
-                    {exportSettings.format !== 'png' && (
-                      <SliderControl
-                        label={`${exportSettings.format.toUpperCase()} Quality`}
-                        value={exportSettings.quality}
-                        min={60}
-                        max={100}
-                        unit="%"
-                        onChange={(v) => setExportSettings((s) => ({ ...s, quality: v }))}
-                      />
-                    )}
-
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-medium text-slate-600 block">
-                        Filename Prefix
-                      </label>
-                      <input
-                        type="text"
-                        value={exportSettings.filenamePrefix}
-                        onChange={(e) =>
-                          setExportSettings((s) => ({ ...s, filenamePrefix: e.target.value }))
-                        }
-                        placeholder="Custom filename prefix"
-                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                  </div>
                 </div>
               )}
             </div>
-          </div>
-        </div>
 
-        {/* Row 3: Live Visual Parameters (16 real-time controls + Live 5-Color Swatch Strip) */}
-        <div className="pt-2 border-t border-slate-100 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setShowSlidersBar((v) => !v)}
-              className="text-[10px] font-bold uppercase tracking-wider text-slate-600 hover:text-slate-900 flex items-center gap-1.5 cursor-pointer"
-            >
-              <Sliders className="w-3 h-3 text-indigo-600" />
-              Live Parameters &amp; Palette (16 Controls)
-              <ChevronDown
-                className={cn(
-                  'w-3 h-3 text-slate-400 transition-transform duration-150',
-                  showSlidersBar && 'rotate-180'
-                )}
-              />
-            </button>
-
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={handleResetDefaults}
-                title="Reset all 16 parameters, custom palette, and seed to defaults"
-                className="px-2 py-0.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md text-[10px] font-semibold text-slate-600 hover:text-slate-900 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                onClick={() => updateParam('flipX', !params.flipX)}
+                aria-pressed={Boolean(params.flipX)}
+                title="Flip horizontally"
+                className={cn(
+                  'p-1.5 border rounded-lg cursor-pointer transition-colors',
+                  params.flipX
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                    : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                )}
               >
-                <RotateCcw className="w-2.5 h-2.5" />
-                Reset Defaults
+                <FlipHorizontal className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateParam('flipY', !params.flipY)}
+                aria-pressed={Boolean(params.flipY)}
+                title="Flip vertically"
+                className={cn(
+                  'p-1.5 border rounded-lg cursor-pointer transition-colors',
+                  params.flipY
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                    : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                )}
+              >
+                <FlipVertical className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowGridGuides((v) => !v)}
+                aria-pressed={showGridGuides}
+                title="Toggle Rule-of-Thirds & Safe Margin Guides"
+                className={cn(
+                  'p-1.5 border rounded-lg cursor-pointer transition-colors',
+                  showGridGuides
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                    : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                )}
+              >
+                <Grid3X3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRunStageQualityCheck}
+                className="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                Quality
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!stagePreviewUrl) return;
+                  setLightboxItem({
+                    previewUrl: stagePreviewUrl,
+                    params: cloneTechBgParams(params),
+                    width: targetDims.width,
+                    height: targetDims.height,
+                    aspectLabel: targetDims.aspectLabel,
+                    resolvedCategory: stageMeta.resolvedCategory,
+                    styleName: stageMeta.styleName,
+                    conceptTitle: stageMeta.conceptTitle,
+                    id: 'STAGE',
+                    qualityReport: stageQualityReport || undefined,
+                  });
+                }}
+                className="p-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-700 cursor-pointer"
+                title="Fullscreen preview"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(exportProgress?.active)}
+                onClick={() => exportSingleFullRes(params)}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export{' '}
+                {params.resolutionPreset === 'Custom'
+                  ? `${targetDims.width}px`
+                  : params.resolutionPreset}
               </button>
             </div>
           </div>
 
-          {showSlidersBar && (
-            <div className="space-y-3 sm:space-y-2.5">
-              {/* Row A: Geometry & Spatial Composition */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-x-3.5 gap-y-3 sm:gap-y-2">
-                <SliderControl
-                  label="Density"
-                  value={params.density}
-                  min={10}
-                  max={100}
-                  unit="%"
-                  onChange={(v) => updateParam('density', v)}
+          {/* Large Interactive Stage Viewport */}
+          <div
+            className="p-3 sm:p-4 bg-slate-100/90 flex items-center justify-center min-h-[340px] sm:min-h-[460px]"
+            style={
+              params.transparentBackground && stageMeta.supportsTransparency
+                ? {
+                    backgroundImage:
+                      'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
+                    backgroundSize: '20px 20px',
+                    backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
+                  }
+                : undefined
+            }
+          >
+            <div
+              ref={stageContainerRef}
+              onPointerDown={handleStagePointerDown}
+              onPointerMove={handleStagePointerMove}
+              onPointerUp={handleStagePointerUp}
+              style={{
+                ...stageAspectStyle,
+                width: `min(100%, calc(min(680px, 68vh) * ${stageAspectRatio.toFixed(4)}))`,
+              }}
+              className={cn(
+                'relative max-w-full rounded-xl overflow-hidden border border-slate-300/80 shadow-md flex items-center justify-center touch-none select-none',
+                stageCursorClass
+              )}
+            >
+              {stagePreviewUrl ? (
+                <img
+                  src={stagePreviewUrl}
+                  alt={stageMeta.conceptTitle}
+                  draggable={false}
+                  className="w-full h-full object-contain block pointer-events-none select-none"
                 />
-                <SliderControl
-                  label="Scale"
-                  value={params.scale}
-                  min={40}
-                  max={200}
-                  unit="%"
-                  onChange={(v) => updateParam('scale', v)}
-                />
-                <SliderControl
-                  label="Rotation"
-                  value={params.rotation}
-                  min={0}
-                  max={360}
-                  unit="°"
-                  onChange={(v) => updateParam('rotation', v)}
-                />
-                <SliderControl
-                  label="Offset X"
-                  value={params.offsetX}
-                  min={-100}
-                  max={100}
-                  unit="%"
-                  onChange={(v) => updateParam('offsetX', v)}
-                />
-                <SliderControl
-                  label="Offset Y"
-                  value={params.offsetY}
-                  min={-100}
-                  max={100}
-                  unit="%"
-                  onChange={(v) => updateParam('offsetY', v)}
-                />
-                <SliderControl
-                  label="Warp / Flow"
-                  value={params.warp}
-                  min={0}
-                  max={100}
-                  unit="%"
-                  onChange={(v) => updateParam('warp', v)}
-                />
-                <SliderControl
-                  label="Line Weight"
-                  value={params.lineWeight}
-                  min={40}
-                  max={220}
-                  unit="%"
-                  onChange={(v) => updateParam('lineWeight', v)}
-                />
-                <div className="space-y-0.5 min-w-0">
-                  <label className="text-[11px] font-medium text-slate-600 block truncate">
-                    Symmetry
-                  </label>
-                  <select
-                    value={params.symmetry}
-                    onChange={(e) => updateParam('symmetry', e.target.value as SymmetryMode)}
-                    className="w-full min-h-[34px] sm:min-h-0 px-1.5 py-1 sm:py-0.5 bg-slate-50 border border-slate-200 rounded-md text-[11px] font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
-                  >
-                    <option value="none">None</option>
-                    <option value="mirror-x">Mirror X</option>
-                    <option value="mirror-y">Mirror Y</option>
-                    <option value="kaleido-4">Kaleido 4</option>
-                  </select>
-                </div>
-              </div>
+              ) : (
+                <div className="w-full h-full min-h-[320px] bg-slate-900 animate-pulse" />
+              )}
 
-              {/* Row B: Lighting, Tone & Surface Optics */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-x-3.5 gap-y-3 sm:gap-y-2">
-                <SliderControl
-                  label="Lighting"
-                  value={params.glowIntensity}
-                  min={0}
-                  max={100}
-                  unit="%"
-                  onChange={(v) => updateParam('glowIntensity', v)}
-                />
-                <SliderControl
-                  label="Depth"
-                  value={params.depth}
-                  min={0}
-                  max={100}
-                  unit="%"
-                  onChange={(v) => updateParam('depth', v)}
-                />
-                <SliderControl
-                  label="Saturation"
-                  value={params.saturation}
-                  min={0}
-                  max={200}
-                  unit="%"
-                  onChange={(v) => updateParam('saturation', v)}
-                />
-                <SliderControl
-                  label="Hue Shift"
-                  value={params.hueShift}
-                  min={-180}
-                  max={180}
-                  unit="°"
-                  onChange={(v) => updateParam('hueShift', v)}
-                />
-                <SliderControl
-                  label="Contrast"
-                  value={params.contrast}
-                  min={50}
-                  max={160}
-                  unit="%"
-                  onChange={(v) => updateParam('contrast', v)}
-                />
-                <SliderControl
-                  label="Brightness"
-                  value={params.brightness}
-                  min={60}
-                  max={140}
-                  unit="%"
-                  onChange={(v) => updateParam('brightness', v)}
-                />
-                <SliderControl
-                  label="Film Grain"
-                  value={params.grain}
-                  min={0}
-                  max={100}
-                  unit="%"
-                  onChange={(v) => updateParam('grain', v)}
-                />
-                <SliderControl
-                  label="Vignette"
-                  value={params.vignette}
-                  min={0}
-                  max={100}
-                  unit="%"
-                  onChange={(v) => updateParam('vignette', v)}
-                />
-              </div>
-
-              {/* Row C: Live 5-Color Swatch Customizer */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    Active Colors:
-                  </span>
-                  {(
-                    [
-                      ['base', 'Base'],
-                      ['primary', 'Primary'],
-                      ['secondary', 'Secondary'],
-                      ['accent', 'Accent'],
-                      ['highlight', 'Highlight'],
-                    ] as const
-                  ).map(([slot, label]) => (
-                    <label
-                      key={slot}
-                      className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer"
-                    >
-                      <input
-                        type="color"
-                        value={livePalette[slot]}
-                        onChange={(e) => handleSwatchChange(slot, e.target.value)}
-                        className="w-5 h-5 rounded border border-slate-300 cursor-pointer bg-transparent p-0"
-                        title={`Customize ${label} color`}
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
-
-                {(params.colorStyle === 'Custom Palette' || params.useCustomBaseColor) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setParams((prev) => ({
-                        ...prev,
-                        colorStyle: 'Random / Procedural',
-                        useCustomBaseColor: false,
-                      }))
-                    }
-                    className="text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
-                  >
-                    Restore Auto Colors
-                  </button>
+              {/* Interactive SVG Overlay: Grid Guides, Brush Stroke Preview, Box Selection, Element Bounds + Resize Handles */}
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="absolute inset-0 w-full h-full pointer-events-none"
+              >
+                {showGridGuides && (
+                  <g stroke="rgba(255,255,255,0.45)" strokeWidth="0.25">
+                    <line x1="33.33" y1="0" x2="33.33" y2="100" />
+                    <line x1="66.67" y1="0" x2="66.67" y2="100" />
+                    <line x1="0" y1="33.33" x2="100" y2="33.33" />
+                    <line x1="0" y1="66.67" x2="100" y2="66.67" />
+                    <rect
+                      x="6"
+                      y="6"
+                      width="88"
+                      height="88"
+                      fill="none"
+                      strokeDasharray="1.5 1.5"
+                      stroke="rgba(255,255,255,0.35)"
+                    />
+                  </g>
                 )}
+
+                {/* Focal Crosshair when dragging */}
+                {dragInteraction?.kind === 'focal' && (
+                  <g stroke="rgba(99,102,241,0.9)" strokeWidth="0.4">
+                    <line
+                      x1={dragInteraction.currX * 100 - 3}
+                      y1={dragInteraction.currY * 100}
+                      x2={dragInteraction.currX * 100 + 3}
+                      y2={dragInteraction.currY * 100}
+                    />
+                    <line
+                      x1={dragInteraction.currX * 100}
+                      y1={dragInteraction.currY * 100 - 3}
+                      x2={dragInteraction.currX * 100}
+                      y2={dragInteraction.currY * 100 + 3}
+                    />
+                  </g>
+                )}
+
+                {/* Live Brush Stroke Preview */}
+                {dragInteraction?.kind === 'brush' &&
+                  dragInteraction.points &&
+                  dragInteraction.points.length > 0 && (
+                    <polyline
+                      fill="none"
+                      stroke={maskMode === 'erase' ? 'rgba(244,63,94,0.68)' : 'rgba(79,70,229,0.68)'}
+                      strokeWidth={Math.max(2, brushRadius * 200)}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      points={dragInteraction.points
+                        .map((p) => `${(p.x * 100).toFixed(2)},${(p.y * 100).toFixed(2)}`)
+                        .join(' ')}
+                    />
+                  )}
+
+                {/* Live Box Marquee */}
+                {dragInteraction?.kind === 'box' && (
+                  <rect
+                    x={Math.min(dragInteraction.startX, dragInteraction.currX) * 100}
+                    y={Math.min(dragInteraction.startY, dragInteraction.currY) * 100}
+                    width={Math.abs(dragInteraction.currX - dragInteraction.startX) * 100}
+                    height={Math.abs(dragInteraction.currY - dragInteraction.startY) * 100}
+                    fill={maskMode === 'erase' ? 'rgba(244,63,94,0.18)' : 'rgba(79,70,229,0.18)'}
+                    stroke={maskMode === 'erase' ? 'rgba(244,63,94,0.95)' : 'rgba(79,70,229,0.95)'}
+                    strokeWidth="0.45"
+                    strokeDasharray="1.5 1.2"
+                  />
+                )}
+
+                {/* Custom Element Selection Bounds + Corner Resize Handle */}
+                {activeTool === 'element' &&
+                  (params.customElements || [])
+                    .filter((el) => el.enabled)
+                    .map((el) => {
+                      const isSelected = el.id === selectedElementId;
+                      const { wNorm, hNorm } = getElementNormBounds(el);
+                      const bx = clampNum(el.x - wNorm * 0.5, 0, 1) * 100;
+                      const by = clampNum(el.y - hNorm * 0.5, 0, 1) * 100;
+                      const bw = Math.min(100 - bx, wNorm * 100);
+                      const bh = Math.min(100 - by, hNorm * 100);
+                      const hx = clampNum(el.x + wNorm * 0.5, 0.02, 0.98) * 100;
+                      const hy = clampNum(el.y + hNorm * 0.5, 0.02, 0.98) * 100;
+                      return (
+                        <g key={el.id}>
+                          {isSelected && (
+                            <>
+                              <rect
+                                x={bx}
+                                y={by}
+                                width={Math.max(2, bw)}
+                                height={Math.max(2, bh)}
+                                fill="none"
+                                stroke="rgba(79,70,229,0.9)"
+                                strokeWidth="0.45"
+                                strokeDasharray="1.4 1"
+                              />
+                              <circle
+                                cx={hx}
+                                cy={hy}
+                                r={2.2}
+                                fill="rgba(255,255,255,0.98)"
+                                stroke="rgba(79,70,229,0.95)"
+                                strokeWidth="0.6"
+                              />
+                            </>
+                          )}
+                          <circle
+                            cx={el.x * 100}
+                            cy={el.y * 100}
+                            r={isSelected ? 2.1 : 1.5}
+                            fill={isSelected ? 'rgba(79,70,229,0.9)' : 'rgba(255,255,255,0.75)'}
+                            stroke="rgba(255,255,255,0.95)"
+                            strokeWidth="0.45"
+                          />
+                        </g>
+                      );
+                    })}
+              </svg>
+            </div>
+          </div>
+
+          {/* Clean Unboxed Stage Metadata Bar */}
+          <div className="px-3.5 py-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 bg-white">
+            <button
+              type="button"
+              onClick={() => setInspectorTab('export')}
+              title="Open Generator & Batch setup in Inspector"
+              className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-left hover:text-indigo-700 transition-colors cursor-pointer"
+            >
+              <span className="font-bold text-slate-900">{stageMeta.resolvedCategory}</span>
+              <span className="text-slate-300">·</span>
+              <span className="font-medium text-slate-700">{stageMeta.styleName}</span>
+              <span className="text-slate-300">·</span>
+              <span className="font-medium text-indigo-700">{stageMeta.conceptTitle}</span>
+              <span className="text-slate-300">·</span>
+              <span className="font-mono tabular-nums text-slate-500">
+                {targetDims.width} × {targetDims.height} px ({targetDims.aspectLabel})
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className="font-mono text-slate-500">{params.seed}</span>
+            </button>
+            <span className="text-[11px] text-slate-400 shrink-0">
+              {activeTool === 'focal'
+                ? 'Tip: Drag canvas to shift focal point'
+                : activeTool === 'brush'
+                  ? maskMode === 'erase'
+                    ? 'Tip: Paint canvas to erase unwanted elements'
+                    : 'Tip: Paint canvas to patch or blur region'
+                  : activeTool === 'box'
+                    ? maskMode === 'erase'
+                      ? 'Tip: Drag box to clear or convert to element'
+                      : 'Tip: Drag box to patch or blur region'
+                    : 'Tip: Drag center to move · Drag corner dot to resize'}
+            </span>
+          </div>
+
+          {/* Expandable Stock Quality Check Drawer */}
+          {showQualityDrawer && stageQualityReport && (
+            <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                  <span className="text-xs font-bold text-slate-900">
+                    Technical Stock Quality Guidance — {stageQualityReport.overallTier}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowQualityDrawer(false)}
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                {stageQualityReport.checks.map((c) => (
+                  <div
+                    key={c.id}
+                    className="bg-white border border-slate-200 rounded-xl p-3 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-800">{c.label}</span>
+                      {c.status === 'pass' ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : c.status === 'review' ? (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                      )}
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-indigo-600 font-semibold">
+                      {c.value}
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-snug">{c.guidance}</p>
+                  </div>
+                ))}
+              </div>
+
+              <p className="text-[11px] text-slate-500 italic">{stageQualityReport.disclaimer}</p>
+            </div>
+          )}
+        </section>
+
+        {/* RIGHT: Docked Side Editing Tools Inspector */}
+        <BgStudioInspector
+          activeTab={inspectorTab}
+          onTabChange={setInspectorTab}
+          params={params}
+          updateParam={updateParam}
+          commitParamsMutation={(updater) => applyParamsWithHistory(updater, true)}
+          livePalette={livePalette}
+          onSwatchChange={handleSwatchChange}
+          onResetDefaults={handleResetDefaults}
+          activeTool={activeTool}
+          onToolChange={setActiveTool}
+          brushRadius={brushRadius}
+          onBrushRadiusChange={setBrushRadius}
+          brushFeather={brushFeather}
+          onBrushFeatherChange={setBrushFeather}
+          maskMode={maskMode}
+          onMaskModeChange={setMaskMode}
+          maskPatchColor={maskPatchColor}
+          onMaskPatchColorChange={setMaskPatchColor}
+          maskPatchOpacity={maskPatchOpacity}
+          onMaskPatchOpacityChange={setMaskPatchOpacity}
+          onConvertMaskToElement={handleConvertMaskToElement}
+          selectedElementId={selectedElementId}
+          onSelectElementId={setSelectedElementId}
+          supportsTransparency={stageMeta.supportsTransparency}
+          targetDims={targetDims}
+          exportSettings={exportSettings}
+          onExportSettingsChange={setExportSettings}
+          customBatchQty={customBatchQty}
+          onCustomBatchQtyChange={setCustomBatchQty}
+          batchActive={Boolean(batchProgress?.active)}
+          onRunBatch={handleRunBatch}
+          exportActive={Boolean(exportProgress?.active)}
+          onExportFullRes={() => exportSingleFullRes(params)}
+        />
+      </div>
+
+      {/* GENERATED GALLERY */}
+      <section
+        ref={gallerySectionRef}
+        className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-3">
+            <h3 className="text-sm font-bold text-slate-900">
+              Generated Gallery ({gallery.length})
+            </h3>
+            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setGalleryFilter('all')}
+                className={cn(
+                  'px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer',
+                  galleryFilter === 'all'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                )}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setGalleryFilter('favorites')}
+                className={cn(
+                  'px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer',
+                  galleryFilter === 'favorites'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                )}
+              >
+                Favorites ({gallery.filter((g) => g.favorite).length})
+              </button>
+            </div>
+          </div>
+
+          {gallery.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSelectAllFiltered}
+                className="px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer"
+              >
+                {filteredGallery.length > 0 &&
+                filteredGallery.every((g) => selectedIds.has(g.id)) ? (
+                  <span className="w-3.5 h-3.5 rounded-[4px] bg-indigo-600 border border-indigo-600 flex items-center justify-center text-white">
+                    <Check className="w-2.5 h-2.5 stroke-[3]" />
+                  </span>
+                ) : (
+                  <span className="w-3.5 h-3.5 rounded-[4px] border-2 border-slate-400 bg-white block" />
+                )}
+                Select All
+              </button>
+
+              {selectedIds.size > 0 && (
+                <button
+                  type="button"
+                  disabled={Boolean(exportProgress?.active)}
+                  onClick={handleBatchZipExport}
+                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Package className="w-3.5 h-3.5" />
+                  Download ZIP ({selectedIds.size})
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleClearGallery}
+                className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                Clear
+              </button>
             </div>
           )}
         </div>
-      </section>
 
-      {/* BOTTOM IMAGE PANEL: Live Preview Stage & Full-Width Gallery */}
-      <div className="space-y-4">
-        {batchProgress?.active && (
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1 flex-1 min-w-0">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
-                <span className="truncate">{batchProgress.label}</span>
-                <span className="font-mono tabular-nums ml-2 text-indigo-600">
-                  {batchProgress.completed}/{batchProgress.total}
-                </span>
-              </div>
-              <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-indigo-600 transition-all duration-150"
-                  style={{
-                    width: `${Math.max(4, Math.round((batchProgress.completed / Math.max(1, batchProgress.total)) * 100))}%`,
-                  }}
-                />
-              </div>
-            </div>
-            <button
-              onClick={() => batchAbortRef.current?.abort()}
-              className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 rounded-lg text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-            >
-              Cancel Batch
-            </button>
+        {filteredGallery.length === 0 ? (
+          <div className="py-10 text-center space-y-2.5">
+            <p className="text-sm font-semibold text-slate-700">
+              {gallery.length === 0
+                ? 'No generated backgrounds in your gallery yet'
+                : 'No favorites marked yet'}
+            </p>
+            <p className="text-xs text-slate-400 max-w-md mx-auto">
+              Customize on the live stage above and click Add to Gallery, or use the Batch tab in the right inspector (+5, +10, +20, +50). Every saved item can be reopened in the editor anytime.
+            </p>
           </div>
-        )}
-
-        {exportProgress?.active && (
-          <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1 flex-1 min-w-0">
-              <div className="flex items-center justify-between text-xs font-semibold text-indigo-950">
-                <span className="truncate">{exportProgress.label}</span>
-                <span className="font-mono tabular-nums ml-2">
-                  {exportProgress.completed}/{exportProgress.total}
-                </span>
-              </div>
-              <div className="w-full h-1.5 bg-indigo-200/60 rounded-full overflow-hidden">
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4">
+            {filteredGallery.map((item) => {
+              const selected = selectedIds.has(item.id);
+              const isBeingEdited = editingGalleryId === item.id;
+              return (
                 <div
-                  className="h-full bg-indigo-600 transition-all duration-150"
-                  style={{
-                    width: `${Math.max(8, Math.round((exportProgress.completed / Math.max(1, exportProgress.total)) * 100))}%`,
-                  }}
-                />
-              </div>
-            </div>
-            <button
-              onClick={() => exportAbortRef.current?.abort()}
-              className="px-3 py-1.5 bg-white border border-indigo-200 text-indigo-700 rounded-lg text-xs font-semibold hover:bg-indigo-100 cursor-pointer shrink-0"
-            >
-              Cancel Export
-            </button>
-          </div>
-        )}
-
-        {/* Live Stage Card */}
-          <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="px-3.5 py-2 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">
-                <span className="font-bold text-slate-900">{stageMeta.resolvedCategory}</span>
-                <span className="text-slate-300">·</span>
-                <span className="font-medium text-slate-700">{stageMeta.styleName}</span>
-                <span className="text-slate-300">·</span>
-                <span className="font-medium text-indigo-700">{stageMeta.conceptTitle}</span>
-                <span className="text-slate-300">·</span>
-                <span className="font-mono tabular-nums text-slate-500">
-                  {targetDims.width} × {targetDims.height} px ({targetDims.aspectLabel})
-                </span>
-                <span className="text-slate-300">·</span>
-                <span className="font-mono text-slate-500">{params.seed}</span>
-                <span className="text-slate-300">·</span>
-                <span className="font-mono text-[11px] font-semibold text-indigo-600">
-                  {stageMeta.renderModeLabel}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  onClick={handleRunStageQualityCheck}
-                  className="min-h-[38px] sm:min-h-0 px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  Quality Check
-                </button>
-                <button
-                  onClick={() => {
-                    if (!stagePreviewUrl) return;
-                    setLightboxItem({
-                      previewUrl: stagePreviewUrl,
-                      params: cloneTechBgParams(params),
-                      width: targetDims.width,
-                      height: targetDims.height,
-                      aspectLabel: targetDims.aspectLabel,
-                      resolvedCategory: stageMeta.resolvedCategory,
-                      styleName: stageMeta.styleName,
-                      conceptTitle: stageMeta.conceptTitle,
-                      id: 'STAGE',
-                      qualityReport: stageQualityReport || undefined,
-                    });
-                  }}
-                  className="min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 p-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-700 cursor-pointer flex items-center justify-center"
-                  title="Fullscreen preview"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  disabled={Boolean(exportProgress?.active)}
-                  onClick={() => exportSingleFullRes(params)}
-                  className="min-h-[38px] sm:min-h-0 px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Export {params.resolutionPreset === 'Custom' ? `${targetDims.width}px` : params.resolutionPreset}
-                </button>
-              </div>
-            </div>
-
-            <div
-              className="p-3 bg-slate-100/80 flex items-center justify-center"
-              style={
-                params.transparentBackground && stageMeta.supportsTransparency
-                  ? {
-                      backgroundImage:
-                        'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
-                      backgroundSize: '20px 20px',
-                      backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
-                    }
-                  : undefined
-              }
-            >
-              <div
-                style={{
-                  ...stageAspectStyle,
-                  width: `min(100%, calc(min(430px, 46vh) * ${(targetDims.width / Math.max(1, targetDims.height)).toFixed(4)}))`,
-                }}
-                className="relative max-w-full rounded-xl overflow-hidden border border-slate-300/70 shadow-sm flex items-center justify-center"
-              >
-                {stagePreviewUrl ? (
-                  <img
-                    src={stagePreviewUrl}
-                    alt={stageMeta.conceptTitle}
-                    className="w-full h-full object-contain block select-none"
-                  />
-                ) : (
-                  <div className="w-full h-full min-h-[240px] bg-slate-900 animate-pulse" />
-                )}
-              </div>
-            </div>
-
-            {showQualityDrawer && stageQualityReport && (
-              <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                    <span className="text-xs font-bold text-slate-900">
-                      Technical Stock Quality Guidance — {stageQualityReport.overallTier}
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => setShowQualityDrawer(false)}
-                    className="text-slate-400 hover:text-slate-700 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                  {stageQualityReport.checks.map((c) => (
-                    <div
-                      key={c.id}
-                      className="bg-white border border-slate-200 rounded-xl p-3 space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-800">{c.label}</span>
-                        {c.status === 'pass' ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        ) : c.status === 'review' ? (
-                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                        ) : (
-                          <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                        )}
-                      </div>
-                      <div className="text-[11px] font-mono tabular-nums text-indigo-600 font-semibold">
-                        {c.value}
-                      </div>
-                      <p className="text-[11px] text-slate-500 leading-snug">{c.guidance}</p>
-                    </div>
-                  ))}
-                </div>
-
-                <p className="text-[11px] text-slate-500 italic">{stageQualityReport.disclaimer}</p>
-              </div>
-            )}
-          </section>
-
-          {/* Gallery */}
-          <section
-            ref={gallerySectionRef}
-            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-3">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Generated Gallery ({gallery.length})
-                </h3>
-                <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
-                  <button
-                    onClick={() => setGalleryFilter('all')}
-                    className={cn(
-                      'px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer',
-                      galleryFilter === 'all'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    )}
-                  >
-                    All
-                  </button>
-                  <button
-                    onClick={() => setGalleryFilter('favorites')}
-                    className={cn(
-                      'px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer',
-                      galleryFilter === 'favorites'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    )}
-                  >
-                    Favorites ({gallery.filter((g) => g.favorite).length})
-                  </button>
-                </div>
-              </div>
-
-              {gallery.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={handleSelectAllFiltered}
-                    className="px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {filteredGallery.length > 0 &&
-                    filteredGallery.every((g) => selectedIds.has(g.id)) ? (
-                      <CheckSquare className="w-3.5 h-3.5 text-indigo-600" />
-                    ) : (
-                      <Square className="w-3.5 h-3.5 text-slate-400" />
-                    )}
-                    Select All
-                  </button>
-
-                  {selectedIds.size > 0 && (
-                    <button
-                      disabled={Boolean(exportProgress?.active)}
-                      onClick={handleBatchZipExport}
-                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <Package className="w-3.5 h-3.5" />
-                      Download ZIP ({selectedIds.size})
-                    </button>
+                  key={item.id}
+                  className={cn(
+                    'border rounded-xl overflow-hidden bg-slate-50/40 transition-colors flex flex-col',
+                    isBeingEdited
+                      ? 'border-emerald-500 ring-2 ring-emerald-500/20'
+                      : selected
+                        ? 'border-indigo-500 ring-1 ring-indigo-500/30'
+                        : 'border-slate-200'
                   )}
-
-                  <button
-                    onClick={handleClearGallery}
-                    className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  <div
+                    className="relative w-full overflow-hidden cursor-pointer group bg-white"
+                    style={
+                      item.params.transparentBackground
+                        ? {
+                            backgroundColor: '#f1f5f9',
+                            backgroundImage:
+                              'linear-gradient(45deg, #cbd5e1 25%, transparent 25%), linear-gradient(-45deg, #cbd5e1 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #cbd5e1 75%), linear-gradient(-45deg, transparent 75%, #cbd5e1 75%)',
+                            backgroundSize: '16px 16px',
+                            backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+                          }
+                        : undefined
+                    }
+                    onClick={() =>
+                      setLightboxItem({
+                        previewUrl: item.previewUrl,
+                        params: cloneTechBgParams(item.params),
+                        width: item.width,
+                        height: item.height,
+                        aspectLabel: item.aspectLabel,
+                        resolvedCategory: item.resolvedCategory,
+                        styleName: item.styleName,
+                        conceptTitle: item.conceptTitle,
+                        id: item.id,
+                        qualityReport: item.qualityReport,
+                      })
+                    }
                   >
-                    Clear
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {filteredGallery.length === 0 ? (
-              <div className="py-12 text-center space-y-3">
-                <p className="text-sm font-semibold text-slate-700">
-                  {gallery.length === 0
-                    ? 'No generated backgrounds in your gallery yet'
-                    : 'No favorites marked yet'}
-                </p>
-                <p className="text-xs text-slate-400 max-w-md mx-auto">
-                  Click Regenerate or Randomize to craft a new composition, click Add to Gallery, or run a Batch Queue (+5, +10, +20, +50).
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4">
-                {filteredGallery.map((item) => {
-                  const selected = selectedIds.has(item.id);
-                  return (
-                    <div
-                      key={item.id}
+                    <img
+                      src={item.previewUrl}
+                      alt={item.conceptTitle}
+                      className="w-full h-auto max-h-80 object-cover block group-hover:scale-[1.02] transition-transform duration-200"
+                    />
+                    <button
+                      type="button"
+                      aria-pressed={selected}
+                      aria-label={selected ? 'Deselect background' : 'Select background for ZIP'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleSelect(item.id);
+                      }}
                       className={cn(
-                        'border rounded-xl overflow-hidden bg-slate-50/40 transition-colors flex flex-col',
-                        selected ? 'border-indigo-500 ring-1 ring-indigo-500/30' : 'border-slate-200'
+                        'absolute top-2.5 left-2.5 w-7 h-7 rounded-lg flex items-center justify-center border transition-colors cursor-pointer shadow-xs',
+                        selected
+                          ? 'bg-indigo-600 border-indigo-500 text-white'
+                          : 'bg-slate-900/55 hover:bg-slate-900/75 border-white/75 text-white backdrop-blur-[2px]'
                       )}
+                      title={selected ? 'Selected for ZIP' : 'Select for ZIP'}
                     >
-                      <div
-                        className="relative aspect-video bg-slate-900 overflow-hidden cursor-pointer group"
-                        style={
-                          item.params.transparentBackground
-                            ? {
-                                backgroundColor: '#f1f5f9',
-                                backgroundImage:
-                                  'linear-gradient(45deg, #cbd5e1 25%, transparent 25%), linear-gradient(-45deg, #cbd5e1 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #cbd5e1 75%), linear-gradient(-45deg, transparent 75%, #cbd5e1 75%)',
-                                backgroundSize: '16px 16px',
-                                backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
-                              }
-                            : undefined
-                        }
-                        onClick={() =>
-                          setLightboxItem({
-                            previewUrl: item.previewUrl,
-                            params: cloneTechBgParams(item.params),
-                            width: item.width,
-                            height: item.height,
-                            aspectLabel: item.aspectLabel,
-                            resolvedCategory: item.resolvedCategory,
-                            styleName: item.styleName,
-                            conceptTitle: item.conceptTitle,
-                            id: item.id,
-                            qualityReport: item.qualityReport,
-                          })
-                        }
-                      >
-                        <img
-                          src={item.previewUrl}
-                          alt={item.conceptTitle}
-                          className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
-                        />
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleToggleSelect(item.id);
-                          }}
-                          className="absolute top-2.5 left-2.5 p-1 rounded-md bg-white/90 hover:bg-white text-slate-800 border border-slate-200 cursor-pointer"
-                          title="Select for ZIP download"
-                        >
-                          {selected ? (
-                            <CheckSquare className="w-4 h-4 text-indigo-600" />
-                          ) : (
-                            <Square className="w-4 h-4 text-slate-500" />
-                          )}
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleToggleFavorite(item.id);
-                          }}
-                          className="absolute top-2.5 right-2.5 p-1.5 rounded-md bg-white/90 hover:bg-white border border-slate-200 cursor-pointer"
-                          title="Favorite"
-                        >
-                          <Heart
-                            className={cn(
-                              'w-3.5 h-3.5',
-                              item.favorite ? 'fill-rose-500 text-rose-500' : 'text-slate-600'
-                            )}
-                          />
-                        </button>
+                      {selected ? (
+                        <Check className="w-4 h-4 stroke-[2.75]" />
+                      ) : (
+                        <span className="w-3.5 h-3.5 rounded-[4px] border-2 border-white/90 block" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleFavorite(item.id);
+                      }}
+                      className="absolute top-2.5 right-2.5 p-1.5 rounded-md bg-white/90 hover:bg-white border border-slate-200 cursor-pointer"
+                      title="Favorite"
+                    >
+                      <Heart
+                        className={cn(
+                          'w-3.5 h-3.5',
+                          item.favorite ? 'fill-rose-500 text-rose-500' : 'text-slate-600'
+                        )}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-between bg-white">
+                    <div>
+                      <div className="text-xs font-bold text-slate-900 truncate">
+                        {item.conceptTitle}
                       </div>
-
-                      <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-between bg-white">
-                        <div>
-                          <div className="text-xs font-bold text-slate-900 truncate">
-                            {item.conceptTitle}
-                          </div>
-                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                            {item.resolvedCategory}
-                            {item.styleName ? ` · ${item.styleName}` : ''}
-                          </div>
-                          <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-1 flex flex-wrap items-center gap-x-1.5">
-                            <span>{item.width}×{item.height}</span>
-                            <span>·</span>
-                            <span>{item.aspectLabel}</span>
-                            <span>·</span>
-                            <span>{item.id}</span>
-                            <span>·</span>
-                            <span className="text-slate-700">{item.params.seed}</span>
-                          </div>
-                          {item.qualityReport && (
-                            <div className="text-[11px] text-emerald-700 font-medium mt-1">
-                              Quality: {item.qualityReport.overallTier}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={() => handleRegenerateGalleryItem(item.id)}
-                              title="Regenerate concept"
-                              className="p-2 sm:p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => handleRunItemQualityCheck(item)}
-                              title="Stock Quality Check"
-                              className="p-2 sm:p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => setParams(cloneTechBgParams(item.params))}
-                              title="Load into stage"
-                              className="px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-lg hover:bg-slate-100 text-[11px] font-semibold text-slate-600 cursor-pointer"
-                            >
-                              Load
-                            </button>
-                            <button
-                              onClick={() => handleDeleteGalleryItem(item.id)}
-                              title="Delete"
-                              className="p-2 sm:p-1.5 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-
-                          <button
-                            disabled={Boolean(exportProgress?.active)}
-                            onClick={() => exportSingleFullRes(item.params, item.id)}
-                            className="px-3 py-2 sm:px-2.5 sm:py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                          >
-                            <Download className="w-3 h-3" />
-                            Full-Res
-                          </button>
-                        </div>
+                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                        {item.resolvedCategory}
+                        {item.styleName ? ` · ${item.styleName}` : ''}
                       </div>
+                      <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-1 flex flex-wrap items-center gap-x-1.5">
+                        <span>
+                          {item.width}×{item.height}
+                        </span>
+                        <span>·</span>
+                        <span>{item.aspectLabel}</span>
+                        <span>·</span>
+                        <span>{item.params.seed}</span>
+                      </div>
+                      {item.qualityReport && (
+                        <div className="text-[11px] text-emerald-700 font-medium mt-1">
+                          Quality: {item.qualityReport.overallTier}
+                        </div>
+                      )}
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
+
+                    <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleRegenerateGalleryItem(item.id)}
+                          title="Regenerate seed"
+                          className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRunItemQualityCheck(item)}
+                          title="Stock Quality Check"
+                          className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleLoadIntoEditor(item)}
+                          title="Open in Studio Editor"
+                          className={cn(
+                            'px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors',
+                            isBeingEdited
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'hover:bg-indigo-50 text-indigo-700'
+                          )}
+                        >
+                          <Pencil className="w-3 h-3" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteGalleryItem(item.id)}
+                          title="Delete"
+                          className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={Boolean(exportProgress?.active)}
+                        onClick={() => exportSingleFullRes(item.params, item.id)}
+                        className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Download className="w-3 h-3" />
+                        Full-Res
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Fullscreen Lightbox */}
       {lightboxItem && (
@@ -1964,7 +2286,22 @@ export default function BgStudio(_props: BgStudioProps) {
             </div>
 
             <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+              {lightboxItem.id !== 'STAGE' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const found = gallery.find((g) => g.id === lightboxItem.id);
+                    if (found) handleLoadIntoEditor(found);
+                    setLightboxItem(null);
+                  }}
+                  className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Edit in Studio
+                </button>
+              )}
               <button
+                type="button"
                 disabled={Boolean(exportProgress?.active)}
                 onClick={() =>
                   exportSingleFullRes(
@@ -1972,14 +2309,15 @@ export default function BgStudio(_props: BgStudioProps) {
                     lightboxItem.id === 'STAGE' ? undefined : lightboxItem.id
                   )
                 }
-                className="min-h-[42px] sm:min-h-0 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download {lightboxItem.width}×{lightboxItem.height}
               </button>
               <button
+                type="button"
                 onClick={() => setLightboxItem(null)}
-                className="min-w-[42px] min-h-[42px] sm:min-w-0 sm:min-h-0 p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white cursor-pointer flex items-center justify-center"
+                className="p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white cursor-pointer flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1998,42 +2336,6 @@ export default function BgStudio(_props: BgStudioProps) {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function SliderControl({
-  label,
-  value,
-  min,
-  max,
-  unit,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  unit: string;
-  onChange: (val: number) => void;
-}) {
-  return (
-    <div className="space-y-0.5 min-w-0">
-      <div className="flex items-center justify-between gap-1 text-[11px]">
-        <span className="font-medium text-slate-600 truncate">{label}</span>
-        <span className="font-mono tabular-nums text-slate-800 font-semibold shrink-0">
-          {value}
-          {unit}
-        </span>
-      </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600"
-      />
     </div>
   );
 }

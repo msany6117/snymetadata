@@ -122,24 +122,41 @@ export function getApiUrl(path: string): string {
   try {
     const localUrl = localStorage.getItem("LENS_LOGIC_API_URL")?.trim();
     if (localUrl && (localUrl.startsWith("http://") || localUrl.startsWith("https://"))) {
-      // Ignore any stale API URL override from another deployment/origin so same-origin /api is always preferred
-      if (typeof window !== "undefined") {
-        try {
-          const parsed = new URL(localUrl);
-          if (parsed.origin !== window.location.origin) {
-            localStorage.removeItem("LENS_LOGIC_API_URL");
-            return path;
-          }
-        } catch {
+      try {
+        const parsed = new URL(localUrl);
+        const isSafe =
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          !parsed.username &&
+          !parsed.password;
+        if (!isSafe) {
           localStorage.removeItem("LENS_LOGIC_API_URL");
           return path;
         }
+        // Ignore any stale API URL override from another deployment/origin so same-origin /api is always preferred
+        if (typeof window !== "undefined" && parsed.origin !== window.location.origin) {
+          localStorage.removeItem("LENS_LOGIC_API_URL");
+          return path;
+        }
+        return `${localUrl.replace(/\/$/, "")}${path}`;
+      } catch {
+        localStorage.removeItem("LENS_LOGIC_API_URL");
+        return path;
       }
-      return `${localUrl.replace(/\/$/, "")}${path}`;
     }
     const envUrl = (import.meta as any).env?.VITE_API_URL;
-    if (envUrl && (envUrl.startsWith("http://") || envUrl.startsWith("https://"))) {
-      return `${envUrl.replace(/\/$/, "")}${path}`;
+    if (typeof envUrl === "string" && (envUrl.startsWith("http://") || envUrl.startsWith("https://"))) {
+      try {
+        const parsedEnv = new URL(envUrl.trim());
+        if (
+          (parsedEnv.protocol === "http:" || parsedEnv.protocol === "https:") &&
+          !parsedEnv.username &&
+          !parsedEnv.password
+        ) {
+          return `${envUrl.trim().replace(/\/$/, "")}${path}`;
+        }
+      } catch {
+        // Ignore invalid env URL
+      }
     }
   } catch (_) {}
   // Default to relative path which is always safe and on the same origin (no CORS or invalid URL issues)
@@ -218,7 +235,7 @@ export async function getUserProfile(uid: string) {
     const saved = localStorage.getItem(USER_STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (parsed.uid === uid) {
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.uid === uid) {
         return parsed;
       }
     }
@@ -237,17 +254,12 @@ export async function saveAsset(asset: ImageMetadata, userId: string) {
     if (asset.preview) {
       if (asset.preview.startsWith("blob:")) {
         try {
-          // Instantly compress the blob: URL on the client side!
+          // Compress the blob: URL on the client side without mutating caller's blob URL reference
           compressedPreview = await compressToDataUrl(asset.preview, 400, 400, 0.7);
-          
-          // CRITICAL OPTIMIZATION: Mutate the local asset.preview with the compressed base64
-          // so subsequent calls to saveAsset for this asset immediately skip compression.
-          asset.preview = compressedPreview;
         } catch (e) {
           console.warn("Failed to compress blob preview:", e);
         }
       } else if (asset.preview.startsWith("data:image")) {
-        // ALREADY COMPRESSED! Bypassing is extremely fast and saves 100% of CPU cycles
         compressedPreview = asset.preview;
       }
     }

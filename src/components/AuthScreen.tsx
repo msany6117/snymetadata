@@ -238,11 +238,24 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
                     try {
                       if (!trimmed) {
                         localStorage.removeItem("LENS_LOGIC_API_URL");
-                      } else if (/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed)) {
-                        localStorage.setItem("LENS_LOGIC_API_URL", trimmed);
+                      } else {
+                        const parsed = new URL(trimmed);
+                        const isValidProtocol = parsed.protocol === "https:" || parsed.protocol === "http:";
+                        const hasCredentials = Boolean(parsed.username || parsed.password);
+                        const hasExtras = Boolean(parsed.search || parsed.hash);
+                        if (isValidProtocol && !hasCredentials && !hasExtras) {
+                          const cleanPath = parsed.pathname.replace(/\/+$/, "");
+                          localStorage.setItem("LENS_LOGIC_API_URL", `${parsed.origin}${cleanPath}`);
+                        } else {
+                          localStorage.removeItem("LENS_LOGIC_API_URL");
+                        }
                       }
                     } catch {
-                      // Ignore storage errors
+                      try {
+                        localStorage.removeItem("LENS_LOGIC_API_URL");
+                      } catch {
+                        // Ignore storage errors
+                      }
                     }
                   }}
                   className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-indigo-500 text-slate-800 font-mono"

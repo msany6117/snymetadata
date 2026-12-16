@@ -28,6 +28,8 @@ export default function AdminPanel() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
+  const mountedRef = React.useRef(true);
+
   const loadData = async () => {
     setLoadError(null);
     try {
@@ -35,19 +37,27 @@ export default function AdminPanel() {
         adminLoadAllUsers(),
         adminLoadAllAssets(),
       ]);
+      if (!mountedRef.current) return;
       setUsers(Array.isArray(allUsers) ? allUsers : []);
       setAssets(Array.isArray(allAssets) ? allAssets : []);
     } catch (e: any) {
+      if (!mountedRef.current) return;
       console.error("Admin loaded error:", e);
       setLoadError(e?.message || "Failed to load admin metrics.");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     loadData();
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const handleRefresh = () => {
@@ -67,13 +77,18 @@ export default function AdminPanel() {
       await saveUserProfile(roleChangeTarget.user.uid, roleChangeTarget.user.email, {
         role: roleChangeTarget.newRole
       });
+      if (!mountedRef.current) return;
       // Update role locally in state
       setUsers(prev => prev.map(u => u.uid === roleChangeTarget.user.uid ? { ...u, role: roleChangeTarget.newRole } : u));
       setRoleChangeTarget(null);
     } catch (err: any) {
-      setRoleError(err?.message || "Failed to update role");
+      if (mountedRef.current) {
+        setRoleError(err?.message || "Failed to update role");
+      }
     } finally {
-      setRoleUpdating(false);
+      if (mountedRef.current) {
+        setRoleUpdating(false);
+      }
     }
   };
 
@@ -95,10 +110,10 @@ export default function AdminPanel() {
   const statusCounts = { idle: 0, processing: 0, completed: 0, error: 0 };
 
   assets.forEach(asset => {
-    if (typeCounts[asset.type as keyof typeof typeCounts] !== undefined) {
+    if (asset && typeof asset.type === 'string' && Object.prototype.hasOwnProperty.call(typeCounts, asset.type)) {
       typeCounts[asset.type as keyof typeof typeCounts]++;
     }
-    if (statusCounts[asset.status as keyof typeof statusCounts] !== undefined) {
+    if (asset && typeof asset.status === 'string' && Object.prototype.hasOwnProperty.call(statusCounts, asset.status)) {
       statusCounts[asset.status as keyof typeof statusCounts]++;
     }
   });

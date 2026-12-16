@@ -2,8 +2,47 @@ import type { GenerationSettings, ApiKeyEntry, AssetType } from "../types";
 import { compressImage } from "../lib/utils";
 import { getApiUrl } from "./dbService";
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function clampKeywordCount(val: unknown): number {
+  const num = Number(val);
+  return Number.isFinite(num) ? Math.max(1, Math.min(60, Math.round(num))) : 30;
+}
+
+function cleanSafeStr(val: unknown, maxLen: number): string {
+  return typeof val === 'string' ? val.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, maxLen) : '';
+}
+
+function hashTokenId(raw: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}`;
+}
+
+function setBoundedMap<V>(map: Map<string, V>, key: string, value: V, maxSize = 64) {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
 function getFormatLabel(fileExtension?: string, assetType: AssetType = 'Photo', isTransparent = false): { extUpper: string; phrase: string } {
-  const ext = (fileExtension || '').toLowerCase().replace(/^\./, '');
+  const ext = (typeof fileExtension === 'string' ? fileExtension : '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 12);
   const extUpper = ext.toUpperCase();
   if (ext === 'psd' || assetType === 'PSD') {
     return {
@@ -28,11 +67,11 @@ function getFormatLabel(fileExtension?: string, assetType: AssetType = 'Photo', 
 }
 
 export function buildSeoPrompt(settings: GenerationSettings, assetType: AssetType = 'Photo', fileExtension?: string): string {
-  const platform = settings?.platform || 'Adobe Stock';
-  const titleLength = settings?.titleLength || '20-200';
-  const keywordCount = Number(settings?.keywordCount) || 30;
-  const isTransparent = Boolean(settings.transparentBackground);
-  const includeFormat = Boolean(settings.includeFormatInTitle);
+  const platform = cleanSafeStr(settings?.platform, 40) || 'Adobe Stock';
+  const titleLength = cleanSafeStr(settings?.titleLength, 20) || '20-200';
+  const keywordCount = clampKeywordCount(settings?.keywordCount);
+  const isTransparent = Boolean(settings?.transparentBackground);
+  const includeFormat = Boolean(settings?.includeFormatInTitle);
   const { extUpper } = getFormatLabel(fileExtension, assetType, isTransparent);
 
   const isShortTitle = titleLength === '20-50';
@@ -68,6 +107,10 @@ export function buildSeoPrompt(settings: GenerationSettings, assetType: AssetTyp
       : `Background: Include "isolated on transparent background" in the title; strictly forbid "white background" or "on white".`
     : `Background: Mention "transparent background" only if clearly an isolated transparent/alpha cutout.`;
 
+  const promptPrefix = cleanSafeStr(settings?.prefix, 60).replace(/"/g, "'");
+  const promptSuffix = cleanSafeStr(settings?.suffix, 60).replace(/"/g, "'");
+  const promptNegative = cleanSafeStr(settings?.negativeKeywords, 400);
+
   return `You are an expert ${platform} SEO strategist and visual analyst. Return ONLY valid JSON {"title","description","keywords"}.
 ${assetContext}
 Target Title Length: ${targetLen}. Exact Keywords Count: ${keywordCount}.
@@ -84,7 +127,7 @@ TITLE RULES:
   3) Explicit Asset Type / Product Concept (Poster, Flyer, Banner, Brochure, Social Media Post, Vector Illustration, Icon Set, Silhouette, Seamless Pattern, Abstract Background, 3D Illustration, Logo, Mockup, Isolated Cutout, Photograph, etc.)
 - Do NOT merely copy inner text/headlines from a design, and do NOT write bare object-color captions (e.g., avoid just "Yellow Moon" or "Red Box"). Express the complete commercial product, observed visual character, and buyer purpose.
 - ${formatHint}
-- ${transparentRule}${settings?.prefix ? `\n- Prefix: Start title with "${settings.prefix}".` : ''}${settings?.suffix ? `\n- Suffix: End title with "${settings.suffix}".` : ''}
+- ${transparentRule}${promptPrefix ? `\n- Prefix: Start title with "${promptPrefix}".` : ''}${promptSuffix ? `\n- Suffix: End title with "${promptSuffix}".` : ''}
 
 DESCRIPTION RULE:
 - Write 1 accurate, concise commercial sentence describing the observed subject, real materials/textures/lighting/style, product concept, and practical buyer use-cases.
@@ -105,7 +148,7 @@ KEYWORDS RULES:
       ? '\n- Must include "transparent", "transparent background", "png", "isolated", "cutout", "no background"; NEVER include "white background" or "on white".'
       : ''
   }
-- No duplicates, filler spam, or inaccurate adjectives.${settings?.negativeKeywords ? ` Strictly exclude banned terms: ${settings.negativeKeywords}.` : ''}`;
+- No duplicates, filler spam, or inaccurate adjectives.${promptNegative ? ` Strictly exclude banned terms: ${promptNegative}.` : ''}`;
 }
 
 interface KeyRateState {
@@ -121,7 +164,8 @@ interface KeyRateState {
 const keyRateStates = new Map<string, KeyRateState>();
 
 function getKeyTokenId(entry: ApiKeyEntry): string {
-  return entry.key.trim() || entry.id;
+  const raw = entry.key.trim();
+  return raw ? hashTokenId(raw) : entry.id;
 }
 
 function getOrCreateKeyRateState(entry: ApiKeyEntry, batchSpeed: 'safe' | 'turbo' = 'safe'): KeyRateState {
@@ -141,7 +185,7 @@ function getOrCreateKeyRateState(entry: ApiKeyEntry, batchSpeed: 'safe' | 'turbo
       lastRefillAt: Date.now(),
       queueTail: Promise.resolve(),
     };
-    keyRateStates.set(tokenId, state);
+    setBoundedMap(keyRateStates, tokenId, state, 64);
   }
   return state;
 }
@@ -547,7 +591,8 @@ async function resolveGroqVisionModels(apiKey: string, preferredModel?: string):
     return [normalizedPref, ...models];
   };
 
-  const cached = groqVisionModelsCache.get(apiKey);
+  const keyCacheId = hashTokenId(apiKey);
+  const cached = groqVisionModelsCache.get(keyCacheId);
   if (cached && Date.now() < cached.expiresAt && cached.models.length > 0) {
     return applyPreference(cached.models);
   }
@@ -590,10 +635,15 @@ async function resolveGroqVisionModels(apiKey: string, preferredModel?: string):
           ...knownVisionOrder.filter((id) => visionCandidates.includes(id)),
           ...visionCandidates.filter((id) => !knownVisionOrder.includes(id)),
         ];
-        groqVisionModelsCache.set(apiKey, {
-          models: ordered,
-          expiresAt: Date.now() + 5 * 60 * 1000,
-        });
+        setBoundedMap(
+          groqVisionModelsCache,
+          keyCacheId,
+          {
+            models: ordered,
+            expiresAt: Date.now() + 5 * 60 * 1000,
+          },
+          64
+        );
         return applyPreference(ordered);
       }
     }
@@ -921,6 +971,8 @@ function parseAndPolish(
   const isTransparent = Boolean(settings.transparentBackground);
   const { extUpper } = getFormatLabel(fileExtension, assetType, isTransparent);
 
+  const safeKwCount = clampKeywordCount(settings?.keywordCount);
+
   if (isTransparent) {
     const stripWhiteBg = (txt: string) =>
       txt
@@ -946,13 +998,13 @@ function parseAndPolish(
     const requiredTransparentTags = ['transparent', 'transparent background', 'png', 'isolated', 'cutout', 'no background'];
     const existingLower = new Set(metadata.keywords.map((k: string) => k.toLowerCase()));
     const missingTags = requiredTransparentTags.filter((t) => !existingLower.has(t));
-    if (missingTags.length > 0 && settings.keywordCount) {
-      const keepCount = Math.max(0, settings.keywordCount - missingTags.length);
+    if (missingTags.length > 0) {
+      const keepCount = Math.max(0, safeKwCount - missingTags.length);
       metadata.keywords = [...metadata.keywords.slice(0, keepCount), ...missingTags];
     }
   }
 
-  const includeFormat = Boolean(settings.includeFormatInTitle);
+  const includeFormat = Boolean(settings?.includeFormatInTitle);
 
   // Ensure uploaded file format is reflected in title ONLY when enabled by user
   if (includeFormat) {
@@ -960,7 +1012,7 @@ function parseAndPolish(
       const hasFormatToken =
         extUpper === 'AI'
           ? /\bAI\s+(?:Vector|File|Format|Illustration|Template)\b|\bAI$/i.test(metadata.title)
-          : new RegExp(`\\b${extUpper}\\b`, 'i').test(metadata.title);
+          : new RegExp(`\\b${escapeRegExp(extUpper)}\\b`, 'i').test(metadata.title);
       if (!hasFormatToken) {
         if (extUpper === 'EPS' || extUpper === 'AI' || extUpper === 'SVG' || extUpper === 'PDF') {
           metadata.title = /\bvector\b/i.test(metadata.title)
@@ -1003,7 +1055,7 @@ function parseAndPolish(
   metadata.title = metadata.title.replace(/\s{2,}/g, ' ').replace(/^[,\s]+|[,\s.]+$/g, '').trim();
 
   // Filter duplicates and negative keywords
-  const negList = String(settings.negativeKeywords || '')
+  const negList = (typeof settings?.negativeKeywords === 'string' ? settings.negativeKeywords : '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
@@ -1017,18 +1069,18 @@ function parseAndPolish(
   });
 
   // Ensure exact keyword count
-  if (settings.keywordCount && metadata.keywords.length > 0) {
-    if (metadata.keywords.length > settings.keywordCount) {
-      metadata.keywords = metadata.keywords.slice(0, settings.keywordCount);
-    }
+  if (metadata.keywords.length > safeKwCount) {
+    metadata.keywords = metadata.keywords.slice(0, safeKwCount);
   }
 
   // Final polishing
-  if (settings.prefix && !metadata.title.toLowerCase().startsWith(settings.prefix.trim().toLowerCase())) {
-    metadata.title = `${settings.prefix.trim()} ${metadata.title}`;
+  const safePrefix = typeof settings?.prefix === 'string' ? settings.prefix.trim() : '';
+  const safeSuffix = typeof settings?.suffix === 'string' ? settings.suffix.trim() : '';
+  if (safePrefix && !metadata.title.toLowerCase().startsWith(safePrefix.toLowerCase())) {
+    metadata.title = `${safePrefix} ${metadata.title}`;
   }
-  if (settings.suffix && !metadata.title.toLowerCase().endsWith(settings.suffix.trim().toLowerCase())) {
-    metadata.title = `${metadata.title} ${settings.suffix.trim()}`;
+  if (safeSuffix && !metadata.title.toLowerCase().endsWith(safeSuffix.toLowerCase())) {
+    metadata.title = `${metadata.title} ${safeSuffix}`;
   }
 
   return metadata;

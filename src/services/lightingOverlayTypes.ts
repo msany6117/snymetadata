@@ -170,8 +170,8 @@ export function resolveOverlayDimensions(doc: LightingOverlayDoc): {
     return { width, height, aspectLabel: doc.aspectRatio };
   }
 
-  const rw = Math.max(1, doc.customRatioW || 16);
-  const rh = Math.max(1, doc.customRatioH || 9);
+  const rw = Number.isFinite(doc.customRatioW) && doc.customRatioW > 0 ? Math.min(100, Math.max(1, doc.customRatioW)) : 16;
+  const rh = Number.isFinite(doc.customRatioH) && doc.customRatioH > 0 ? Math.min(100, Math.max(1, doc.customRatioH)) : 9;
   const longEdge =
     doc.resolutionPreset === '8K' ? 7680 : doc.resolutionPreset === '6K' ? 6144 : 3840;
   let width: number;
@@ -190,8 +190,20 @@ export function resolveOverlayDimensions(doc: LightingOverlayDoc): {
   };
 }
 
+let layerIdFallbackCounter = 0;
+
 export function makeOverlayLayerId(): string {
-  return `lyr_${Math.random().toString(36).slice(2, 8)}`;
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(6);
+    globalThis.crypto.getRandomValues(bytes);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) {
+      hex += bytes[i].toString(16).padStart(2, '0');
+    }
+    return `lyr_${hex}`;
+  }
+  layerIdFallbackCounter = (layerIdFallbackCounter + 1) % 1_000_000;
+  return `lyr_${Date.now().toString(36)}_${layerIdFallbackCounter.toString(36)}`;
 }
 
 export function createDefaultLayer(type: OverlayLayerType, seedNum?: number): OverlayLayerConfig {

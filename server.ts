@@ -218,9 +218,14 @@ async function startServer() {
     next();
   });
 
-  // Middleware for parsing JSON with a larger limit for images/vector files
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  // Route-scoped JSON limits: large 50MB limit strictly for metadata image payloads; tighter bounds elsewhere
+  const largeJsonParser = express.json({ limit: "50mb" });
+  const assetJsonParser = express.json({ limit: "5mb" });
+  const defaultJsonParser = express.json({ limit: "512kb" });
+  app.use(["/api/generate-metadata", "/api/generate-metadata-stream"], largeJsonParser);
+  app.use(["/api/assets", "/api/assets/clear"], assetJsonParser);
+  app.use(defaultJsonParser);
+  app.use(express.urlencoded({ limit: "512kb", extended: true }));
 
   const SESSION_COOKIE_NAME = "ll_session";
 
@@ -353,6 +358,27 @@ async function startServer() {
   };
 
   const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+  const sanitizeJsonSafe = (val: unknown, depth = 0): unknown => {
+    if (depth > 6) return null;
+    if (val === null || val === undefined) return val;
+    if (typeof val === "string" || typeof val === "boolean") return val;
+    if (typeof val === "number") return Number.isFinite(val) ? val : null;
+    if (Array.isArray(val)) {
+      return val.slice(0, 100).map((item) => sanitizeJsonSafe(item, depth + 1));
+    }
+    if (typeof val === "object") {
+      const clean: Record<string, unknown> = Object.create(null);
+      const entries = Object.entries(val as Record<string, unknown>).slice(0, 100);
+      for (const [k, v] of entries) {
+        if (DANGEROUS_KEYS.has(k)) continue;
+        clean[k] = sanitizeJsonSafe(v, depth + 1);
+      }
+      return { ...clean };
+    }
+    return null;
+  };
 
   // --- AUTHENTICATION ENDPOINTS ---
 
@@ -437,14 +463,25 @@ async function startServer() {
   // Guest Session Endpoint
   app.post("/api/auth/guest", (req, res) => {
     try {
-      const requestedUid = typeof req.body?.uid === "string" && /^guest_[a-z0-9_-]{4,32}$/i.test(req.body.uid)
-        ? req.body.uid
-        : `guest_${crypto.randomBytes(5).toString("hex")}`;
+      const existingSession = extractBearerUser(req);
+      const candidateUid =
+        typeof req.body?.uid === "string" && /^guest_[a-z0-9_-]{4,32}$/i.test(req.body.uid)
+          ? req.body.uid
+          : "";
 
-      let user = database.users.find(u => u.uid === requestedUid);
+      let user = candidateUid ? database.users.find(u => u.uid === candidateUid) : undefined;
+      if (user && existingSession?.uid !== user.uid) {
+        // Never allow an unauthenticated caller or different session to hijack an existing guest account
+        user = undefined;
+      }
+
       if (!user) {
+        const safeUid =
+          candidateUid && !database.users.some(u => u.uid === candidateUid)
+            ? candidateUid
+            : `guest_${crypto.randomBytes(8).toString("hex")}`;
         user = {
-          uid: requestedUid,
+          uid: safeUid,
           email: "guest@lenslogic.ai",
           passwordHash: "",
           role: "user",
@@ -499,24 +536,36 @@ async function startServer() {
       if (cleanEmail && !EMAIL_REGEX.test(cleanEmail)) {
         return res.status(400).json({ error: "Invalid email format." });
       }
-      if (savedSettings !== undefined && savedSettings !== null && (typeof savedSettings !== "object" || Array.isArray(savedSettings))) {
-        return res.status(400).json({ error: "Invalid settings payload." });
+      let cleanSettings = savedSettings === null ? null : undefined;
+      if (savedSettings !== undefined && savedSettings !== null) {
+        if (typeof savedSettings !== "object" || Array.isArray(savedSettings)) {
+          return res.status(400).json({ error: "Invalid settings payload." });
+        }
+        const sanitized = sanitizeJsonSafe(savedSettings);
+        const serialized = JSON.stringify(sanitized);
+        if (serialized.length > 128 * 1024) {
+          return res.status(413).json({ error: "Settings payload exceeds maximum allowed size." });
+        }
+        cleanSettings = sanitized;
       }
 
       const userIndex = database.users.findIndex(u => u.uid === targetUid);
       if (userIndex === -1) {
-        const assignedRole = authUser.role === "admin" && role === "admin" ? "admin" : "user";
+        if (authUser.role !== "admin") {
+          return res.status(404).json({ error: "Account not found." });
+        }
+        const assignedRole = role === "admin" ? "admin" : "user";
         database.users.push({
           uid: targetUid,
           email: cleanEmail || "anonymous@lenslogic.ai",
           passwordHash: "",
           role: assignedRole,
-          savedSettings: savedSettings || null,
+          savedSettings: cleanSettings ?? null,
           createdAt: new Date().toISOString()
         });
       } else {
-        if (savedSettings !== undefined) {
-          database.users[userIndex].savedSettings = savedSettings;
+        if (cleanSettings !== undefined) {
+          database.users[userIndex].savedSettings = cleanSettings;
         }
         if (role && authUser.role === "admin") {
           database.users[userIndex].role = role === "admin" ? "admin" : "user";
@@ -673,12 +722,13 @@ async function startServer() {
     try {
       // Map out sensitive info like passwords and raw API keys
       const safeUsers = database.users.map(({ passwordHash, ...u }) => {
-        const hasApiKeys = Boolean(
-          Array.isArray(u.savedSettings?.apiKeys) && u.savedSettings.apiKeys.some((k: any) => k?.key?.trim())
-        );
+        const apiKeyCount = Array.isArray(u.savedSettings?.apiKeys)
+          ? u.savedSettings.apiKeys.filter((k: any) => typeof k?.key === "string" && k.key.trim().length > 0).length
+          : 0;
         return {
           ...u,
-          hasApiKeys,
+          hasApiKeys: apiKeyCount > 0,
+          apiKeyCount,
           savedSettings: u.savedSettings ? { ...u.savedSettings, apiKeys: undefined } : null,
         };
       });
@@ -730,7 +780,7 @@ async function startServer() {
   app.get("/api/gemini/status", (req, res) => {
     res.json({
       configured: Boolean(process.env.GEMINI_API_KEY),
-      model: "gemini-4-hydrogen"
+      model: "gemini-3.1-flash-lite"
     });
   });
 
@@ -814,6 +864,13 @@ async function startServer() {
 
   // --- STREAMING METADATA GENERATION ENDPOINT (SSE) ---
   app.post("/api/generate-metadata-stream", async (req, res) => {
+    const streamAbortController = new AbortController();
+    let clientClosed = false;
+    req.on("close", () => {
+      clientClosed = true;
+      streamAbortController.abort();
+    });
+
     try {
       const { base64Image, settings, apiKey, assetType, fileExtension } = req.body || {};
 
@@ -838,6 +895,8 @@ async function startServer() {
       const ai = getAiClient(customKey);
       const prompt = buildSeoPrompt(safeSettings, safeAssetType, safeExt);
 
+      if (clientClosed || res.writableEnded || res.destroyed) return;
+
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
@@ -858,19 +917,24 @@ async function startServer() {
         },
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: "application/json"
+          responseMimeType: "application/json",
+          abortSignal: streamAbortController.signal,
         }
       });
 
       for await (const chunk of responseStream) {
+        if (clientClosed || res.writableEnded || res.destroyed) break;
         if (chunk.text) {
           res.write(`data: ${JSON.stringify({ text: chunk.text })}\n\n`);
         }
       }
 
-      res.write("data: [DONE]\n\n");
-      res.end();
+      if (!clientClosed && !res.writableEnded && !res.destroyed) {
+        res.write("data: [DONE]\n\n");
+        res.end();
+      }
     } catch (err: any) {
+      if (clientClosed) return;
       const explicitStatus = Number(err?.status || 0);
       const cleanMsg = sharedExtractCleanUpstreamError(err, "Streaming failed");
       if (explicitStatus !== 400) {
@@ -878,7 +942,7 @@ async function startServer() {
       }
       if (!res.headersSent) {
         res.status(explicitStatus === 400 ? 400 : 500).json({ error: cleanMsg });
-      } else {
+      } else if (!res.writableEnded && !res.destroyed) {
         res.write(`data: ${JSON.stringify({ error: cleanMsg })}\n\n`);
         res.end();
       }
@@ -921,6 +985,13 @@ async function startServer() {
   });
 
   app.post("/api/gemini/generate-stream", requireAuth, async (req, res) => {
+    const streamAbortController = new AbortController();
+    let clientClosed = false;
+    req.on("close", () => {
+      clientClosed = true;
+      streamAbortController.abort();
+    });
+
     try {
       if (!process.env.GEMINI_API_KEY) {
         return res.status(503).json({ error: "Server Gemini API is not configured." });
@@ -936,6 +1007,8 @@ async function startServer() {
 
       const ai = getAiClient();
 
+      if (clientClosed || res.writableEnded || res.destroyed) return;
+
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
@@ -944,23 +1017,30 @@ async function startServer() {
       const responseStream = await ai.models.generateContentStream({
         model: safeModel,
         contents: prompt.trim(),
-        config: safeSystem ? { systemInstruction: safeSystem } : undefined
+        config: {
+          ...(safeSystem ? { systemInstruction: safeSystem } : {}),
+          abortSignal: streamAbortController.signal,
+        }
       });
 
       for await (const chunk of responseStream) {
+        if (clientClosed || res.writableEnded || res.destroyed) break;
         if (chunk.text) {
           res.write(`data: ${JSON.stringify({ text: chunk.text })}\n\n`);
         }
       }
 
-      res.write("data: [DONE]\n\n");
-      res.end();
+      if (!clientClosed && !res.writableEnded && !res.destroyed) {
+        res.write("data: [DONE]\n\n");
+        res.end();
+      }
     } catch (err: any) {
+      if (clientClosed) return;
       const cleanMsg = sharedExtractCleanUpstreamError(err, "Gemini streaming failed");
       console.error("Gemini stream proxy error:", cleanMsg);
       if (!res.headersSent) {
         res.status(500).json({ error: cleanMsg });
-      } else {
+      } else if (!res.writableEnded && !res.destroyed) {
         res.write(`data: ${JSON.stringify({ error: cleanMsg })}\n\n`);
         res.end();
       }

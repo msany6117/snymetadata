@@ -660,7 +660,7 @@ export default function FreepikConverter() {
               <Layers className="w-5 h-5 text-indigo-600" />
             </div>
             <h2 className="text-xl sm:text-3xl font-bold tracking-tight text-slate-900">
-              PSD Zip Maker
+              PSD &amp; Zip Maker
             </h2>
           </div>
 

@@ -233,7 +233,7 @@ export function extractEpsiPreviewCanvas(buffer: ArrayBuffer): HTMLCanvasElement
       for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
           const byteIdx = y * rowBytes + (x >> 3);
-          const bit = (rawBytes[byteIdx] >> (7 - (x & 7))) & 1;
+          const bit = byteIdx < rawBytes.length ? (rawBytes[byteIdx] >> (7 - (x & 7))) & 1 : 0;
           const v = bit ? 0 : 255;
           const idx = (y * width + x) * 4;
           out[idx] = v;
@@ -292,6 +292,7 @@ export function extractDosEpsTiffPreviewCanvas(buffer: ArrayBuffer): HTMLCanvasE
     if (tiff.getUint16(2, le) !== 42) return null;
 
     const ifdOffset = tiff.getUint32(4, le);
+    if (ifdOffset + 2 > tiffLength) return null;
     const numEntries = tiff.getUint16(ifdOffset, le);
 
     let width = 0;
@@ -355,7 +356,8 @@ export function extractDosEpsTiffPreviewCanvas(buffer: ArrayBuffer): HTMLCanvasE
         chunks.push(slice);
         totalRaw += slice.length;
       } else {
-        // PackBits decode
+        // PackBits decode with strict bounds and memory cap
+        const MAX_TIFF_RAW_BYTES = 64 * 1024 * 1024;
         const decoded: number[] = [];
         let p = 0;
         while (p < slice.length) {
@@ -363,9 +365,12 @@ export function extractDosEpsTiffPreviewCanvas(buffer: ArrayBuffer): HTMLCanvasE
           p++;
           if (n >= 0) {
             const cnt = n + 1;
+            if (totalRaw + decoded.length + cnt > MAX_TIFF_RAW_BYTES) return null;
             for (let k = 0; k < cnt && p < slice.length; k++) decoded.push(slice[p++]);
           } else if (n >= -127) {
+            if (p >= slice.length) break;
             const cnt = 1 - n;
+            if (totalRaw + decoded.length + cnt > MAX_TIFF_RAW_BYTES) return null;
             const b = slice[p++];
             for (let k = 0; k < cnt; k++) decoded.push(b);
           }
@@ -373,6 +378,7 @@ export function extractDosEpsTiffPreviewCanvas(buffer: ArrayBuffer): HTMLCanvasE
         const arr = new Uint8Array(decoded);
         chunks.push(arr);
         totalRaw += arr.length;
+        if (totalRaw > MAX_TIFF_RAW_BYTES) return null;
       }
     }
 
@@ -426,7 +432,7 @@ export function extractDosEpsTiffPreviewCanvas(buffer: ArrayBuffer): HTMLCanvasE
       for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
           const byteIdx = y * rowBytes + (x >> 3);
-          const bit = (raw[byteIdx] >> (7 - (x & 7))) & 1;
+          const bit = byteIdx < raw.length ? (raw[byteIdx] >> (7 - (x & 7))) & 1 : 0;
           const v = photometric === 0 ? (bit ? 0 : 255) : (bit ? 255 : 0);
           const outIdx = (y * width + x) * 4;
           out[outIdx] = v;
@@ -621,7 +627,14 @@ export function renderPostScriptPathsToCanvas(
       const y1 = parseFloat(bbMatch[2]);
       const x2 = parseFloat(bbMatch[3]);
       const y2 = parseFloat(bbMatch[4]);
-      if (!isNaN(x1) && !isNaN(y1) && !isNaN(x2) && !isNaN(y2) && x2 > x1 && y2 > y1) {
+      if (
+        Number.isFinite(x1) &&
+        Number.isFinite(y1) &&
+        Number.isFinite(x2) &&
+        Number.isFinite(y2) &&
+        x2 > x1 &&
+        y2 > y1
+      ) {
         bbx = x1;
         bby = y1;
         bbW = x2 - x1;
@@ -629,7 +642,7 @@ export function renderPostScriptPathsToCanvas(
       }
     }
 
-    if (bbW <= 0 || bbH <= 0) {
+    if (!Number.isFinite(bbW) || !Number.isFinite(bbH) || bbW <= 0 || bbH <= 0) {
       bbx = 0;
       bby = 0;
       bbW = 1000;
@@ -639,10 +652,12 @@ export function renderPostScriptPathsToCanvas(
     const aliasMap = extractPsAliases(psText);
 
     // Preserve exact BoundingBox aspect ratio within targetW x targetH
-    const maxTarget = Math.max(targetW, targetH);
+    const safeTargetW = Number.isFinite(targetW) && targetW > 0 ? targetW : 1000;
+    const safeTargetH = Number.isFinite(targetH) && targetH > 0 ? targetH : 1000;
+    const maxTarget = Math.min(8192, Math.max(safeTargetW, safeTargetH));
     const baseScale = Math.min(maxTarget / bbW, maxTarget / bbH);
-    const canvasW = Math.max(1, Math.round(bbW * baseScale));
-    const canvasH = Math.max(1, Math.round(bbH * baseScale));
+    const canvasW = Math.min(8192, Math.max(1, Math.round(bbW * baseScale)));
+    const canvasH = Math.min(8192, Math.max(1, Math.round(bbH * baseScale)));
 
     // Strip DOS binary header before %!PS-Adobe if present
     let workingText = psText;
@@ -1520,59 +1535,71 @@ export function svgPathToPostScript(d: string): string {
 
     switch (cmd) {
       case 'M':
-        if (args.length >= 2) {
+        if (args.length >= 2 && Number.isFinite(args[0]) && Number.isFinite(args[1])) {
           currentX = args[0];
           currentY = args[1];
           commands.push(`${currentX.toFixed(2)} ${currentY.toFixed(2)} moveto`);
         }
         break;
       case 'm':
-        if (args.length >= 2) {
+        if (args.length >= 2 && Number.isFinite(args[0]) && Number.isFinite(args[1])) {
           currentX += args[0];
           currentY += args[1];
           commands.push(`${currentX.toFixed(2)} ${currentY.toFixed(2)} moveto`);
         }
         break;
       case 'L':
-        for (let i = 0; i < args.length; i += 2) {
+        for (let i = 0; i + 1 < args.length; i += 2) {
+          if (!Number.isFinite(args[i]) || !Number.isFinite(args[i + 1])) continue;
           currentX = args[i];
           currentY = args[i + 1];
           commands.push(`${currentX.toFixed(2)} ${currentY.toFixed(2)} lineto`);
         }
         break;
       case 'l':
-        for (let i = 0; i < args.length; i += 2) {
+        for (let i = 0; i + 1 < args.length; i += 2) {
+          if (!Number.isFinite(args[i]) || !Number.isFinite(args[i + 1])) continue;
           currentX += args[i];
           currentY += args[i + 1];
           commands.push(`${currentX.toFixed(2)} ${currentY.toFixed(2)} lineto`);
         }
         break;
       case 'H':
-        if (args.length >= 1) {
+        if (args.length >= 1 && Number.isFinite(args[0])) {
           currentX = args[0];
           commands.push(`${currentX.toFixed(2)} ${currentY.toFixed(2)} lineto`);
         }
         break;
       case 'h':
-        if (args.length >= 1) {
+        if (args.length >= 1 && Number.isFinite(args[0])) {
           currentX += args[0];
           commands.push(`${currentX.toFixed(2)} ${currentY.toFixed(2)} lineto`);
         }
         break;
       case 'V':
-        if (args.length >= 1) {
+        if (args.length >= 1 && Number.isFinite(args[0])) {
           currentY = args[0];
           commands.push(`${currentX.toFixed(2)} ${currentY.toFixed(2)} lineto`);
         }
         break;
       case 'v':
-        if (args.length >= 1) {
+        if (args.length >= 1 && Number.isFinite(args[0])) {
           currentY += args[0];
           commands.push(`${currentX.toFixed(2)} ${currentY.toFixed(2)} lineto`);
         }
         break;
       case 'C':
-        for (let i = 0; i < args.length; i += 6) {
+        for (let i = 0; i + 5 < args.length; i += 6) {
+          if (
+            !Number.isFinite(args[i]) ||
+            !Number.isFinite(args[i + 1]) ||
+            !Number.isFinite(args[i + 2]) ||
+            !Number.isFinite(args[i + 3]) ||
+            !Number.isFinite(args[i + 4]) ||
+            !Number.isFinite(args[i + 5])
+          ) {
+            continue;
+          }
           commands.push(
             `${args[i].toFixed(2)} ${args[i + 1].toFixed(2)} ${args[i + 2].toFixed(2)} ${args[i + 3].toFixed(2)} ${args[i + 4].toFixed(2)} ${args[i + 5].toFixed(2)} curveto`
           );
@@ -1581,7 +1608,17 @@ export function svgPathToPostScript(d: string): string {
         }
         break;
       case 'c':
-        for (let i = 0; i < args.length; i += 6) {
+        for (let i = 0; i + 5 < args.length; i += 6) {
+          if (
+            !Number.isFinite(args[i]) ||
+            !Number.isFinite(args[i + 1]) ||
+            !Number.isFinite(args[i + 2]) ||
+            !Number.isFinite(args[i + 3]) ||
+            !Number.isFinite(args[i + 4]) ||
+            !Number.isFinite(args[i + 5])
+          ) {
+            continue;
+          }
           commands.push(
             `${(currentX + args[i]).toFixed(2)} ${(currentY + args[i + 1]).toFixed(2)} ${(currentX + args[i + 2]).toFixed(2)} ${(currentY + args[i + 3]).toFixed(2)} ${(currentX + args[i + 4]).toFixed(2)} ${(currentY + args[i + 5]).toFixed(2)} curveto`
           );
@@ -1637,7 +1674,8 @@ export function convertSvgToPostScriptBody(svgText: string): { psCommands: strin
       const d = dMatch[1];
       const fill = fillMatch ? fillMatch[1] : '#1e293b';
       const stroke = strokeMatch ? strokeMatch[1] : 'none';
-      const strokeWidth = strokeWidthMatch ? parseFloat(strokeWidthMatch[1]) : 1;
+      const parsedStrokeWidth = strokeWidthMatch ? parseFloat(strokeWidthMatch[1]) : 1;
+      const strokeWidth = Number.isFinite(parsedStrokeWidth) && parsedStrokeWidth >= 0 ? parsedStrokeWidth : 1;
 
       const psPath = svgPathToPostScript(d);
       if (!psPath) continue;
@@ -2312,16 +2350,18 @@ export async function convertFileToFreepikVectorPack(
     }
 
     const { psCommands, width, height } = convertSvgToPostScriptBody(svgContent);
-    const docW = Math.max(1, Math.round(options.targetWidth || width || 1000));
-    const docH = Math.max(1, Math.round(options.targetHeight || height || 1000));
+    const rawDocW = Number.isFinite(options.targetWidth) && (options.targetWidth ?? 0) > 0 ? options.targetWidth! : (width || 1000);
+    const rawDocH = Number.isFinite(options.targetHeight) && (options.targetHeight ?? 0) > 0 ? options.targetHeight! : (height || 1000);
+    const docW = Math.min(12000, Math.max(1, Math.round(rawDocW)));
+    const docH = Math.min(12000, Math.max(1, Math.round(rawDocH)));
 
     const img = await loadImage(fileOrUrl);
     isArtworkTransparent = detectTransparency(img);
 
     const svgMax = Math.max(docW, docH);
     const svgScale = svgMax > 0 && svgMax < 3600 ? 3600 / svgMax : 1;
-    const renderW = Math.max(1, Math.round(docW * svgScale));
-    const renderH = Math.max(1, Math.round(docH * svgScale));
+    const renderW = Math.min(12000, Math.max(1, Math.round(docW * svgScale)));
+    const renderH = Math.min(12000, Math.max(1, Math.round(docH * svgScale)));
 
     artworkCanvas = document.createElement('canvas');
     artworkCanvas.width = renderW;
@@ -2347,8 +2387,10 @@ export async function convertFileToFreepikVectorPack(
     const img = await loadImage(fileOrUrl);
     isArtworkTransparent = detectTransparency(img);
 
-    const docW = Math.max(1, Math.round(options.targetWidth || img.naturalWidth || img.width || 4000));
-    const docH = Math.max(1, Math.round(options.targetHeight || img.naturalHeight || img.height || 4000));
+    const rawDocW = Number.isFinite(options.targetWidth) && (options.targetWidth ?? 0) > 0 ? options.targetWidth! : (img.naturalWidth || img.width || 4000);
+    const rawDocH = Number.isFinite(options.targetHeight) && (options.targetHeight ?? 0) > 0 ? options.targetHeight! : (img.naturalHeight || img.height || 4000);
+    const docW = Math.min(12000, Math.max(1, Math.round(rawDocW)));
+    const docH = Math.min(12000, Math.max(1, Math.round(rawDocH)));
 
     artworkCanvas = document.createElement('canvas');
     artworkCanvas.width = docW;

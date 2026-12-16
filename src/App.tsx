@@ -73,6 +73,24 @@ export default function App() {
   const autoSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const batchClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const generateSafeId = (prefix = ''): string => {
+    try {
+      if (typeof crypto !== 'undefined') {
+        if (typeof crypto.randomUUID === 'function') {
+          return `${prefix}${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+        }
+        if (typeof crypto.getRandomValues === 'function') {
+          const buf = new Uint8Array(6);
+          crypto.getRandomValues(buf);
+          return `${prefix}${Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+        }
+      }
+    } catch {
+      // Fallback if crypto is restricted
+    }
+    return `${prefix}${Date.now().toString(36)}${Math.floor(performance.now() * 1000).toString(36)}`;
+  };
+
   const normalizeSettings = (raw: any): GenerationSettings => {
     const base: GenerationSettings = {
       platform: 'Adobe Stock',
@@ -89,20 +107,35 @@ export default function App() {
       geminiModel: 'gemini-3.1-flash-lite',
       groqModel: 'auto'
     };
-    if (!raw || typeof raw !== 'object') return base;
-    const validKeys = Array.isArray(raw.apiKeys) && !(raw.apiKeys.length > 0 && typeof raw.apiKeys[0] === 'string')
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
+    const validKeys = Array.isArray(raw.apiKeys)
       ? raw.apiKeys
+          .filter((k: any) => k && typeof k === 'object' && !Array.isArray(k) && typeof k.key === 'string')
+          .slice(0, 30)
+          .map((k: any, idx: number) => ({
+            id: typeof k.id === 'string' && k.id.trim() ? k.id.trim().slice(0, 64) : `key_${idx}`,
+            label: typeof k.label === 'string' ? k.label.slice(0, 80) : 'API Key',
+            key: k.key.trim().slice(0, 512),
+            provider: (k.provider === 'Groq' ? 'Groq' : 'Gemini') as 'Gemini' | 'Groq',
+          }))
       : [];
+    const rawKw = Number(raw.keywordCount);
+    const keywordCount = Number.isFinite(rawKw) ? Math.max(1, Math.min(60, Math.round(rawKw))) : base.keywordCount;
     return {
       ...base,
-      ...raw,
+      platform: typeof raw.platform === 'string' && raw.platform.trim() ? raw.platform.trim().slice(0, 60) : base.platform,
+      titleLength: typeof raw.titleLength === 'string' && raw.titleLength.trim() ? raw.titleLength.trim().slice(0, 30) : base.titleLength,
+      keywordCount,
+      prefix: typeof raw.prefix === 'string' ? raw.prefix.slice(0, 80) : base.prefix,
+      suffix: typeof raw.suffix === 'string' ? raw.suffix.slice(0, 80) : base.suffix,
+      negativeKeywords: typeof raw.negativeKeywords === 'string' ? raw.negativeKeywords.slice(0, 1000) : base.negativeKeywords,
       apiKeys: validKeys,
       activeKeyId: validKeys.some((k: any) => k.id === raw.activeKeyId) ? raw.activeKeyId : (validKeys[0]?.id || null),
       transparentBackground: Boolean(raw.transparentBackground),
       includeFormatInTitle: Boolean(raw.includeFormatInTitle),
       batchSpeed: raw.batchSpeed === 'turbo' ? 'turbo' : 'safe',
       geminiModel: raw.geminiModel === 'gemini-4-hydrogen' ? 'gemini-4-hydrogen' : 'gemini-3.1-flash-lite',
-      groqModel: typeof raw.groqModel === 'string' && raw.groqModel.trim() ? raw.groqModel : 'auto'
+      groqModel: typeof raw.groqModel === 'string' && raw.groqModel.trim() ? raw.groqModel.trim().slice(0, 120) : 'auto'
     };
   };
 
@@ -156,7 +189,10 @@ export default function App() {
       try {
         const savedUser = localStorage.getItem('lenslogic_user');
         if (savedUser) {
-          currentUser = JSON.parse(savedUser);
+          const parsed = JSON.parse(savedUser);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.uid === 'string' && parsed.uid.trim()) {
+            currentUser = parsed;
+          }
         }
       } catch (e) {
         console.error("Error restoring session:", e);
@@ -164,7 +200,7 @@ export default function App() {
 
       if (!currentUser) {
         // Auto-initialize persistent guest session immediately so UI renders without blocking
-        const guestUid = 'guest_' + Math.random().toString(36).substring(2, 11);
+        const guestUid = generateSafeId('guest_');
         currentUser = {
           uid: guestUid,
           email: 'guest@lenslogic.ai',
@@ -288,7 +324,7 @@ export default function App() {
     setTechBgMounted(false);
     setFileSizeMounted(false);
     setStudioSessionKey(k => k + 1);
-    const guestUid = 'guest_' + Math.random().toString(36).substring(2, 11);
+    const guestUid = generateSafeId('guest_');
     const guestUser = {
       uid: guestUid,
       email: 'guest@lenslogic.ai',
@@ -489,7 +525,7 @@ export default function App() {
         }
 
         return {
-          id: Math.random().toString(36).substring(7),
+          id: generateSafeId('asset_'),
           file,
           fileName,
           userId: user?.uid || '',
@@ -979,10 +1015,12 @@ export default function App() {
       const rows = imagesRef.current.map((img) => {
         const filename = sanitizeFreepikCell(img.fileName || img.file?.name || 'unnamed_asset');
         const title = sanitizeFreepikCell(img.title || '');
-        const tags = (img.keywords || [])
-          .map((kw) => sanitizeFreepikCell(kw).replace(/,/g, ''))
-          .filter(Boolean)
-          .join(',');
+        const tags = neutralizeCsvFormula(
+          (img.keywords || [])
+            .map((kw) => sanitizeFreepikCell(kw).replace(/,/g, ''))
+            .filter(Boolean)
+            .join(',')
+        );
         return `${filename};${title};${tags}`;
       });
       csv = [header, ...rows].join('\n');
@@ -1089,7 +1127,7 @@ export default function App() {
     home: 'Home',
     about: 'About',
     metadata: 'Metadata Generator',
-    studio: 'PSD Zip Maker',
+    studio: 'PSD & Zip Maker',
     techbg: 'BG Studio',
     filesize: 'File Size Expander',
     settings: 'AI Configuration',
@@ -1215,7 +1253,7 @@ export default function App() {
               <SidebarItem 
                 active={activeTab === 'studio'} 
                 icon={<Layers className="w-4 h-4 text-indigo-600" />} 
-                label="PSD Zip Maker" 
+                label="PSD & Zip Maker" 
                 onClick={() => setActiveTab('studio')} 
               />
               <SidebarItem 
@@ -1462,7 +1500,7 @@ export default function App() {
                 <SidebarItem
                   active={activeTab === 'studio'}
                   icon={<Layers className="w-4 h-4 text-indigo-600" />}
-                  label="PSD Zip Maker"
+                  label="PSD & Zip Maker"
                   onClick={() => handleSelectTab('studio')}
                 />
                 <SidebarItem
@@ -1978,7 +2016,7 @@ export default function App() {
                       </header>
                       <button 
                         onClick={() => {
-                          const id = Math.random().toString(36).substring(7);
+                          const id = generateSafeId('key_');
                           setSettings(s => ({ 
                             ...s, 
                             apiKeys: [...s.apiKeys, { id, label: 'Gemini Key', key: '', provider: 'Gemini' }],
@@ -2012,7 +2050,7 @@ export default function App() {
                               const cleaned = e.target.value.trim();
                               if (!cleaned) return;
                               const detectedProvider = cleaned.startsWith('gsk_') ? 'Groq' : 'Gemini';
-                              const id = Math.random().toString(36).substring(7);
+                              const id = generateSafeId('key_');
                               setSettings(s => ({
                                 ...s,
                                 apiKeys: [
@@ -2394,7 +2432,8 @@ const MetadataRow = React.memo(function MetadataRow({
 
   const handlePreviewUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
+    e.target.value = '';
+    if (file && (!file.type || file.type.startsWith('image/'))) {
       onSetPreview(file);
     }
   };

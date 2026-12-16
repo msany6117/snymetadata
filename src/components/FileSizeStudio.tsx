@@ -1,5 +1,4 @@
-import React, { useState, useCallback, useEffect, useRef } from 'react';
-import JSZip from 'jszip';
+import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { useDropzone } from 'react-dropzone';
 import {
   Upload,
@@ -14,16 +13,23 @@ import {
   Image as ImageIcon,
   FileCode2,
   Sparkles,
+  ArrowUpRight,
+  ArrowDownRight,
+  ShieldCheck,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { formatBytes } from '../services/freepikService';
 import {
-  expandFileSizeLossless,
   MIN_1MB_BYTES,
   STRICT_MAX_UNDER_30MB_BYTES,
+  parseImageDimensionsFromBytes,
+  buildSingleStoreZipBlob,
 } from '../services/fileSizeService';
+import { FileSizeWorkerPool } from '../services/fileSizeWorkerClient';
 
+type OperationMode = 'increase' | 'decrease';
 type SizeMode = 'range' | 'fixed';
+type ReduceStrategy = 'max' | 'metadata_only';
 
 interface QueuedSizeFile {
   id: string;
@@ -41,33 +47,114 @@ interface QueuedSizeFile {
   status: 'idle' | 'processing' | 'done' | 'error';
   error?: string;
   outputBlob?: Blob;
-  outputUrl?: string;
+}
+
+interface ZipInfo {
+  url: string;
+  fileName: string;
+  sizeFormatted: string;
+  count: number;
 }
 
 const MB = 1024 * 1024;
 const MAX_SAFE_MB = 29.5;
 const MIN_SAFE_MB = 1.1;
+const MIN_DECREASE_INPUT_BYTES = 39 * MB;
+const TARGET_UNDER_40MB_BYTES = 40 * MB;
+const MAX_THUMBNAILS = 60;
+const HEADER_SLICE_BYTES = 65536;
+
+const HEADER_DIM_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'psd', 'psb']);
+const THUMB_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg']);
+const VECTOR_ICON_EXTS = new Set(['eps', 'ai', 'pdf', 'svg', 'psd', 'psb']);
 
 function clampMb(val: number): number {
   if (!Number.isFinite(val)) return 2;
   return Math.max(MIN_SAFE_MB, Math.min(MAX_SAFE_MB, Math.round(val * 10) / 10));
 }
 
-function getPreviewDimensions(file: File): Promise<{ previewUrl: string | null; width?: number; height?: number }> {
-  const ext = (file.name.split('.').pop() || '').toLowerCase();
-  const isImage = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'].includes(ext);
-  if (!isImage) {
-    return Promise.resolve({ previewUrl: null });
+function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+let sharedThumbCanvas: HTMLCanvasElement | null = null;
+function getThumbCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!sharedThumbCanvas) {
+    sharedThumbCanvas = document.createElement('canvas');
+    sharedThumbCanvas.width = 88;
+    sharedThumbCanvas.height = 88;
   }
+  return sharedThumbCanvas;
+}
+
+async function generateTinyThumbnail(file: File, ext: string): Promise<{
+  previewUrl: string | null;
+  width?: number;
+  height?: number;
+}> {
+  const canvas = getThumbCanvas();
+  if (!canvas) return { previewUrl: null };
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return { previewUrl: null };
+
+  // Fast native downsampled decode via createImageBitmap (does NOT keep full-res bitmap)
+  if (ext !== 'svg' && typeof createImageBitmap === 'function') {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = await createImageBitmap(file, {
+        resizeWidth: 88,
+        resizeHeight: 88,
+        resizeQuality: 'low',
+      });
+      ctx.clearRect(0, 0, 88, 88);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 0, 88, 88);
+      const scale = Math.max(88 / Math.max(1, bitmap.width), 88 / Math.max(1, bitmap.height));
+      const dw = bitmap.width * scale;
+      const dh = bitmap.height * scale;
+      ctx.drawImage(bitmap, (88 - dw) / 2, (88 - dh) / 2, dw, dh);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      return { previewUrl: dataUrl };
+    } catch {
+      // Fallback below
+    } finally {
+      if (bitmap) {
+        try {
+          bitmap.close();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  // Fallback for SVG or browsers without ImageBitmap resize options
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      resolve({
-        previewUrl: url,
-        width: img.naturalWidth || img.width || undefined,
-        height: img.naturalHeight || img.height || undefined,
-      });
+      try {
+        const w = img.naturalWidth || img.width || 0;
+        const h = img.naturalHeight || img.height || 0;
+        if (w > 0 && h > 0) {
+          ctx.clearRect(0, 0, 88, 88);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillRect(0, 0, 88, 88);
+          const scale = Math.max(88 / w, 88 / h);
+          const dw = w * scale;
+          const dh = h * scale;
+          ctx.drawImage(img, (88 - dw) / 2, (88 - dh) / 2, dw, dh);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          resolve({ previewUrl: dataUrl, width: w, height: h });
+        } else {
+          resolve({ previewUrl: null });
+        }
+      } catch {
+        resolve({ previewUrl: null });
+      } finally {
+        URL.revokeObjectURL(url);
+      }
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
@@ -77,11 +164,200 @@ function getPreviewDimensions(file: File): Promise<{ previewUrl: string | null; 
   });
 }
 
+async function readQuickMetadataAndThumb(
+  file: File,
+  ext: string,
+  includeThumb: boolean
+): Promise<{ previewUrl: string | null; width?: number; height?: number }> {
+  let width: number | undefined;
+  let height: number | undefined;
+
+  if (HEADER_DIM_EXTS.has(ext)) {
+    try {
+      const sliceLen = Math.min(file.size, HEADER_SLICE_BYTES);
+      const buf = await file.slice(0, sliceLen).arrayBuffer();
+      const dims = parseImageDimensionsFromBytes(new Uint8Array(buf), ext);
+      if (dims) {
+        width = dims.width;
+        height = dims.height;
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  let previewUrl: string | null = null;
+  if (includeThumb && THUMB_EXTS.has(ext)) {
+    const thumb = await generateTinyThumbnail(file, ext);
+    previewUrl = thumb.previewUrl;
+    if (!width && thumb.width) width = thumb.width;
+    if (!height && thumb.height) height = thumb.height;
+  }
+
+  return { previewUrl, width, height };
+}
+
+function triggerBrowserDownload(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 3000);
+}
+
+interface QueueFileRowProps {
+  item: QueuedSizeFile;
+  operationMode: OperationMode;
+  isProcessing: boolean;
+  onDownload: (item: QueuedSizeFile) => void;
+  onRemove: (id: string) => void;
+}
+
+const QueueFileRow = React.memo(function QueueFileRow({
+  item,
+  operationMode,
+  isProcessing,
+  onDownload,
+  onRemove,
+}: QueueFileRowProps) {
+  return (
+    <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 hover:bg-slate-50/70 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_72px]">
+      <div className="flex items-center gap-3.5 min-w-0">
+        <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+          {item.previewUrl ? (
+            <img
+              src={item.previewUrl}
+              alt={item.file.name}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover"
+            />
+          ) : VECTOR_ICON_EXTS.has(item.ext) ? (
+            <FileCode2 className="w-5 h-5 text-indigo-600" />
+          ) : (
+            <ImageIcon className="w-5 h-5 text-slate-400" />
+          )}
+        </div>
+
+        <div className="min-w-0">
+          <p className="text-xs font-bold text-slate-900 truncate">{item.file.name}</p>
+          <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-500">
+            <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono font-bold text-slate-700 uppercase text-[10px]">
+              {item.ext || 'FILE'}
+            </span>
+            {item.width && item.height && (
+              <span className="font-mono text-slate-600">
+                {item.width} &times; {item.height} px (Unchanged)
+              </span>
+            )}
+            <span className="font-mono">
+              Original:{' '}
+              <strong
+                className={
+                  item.originalBytes < MIN_1MB_BYTES ? 'text-amber-600' : 'text-slate-700'
+                }
+              >
+                {formatBytes(item.originalBytes)}
+              </strong>
+            </span>
+            {item.finalBytes !== undefined && (
+              <span className="font-mono text-emerald-700 font-bold">
+                &rarr; {formatBytes(item.finalBytes)}
+                {operationMode === 'decrease' && item.finalBytes < item.originalBytes && (
+                  <span className="ml-1 text-[10px] text-emerald-600">
+                    (-{(((item.originalBytes - item.finalBytes) / item.originalBytes) * 100).toFixed(1)}%)
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
+          {item.method && item.status === 'done' && (
+            <p className="text-[10px] text-slate-400 mt-0.5">
+              {item.method}
+              {item.verified ? ' · Integrity Verified' : ''}
+            </p>
+          )}
+          {item.error && (
+            <p className="text-[11px] text-rose-600 font-medium mt-0.5 flex items-center gap-1">
+              <AlertCircle className="w-3 h-3 shrink-0" />
+              <span>{item.error}</span>
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+        {item.status === 'idle' && (
+          <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-semibold">
+            Queued
+          </span>
+        )}
+        {item.status === 'processing' && (
+          <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[11px] font-bold inline-flex items-center gap-1.5">
+            <RefreshCw className="w-3 h-3 animate-spin" />
+            {operationMode === 'decrease' ? 'Optimizing...' : 'Boosting...'}
+          </span>
+        )}
+        {item.status === 'done' && item.outputBlob && (
+          <>
+            <span
+              className={cn(
+                'px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1',
+                item.skipped
+                  ? 'bg-slate-100 text-slate-600'
+                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              )}
+            >
+              <CheckCircle2 className="w-3 h-3" />
+              {item.skipped
+                ? 'Untouched'
+                : operationMode === 'decrease'
+                  ? item.finalBytes !== undefined && item.finalBytes < TARGET_UNDER_40MB_BYTES
+                    ? 'Under 40 MB'
+                    : 'Reduced'
+                  : 'Ready'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onDownload(item)}
+              className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Download className="w-3 h-3" />
+              Save
+            </button>
+          </>
+        )}
+        {item.status === 'error' && (
+          <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">
+            Failed
+          </span>
+        )}
+
+        <button
+          type="button"
+          onClick={() => onRemove(item.id)}
+          disabled={isProcessing}
+          title="Remove file"
+          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-40"
+        >
+          <Trash2 className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+});
+
 export default function FileSizeStudio() {
   const [items, setItems] = useState<QueuedSizeFile[]>([]);
   const itemsRef = useRef<QueuedSizeFile[]>(items);
   itemsRef.current = items;
 
+  const [operationMode, setOperationMode] = useState<OperationMode>('increase');
   const [sizeMode, setSizeMode] = useState<SizeMode>('range');
   const [fixedMb, setFixedMb] = useState<number>(3.0);
   const [minRangeMb, setMinRangeMb] = useState<number>(1.5);
@@ -89,17 +365,23 @@ export default function FileSizeStudio() {
   const [skipAlreadyLarger, setSkipAlreadyLarger] = useState<boolean>(true);
   const [includeSkippedInZip, setIncludeSkippedInZip] = useState<boolean>(true);
 
+  const [reduceStrategy, setReduceStrategy] = useState<ReduceStrategy>('max');
+  const [preserveColorProfile, setPreserveColorProfile] = useState<boolean>(true);
+  const [preserveMetadata, setPreserveMetadata] = useState<boolean>(false);
+
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [progress, setProgress] = useState<{ completed: number; total: number; currentName: string } | null>(null);
   const [isZipping, setIsZipping] = useState<boolean>(false);
-  const [zipInfo, setZipInfo] = useState<{ url: string; fileName: string; sizeFormatted: string; count: number } | null>(null);
+  const [zipProgress, setZipProgress] = useState<{ completed: number; total: number } | null>(null);
+  const [zipInfo, setZipInfo] = useState<ZipInfo | null>(null);
   const [zipError, setZipError] = useState<string | null>(null);
+  const [filterNotice, setFilterNotice] = useState<string | null>(null);
   const zipUrlRef = useRef<string | null>(null);
   const mountedRef = useRef<boolean>(true);
   const dropSeqRef = useRef<number>(0);
   const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const workerPoolRef = useRef<FileSizeWorkerPool | null>(null);
 
-  // Revoke all allocated object URLs and clear timers on unmount
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -108,11 +390,14 @@ export default function FileSizeStudio() {
         clearTimeout(progressTimerRef.current);
         progressTimerRef.current = null;
       }
-      itemsRef.current.forEach((item) => {
-        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-        if (item.outputUrl) URL.revokeObjectURL(item.outputUrl);
-      });
-      if (zipUrlRef.current) URL.revokeObjectURL(zipUrlRef.current);
+      if (workerPoolRef.current) {
+        workerPoolRef.current.dispose();
+        workerPoolRef.current = null;
+      }
+      if (zipUrlRef.current) {
+        URL.revokeObjectURL(zipUrlRef.current);
+        zipUrlRef.current = null;
+      }
     };
   }, []);
 
@@ -122,6 +407,7 @@ export default function FileSizeStudio() {
       zipUrlRef.current = null;
     }
     setZipInfo(null);
+    setZipProgress(null);
     setZipError(null);
   }, []);
 
@@ -140,52 +426,111 @@ export default function FileSizeStudio() {
     (acceptedFiles: File[]) => {
       if (!acceptedFiles.length) return;
       clearZipResult();
-      const mySeq = dropSeqRef.current;
 
-      const loadBatch = async () => {
-        const added: QueuedSizeFile[] = [];
-        const CONCURRENCY = 6;
-        for (let i = 0; i < acceptedFiles.length; i += CONCURRENCY) {
-          if (!mountedRef.current || dropSeqRef.current !== mySeq) {
-            added.forEach((a) => {
-              if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
-            });
+      let filesToQueue = acceptedFiles;
+      if (operationMode === 'decrease') {
+        const eligible = acceptedFiles.filter((f) => f.size >= MIN_DECREASE_INPUT_BYTES);
+        const skippedSmall = acceptedFiles.length - eligible.length;
+        if (skippedSmall > 0) {
+          setFilterNotice(
+            `${skippedSmall} file${skippedSmall > 1 ? 's' : ''} under 39 MB skipped automatically (39 MB+ only).`
+          );
+        } else {
+          setFilterNotice(null);
+        }
+        if (eligible.length === 0) return;
+        filesToQueue = eligible;
+      } else {
+        setFilterNotice(null);
+      }
+
+      const mySeq = dropSeqRef.current;
+      const baseStamp = Date.now();
+
+      // Immediately queue every dropped file in one state update (<5ms, zero UI lag)
+      const immediateItems: QueuedSizeFile[] = filesToQueue.map((file, idx) => {
+        const ext = (file.name.split('.').pop() || '').toLowerCase();
+        return {
+          id: `${baseStamp}_${idx}_${Math.random().toString(36).slice(2, 8)}`,
+          file,
+          ext,
+          previewUrl: null,
+          originalBytes: file.size,
+          targetBytes: pickTargetBytes(),
+          status: 'idle',
+        };
+      });
+
+      const existingThumbCount = itemsRef.current.reduce(
+        (acc, it) => acc + (it.previewUrl ? 1 : 0),
+        0
+      );
+      setItems((prev) => [...prev, ...immediateItems]);
+
+      // Background progressive lightweight header & tiny thumbnail loader
+      const runMetaQueue = async () => {
+        const pendingPatches = new Map<
+          string,
+          { previewUrl?: string | null; width?: number; height?: number }
+        >();
+        let lastFlush = 0;
+        let thumbsBudget = Math.max(0, MAX_THUMBNAILS - existingThumbCount);
+
+        const flushPatches = () => {
+          if (pendingPatches.size === 0 || !mountedRef.current || dropSeqRef.current !== mySeq) {
+            pendingPatches.clear();
             return;
           }
-          const chunk = acceptedFiles.slice(i, i + CONCURRENCY);
-          const resolved = await Promise.all(
-            chunk.map(async (file) => {
-              const ext = (file.name.split('.').pop() || '').toLowerCase();
-              const info = await getPreviewDimensions(file);
+          const snapshot = new Map(pendingPatches);
+          pendingPatches.clear();
+          lastFlush = performance.now();
+          setItems((prev) => {
+            let changed = false;
+            const next = prev.map((it) => {
+              const patch = snapshot.get(it.id);
+              if (!patch) return it;
+              changed = true;
               return {
-                id: `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
-                file,
-                ext,
-                previewUrl: info.previewUrl,
-                width: info.width,
-                height: info.height,
-                originalBytes: file.size,
-                targetBytes: pickTargetBytes(),
-                status: 'idle' as const,
+                ...it,
+                previewUrl: patch.previewUrl ?? it.previewUrl,
+                width: patch.width ?? it.width,
+                height: patch.height ?? it.height,
               };
-            })
-          );
-          added.push(...resolved);
-        }
-        if (!mountedRef.current || dropSeqRef.current !== mySeq) {
-          added.forEach((a) => {
-            if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+            });
+            return changed ? next : prev;
           });
-          return;
-        }
-        setItems((prev) => [...prev, ...added]);
+        };
+
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < immediateItems.length) {
+            if (!mountedRef.current || dropSeqRef.current !== mySeq) return;
+            const target = immediateItems[cursor++];
+            const canThumb = thumbsBudget > 0 && THUMB_EXTS.has(target.ext);
+            if (canThumb) thumbsBudget--;
+
+            if (HEADER_DIM_EXTS.has(target.ext) || canThumb) {
+              const info = await readQuickMetadataAndThumb(target.file, target.ext, canThumb);
+              if (info.previewUrl || info.width || info.height) {
+                pendingPatches.set(target.id, info);
+              }
+              if (performance.now() - lastFlush >= 100) {
+                flushPatches();
+              }
+              await yieldToMain();
+            }
+          }
+        };
+
+        await Promise.all([worker(), worker()]);
+        flushPatches();
       };
 
-      loadBatch().catch((err) => {
-        console.error('Failed to read dropped files:', err);
+      runMetaQueue().catch((err) => {
+        console.error('Failed to read file metadata:', err);
       });
     },
-    [clearZipResult, pickTargetBytes]
+    [clearZipResult, operationMode, pickTargetBytes]
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -205,24 +550,74 @@ export default function FileSizeStudio() {
     multiple: true,
   } as any);
 
-  const removeItem = (id: string) => {
-    clearZipResult();
-    setItems((prev) => {
-      const target = prev.find((i) => i.id === id);
-      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
-      if (target?.outputUrl) URL.revokeObjectURL(target.outputUrl);
-      return prev.filter((i) => i.id !== id);
-    });
-  };
+  const removeItem = useCallback(
+    (id: string) => {
+      clearZipResult();
+      setItems((prev) => prev.filter((i) => i.id !== id));
+    },
+    [clearZipResult]
+  );
+
+  const handleDownloadItem = useCallback((item: QueuedSizeFile) => {
+    const blob = item.outputBlob ?? item.file;
+    triggerBrowserDownload(blob, item.file.name);
+  }, []);
 
   const clearAll = () => {
     dropSeqRef.current++;
+    if (workerPoolRef.current) {
+      workerPoolRef.current.dispose();
+      workerPoolRef.current = null;
+    }
     clearZipResult();
-    itemsRef.current.forEach((item) => {
-      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-      if (item.outputUrl) URL.revokeObjectURL(item.outputUrl);
-    });
+    setFilterNotice(null);
     setItems([]);
+  };
+
+  const handleSwitchOperationMode = (nextMode: OperationMode) => {
+    if (nextMode === operationMode || isProcessing) return;
+    clearZipResult();
+    setOperationMode(nextMode);
+
+    if (nextMode === 'decrease') {
+      const prevItems = itemsRef.current;
+      const eligible = prevItems.filter((item) => item.originalBytes >= MIN_DECREASE_INPUT_BYTES);
+      const removedCount = prevItems.length - eligible.length;
+      if (removedCount > 0) {
+        setFilterNotice(
+          `${removedCount} file${removedCount > 1 ? 's' : ''} under 39 MB removed automatically (39 MB+ only).`
+        );
+      } else {
+        setFilterNotice(null);
+      }
+      setItems(
+        eligible.map((item) => ({
+          ...item,
+          finalBytes: undefined,
+          method: undefined,
+          skipped: undefined,
+          verified: undefined,
+          status: 'idle',
+          error: undefined,
+          outputBlob: undefined,
+        }))
+      );
+      return;
+    }
+
+    setFilterNotice(null);
+    setItems((prev) =>
+      prev.map((item) => ({
+        ...item,
+        finalBytes: undefined,
+        method: undefined,
+        skipped: undefined,
+        verified: undefined,
+        status: 'idle',
+        error: undefined,
+        outputBlob: undefined,
+      }))
+    );
   };
 
   const handleProcessAll = async (onlyPending = false) => {
@@ -237,73 +632,106 @@ export default function FileSizeStudio() {
     setIsProcessing(true);
     setProgress({ completed: 0, total: targets.length, currentName: targets[0].file.name });
 
-    // Assign fresh target sizes per current settings before starting
+    if (!workerPoolRef.current) {
+      workerPoolRef.current = new FileSizeWorkerPool(2);
+    }
+    const pool = workerPoolRef.current;
+    const myRunSeq = dropSeqRef.current;
+
     const targetMap = new Map<string, number>();
     targets.forEach((item) => {
       targetMap.set(item.id, pickTargetBytes());
     });
 
-    const queue = [...targets];
+    const pendingPatches = new Map<string, Partial<QueuedSizeFile>>();
     let completedCount = 0;
-    const CONCURRENCY = 3;
+    let latestName = targets[0].file.name;
+    let lastFlush = 0;
+
+    const flushBatchUpdates = (force = false) => {
+      if (!mountedRef.current || dropSeqRef.current !== myRunSeq) {
+        pendingPatches.clear();
+        return;
+      }
+      if (!force && performance.now() - lastFlush < 80) return;
+      lastFlush = performance.now();
+
+      if (pendingPatches.size > 0) {
+        const snapshot = new Map(pendingPatches);
+        pendingPatches.clear();
+        setItems((prev) =>
+          prev.map((x) => {
+            const patch = snapshot.get(x.id);
+            return patch ? { ...x, ...patch } : x;
+          })
+        );
+      }
+      setProgress({
+        completed: completedCount,
+        total: targets.length,
+        currentName: latestName,
+      });
+    };
+
+    const queue = [...targets];
+    const hasLargeFiles = targets.some((t) => t.originalBytes >= 30 * MB);
+    const CONCURRENCY = hasLargeFiles ? 1 : 2;
 
     const worker = async () => {
       while (queue.length > 0) {
+        if (!mountedRef.current || dropSeqRef.current !== myRunSeq) break;
         const item = queue.shift();
         if (!item) break;
         const targetBytes = targetMap.get(item.id) || pickTargetBytes();
 
-        setProgress((p) => (p ? { ...p, currentName: item.file.name } : null));
-        setItems((prev) =>
-          prev.map((x) =>
-            x.id === item.id ? { ...x, status: 'processing', error: undefined, targetBytes } : x
-          )
-        );
+        latestName = item.file.name;
+        pendingPatches.set(item.id, {
+          status: 'processing',
+          error: undefined,
+          targetBytes,
+        });
+        flushBatchUpdates(false);
 
         try {
-          const result = await expandFileSizeLossless(item.file, {
-            targetBytes,
-            skipIfAlreadyLargerOrEqual: skipAlreadyLarger,
-            maxAllowedBytes: STRICT_MAX_UNDER_30MB_BYTES,
-          });
+          const result =
+            operationMode === 'decrease'
+              ? await pool.runReduce(item.file, {
+                  strategy: reduceStrategy,
+                  preserveColorProfile,
+                  preserveMetadata,
+                })
+              : await pool.runExpand(item.file, {
+                  targetBytes,
+                  skipIfAlreadyLargerOrEqual: skipAlreadyLarger,
+                  maxAllowedBytes: STRICT_MAX_UNDER_30MB_BYTES,
+                });
 
-          const nextOutputUrl = URL.createObjectURL(result.blob);
-          setItems((prev) =>
-            prev.map((x) => {
-              if (x.id !== item.id) return x;
-              if (x.outputUrl) URL.revokeObjectURL(x.outputUrl);
-              return {
-                ...x,
-                status: 'done',
-                width: result.width ?? x.width,
-                height: result.height ?? x.height,
-                finalBytes: result.finalBytes,
-                method: result.method,
-                skipped: result.skipped,
-                verified: result.verified,
-                outputBlob: result.blob,
-                outputUrl: nextOutputUrl,
-              };
-            })
-          );
+          pendingPatches.set(item.id, {
+            status: 'done',
+            width: result.width ?? item.width,
+            height: result.height ?? item.height,
+            finalBytes: result.finalBytes,
+            method: result.method,
+            skipped: result.skipped,
+            verified: result.verified,
+            outputBlob: result.blob,
+          });
         } catch (err: any) {
-          setItems((prev) =>
-            prev.map((x) =>
-              x.id === item.id
-                ? { ...x, status: 'error', error: err?.message || 'Could not process file.' }
-                : x
-            )
-          );
+          pendingPatches.set(item.id, {
+            status: 'error',
+            error: err?.message || 'Could not process file.',
+          });
         }
 
         completedCount++;
-        setProgress((p) => (p ? { ...p, completed: completedCount } : null));
-        // Brief yield so UI stays completely smooth during large 4K/6K batches
-        await new Promise((r) => setTimeout(r, 15));
+        flushBatchUpdates(false);
+        await yieldToMain();
       }
     };
 
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
+    flushBatchUpdates(true);
+
     if (mountedRef.current) {
       setIsProcessing(false);
       if (progressTimerRef.current) clearTimeout(progressTimerRef.current);
@@ -321,44 +749,52 @@ export default function FileSizeStudio() {
 
     clearZipResult();
     setIsZipping(true);
+    setZipProgress({ completed: 0, total: readyItems.length });
+
+    const prefix = operationMode === 'decrease' ? 'SNYMETADATA_Reduced_Files' : 'SNYMETADATA_Files';
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const folderName = `${prefix}_${dateTag}`;
+
+    const usedNames = new Map<string, number>();
+    const entries: Array<{ path: string; blob: Blob }> = [];
+    for (const item of readyItems) {
+      if (!item.outputBlob) continue;
+      let name = item.file.name;
+      const count = usedNames.get(name) || 0;
+      if (count > 0) {
+        const dotIdx = name.lastIndexOf('.');
+        name =
+          dotIdx > 0
+            ? `${name.slice(0, dotIdx)}_${count + 1}${name.slice(dotIdx)}`
+            : `${name}_${count + 1}`;
+      }
+      usedNames.set(item.file.name, count + 1);
+      entries.push({ path: `${folderName}/${name}`, blob: item.outputBlob });
+    }
 
     try {
-      const zip = new JSZip();
-      const folderName = `SNYMETADATA_Files_${new Date().toISOString().slice(0, 10)}`;
-      const folder = zip.folder(folderName);
-      const usedNames = new Map<string, number>();
-
-      readyItems.forEach((item) => {
-        if (!item.outputBlob) return;
-        let name = item.file.name;
-        const count = usedNames.get(name) || 0;
-        if (count > 0) {
-          const dotIdx = name.lastIndexOf('.');
-          name =
-            dotIdx > 0
-              ? `${name.slice(0, dotIdx)}_${count + 1}${name.slice(dotIdx)}`
-              : `${name}_${count + 1}`;
+      let lastProgUpdate = 0;
+      const zipBlob = await buildSingleStoreZipBlob(entries, (completed, total) => {
+        const now = performance.now();
+        if (completed === total || now - lastProgUpdate >= 90) {
+          lastProgUpdate = now;
+          if (mountedRef.current) setZipProgress({ completed, total });
         }
-        usedNames.set(item.file.name, count + 1);
-        folder?.file(name, item.outputBlob);
       });
 
-      const zipBlob = await zip.generateAsync({
-        type: 'blob',
-        compression: 'STORE', // STORE preserves speed & zero overhead on already large binary files
-      });
       const url = URL.createObjectURL(zipBlob);
       if (!mountedRef.current) {
         URL.revokeObjectURL(url);
         return;
       }
-      zipUrlRef.current = url;
+
       const zipFileName = `${folderName}.zip`;
+      zipUrlRef.current = url;
       setZipInfo({
         url,
         fileName: zipFileName,
         sizeFormatted: formatBytes(zipBlob.size),
-        count: readyItems.length,
+        count: entries.length,
       });
 
       const link = document.createElement('a');
@@ -374,22 +810,53 @@ export default function FileSizeStudio() {
     } finally {
       if (mountedRef.current) {
         setIsZipping(false);
+        setZipProgress(null);
       }
     }
   };
 
-  const doneItems = items.filter((i) => i.status === 'done');
-  const pendingOrErrorItems = items.filter((i) => i.status === 'idle' || i.status === 'error');
-  const under1MbCount = items.filter((i) => i.originalBytes < MIN_1MB_BYTES).length;
-  const totalOriginalBytes = items.reduce((acc, i) => acc + i.originalBytes, 0);
-  const totalFinalBytes = items.reduce((acc, i) => acc + (i.finalBytes ?? i.originalBytes), 0);
+  const {
+    doneItems,
+    pendingOrErrorItems,
+    under1MbCount,
+    totalOriginalBytes,
+    totalFinalBytes,
+    totalSavedBytes,
+    totalSavedPct,
+  } = useMemo(() => {
+    const done: QueuedSizeFile[] = [];
+    const pending: QueuedSizeFile[] = [];
+    let under1Mb = 0;
+    let orig = 0;
+    let fin = 0;
+    for (const item of items) {
+      if (item.status === 'done') done.push(item);
+      if (item.status === 'idle' || item.status === 'error') pending.push(item);
+      if (item.originalBytes < MIN_1MB_BYTES) under1Mb++;
+      orig += item.originalBytes;
+      fin += item.finalBytes ?? item.originalBytes;
+    }
+    const saved = Math.max(0, orig - fin);
+    const pct = orig > 0 ? Math.round((saved / orig) * 1000) / 10 : 0;
+    return {
+      doneItems: done,
+      pendingOrErrorItems: pending,
+      under1MbCount: under1Mb,
+      totalOriginalBytes: orig,
+      totalFinalBytes: fin,
+      totalSavedBytes: saved,
+      totalSavedPct: pct,
+    };
+  }, [items]);
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">File Size Expander</h2>
+          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            File Size Expander
+          </h2>
         </div>
 
         {items.length > 0 && (
@@ -409,16 +876,25 @@ export default function FileSizeStudio() {
               type="button"
               onClick={() => handleProcessAll(false)}
               disabled={isProcessing}
-              className="min-h-[42px] sm:min-h-0 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+              className={cn(
+                'min-h-[42px] sm:min-h-0 px-4 py-2.5 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer',
+                operationMode === 'decrease'
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-indigo-600 hover:bg-indigo-700'
+              )}
             >
               {isProcessing ? (
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <Sparkles className="w-3.5 h-3.5" />
               )}
-              {pendingOrErrorItems.length === items.length
-                ? `Increase All Sizes (${items.length})`
-                : `Re-Process All (${items.length})`}
+              {operationMode === 'decrease'
+                ? pendingOrErrorItems.length === items.length
+                  ? `Decrease All Sizes (${items.length})`
+                  : `Re-Optimize All (${items.length})`
+                : pendingOrErrorItems.length === items.length
+                  ? `Increase All Sizes (${items.length})`
+                  : `Re-Process All (${items.length})`}
             </button>
 
             {doneItems.length > 0 && (
@@ -433,7 +909,9 @@ export default function FileSizeStudio() {
                 ) : (
                   <FolderArchive className="w-3.5 h-3.5" />
                 )}
-                Download All ZIP ({doneItems.length})
+                {isZipping && zipProgress
+                  ? `Zipping (${zipProgress.completed}/${zipProgress.total})...`
+                  : `Download All ZIP (${doneItems.length})`}
               </button>
             )}
 
@@ -450,7 +928,41 @@ export default function FileSizeStudio() {
         )}
       </header>
 
-      {/* Target File Size Controls */}
+      {/* Operation Mode Switcher */}
+      <div className="inline-flex p-1 bg-slate-100 rounded-2xl border border-slate-200/90 w-full sm:w-auto">
+        <button
+          type="button"
+          onClick={() => handleSwitchOperationMode('increase')}
+          disabled={isProcessing}
+          className={cn(
+            'flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2',
+            operationMode === 'increase'
+              ? 'bg-white text-indigo-700 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          )}
+        >
+          <ArrowUpRight className="w-4 h-4" />
+          <span>Increase Size</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSwitchOperationMode('decrease')}
+          disabled={isProcessing}
+          className={cn(
+            'flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2',
+            operationMode === 'decrease'
+              ? 'bg-white text-emerald-700 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          )}
+        >
+          <ArrowDownRight className="w-4 h-4" />
+          <span>Decrease Size (Lossless)</span>
+        </button>
+      </div>
+
+      {/* Controls Card */}
+      {operationMode === 'increase' ? (
       <section className="bg-white rounded-3xl border border-slate-200/90 p-4 sm:p-6 shadow-xs space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -636,6 +1148,78 @@ export default function FileSizeStudio() {
           </label>
         </div>
       </section>
+      ) : (
+      <section className="bg-white rounded-3xl border border-slate-200/90 p-4 sm:p-6 shadow-xs space-y-5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            <span>Lossless Size Reduction</span>
+            <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+              39 MB+ Only
+            </span>
+          </h3>
+
+          <div className="flex sm:inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200/80 w-full sm:w-auto self-start">
+            <button
+              type="button"
+              onClick={() => setReduceStrategy('max')}
+              className={cn(
+                'flex-1 sm:flex-none min-h-[40px] sm:min-h-0 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer text-center',
+                reduceStrategy === 'max'
+                  ? 'bg-white text-emerald-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              Max Lossless
+            </button>
+            <button
+              type="button"
+              onClick={() => setReduceStrategy('metadata_only')}
+              className={cn(
+                'flex-1 sm:flex-none min-h-[40px] sm:min-h-0 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer text-center',
+                reduceStrategy === 'metadata_only'
+                  ? 'bg-white text-emerald-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              Metadata &amp; Padding Only
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-6 text-xs text-slate-600">
+          <label className="inline-flex items-center gap-2 cursor-pointer select-none font-medium">
+            <input
+              type="checkbox"
+              checked={preserveColorProfile}
+              onChange={(e) => setPreserveColorProfile(e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300 text-emerald-600 accent-emerald-600 cursor-pointer"
+            />
+            <span>Preserve Color Profile (ICC / sRGB)</span>
+          </label>
+
+          <label className="inline-flex items-center gap-2 cursor-pointer select-none font-medium">
+            <input
+              type="checkbox"
+              checked={preserveMetadata}
+              onChange={(e) => setPreserveMetadata(e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300 text-emerald-600 accent-emerald-600 cursor-pointer"
+            />
+            <span>Keep EXIF / XMP Metadata</span>
+          </label>
+
+          <label className="inline-flex items-center gap-2 cursor-pointer select-none font-medium">
+            <input
+              type="checkbox"
+              checked={includeSkippedInZip}
+              onChange={(e) => setIncludeSkippedInZip(e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300 text-emerald-600 accent-emerald-600 cursor-pointer"
+            />
+            <span>Include untouched files in ZIP</span>
+          </label>
+        </div>
+      </section>
+      )}
 
       {/* Progress Bar */}
       {progress && (
@@ -689,6 +1273,22 @@ export default function FileSizeStudio() {
             <Download className="w-3.5 h-3.5" />
             Download Again
           </a>
+        </div>
+      )}
+
+      {filterNotice && (
+        <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-between gap-3 text-xs text-amber-800 shadow-xs">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+            <span className="font-medium">{filterNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFilterNotice(null)}
+            className="text-[11px] font-bold text-amber-700 hover:text-amber-900 cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -753,10 +1353,19 @@ export default function FileSizeStudio() {
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Uploaded Files</p>
               <p className="text-lg sm:text-xl font-extrabold text-slate-900 mt-1 font-mono">{items.length}</p>
             </div>
-            <div className="bg-white border border-slate-200/90 rounded-2xl p-3 sm:p-4">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Under 1 MB</p>
-              <p className="text-lg sm:text-xl font-extrabold text-amber-600 mt-1 font-mono">{under1MbCount}</p>
-            </div>
+            {operationMode === 'decrease' ? (
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-3 sm:p-4">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Space Saved</p>
+                <p className="text-base sm:text-lg font-extrabold text-emerald-600 mt-1 font-mono">
+                  {totalSavedBytes > 0 ? `-${formatBytes(totalSavedBytes)} (-${totalSavedPct}%)` : '0 B'}
+                </p>
+              </div>
+            ) : (
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-3 sm:p-4">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Under 1 MB</p>
+                <p className="text-lg sm:text-xl font-extrabold text-amber-600 mt-1 font-mono">{under1MbCount}</p>
+              </div>
+            )}
             <div className="bg-white border border-slate-200/90 rounded-2xl p-3 sm:p-4">
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Completed</p>
               <p className="text-lg sm:text-xl font-extrabold text-emerald-600 mt-1 font-mono">
@@ -767,7 +1376,9 @@ export default function FileSizeStudio() {
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Batch Size</p>
               <p className="text-xs sm:text-sm font-extrabold text-slate-900 mt-1.5 font-mono break-words">
                 {formatBytes(totalOriginalBytes)} &rarr;{' '}
-                <span className="text-indigo-600">{formatBytes(totalFinalBytes)}</span>
+                <span className={operationMode === 'decrease' ? 'text-emerald-600' : 'text-indigo-600'}>
+                  {formatBytes(totalFinalBytes)}
+                </span>
               </p>
             </div>
           </div>
@@ -775,119 +1386,14 @@ export default function FileSizeStudio() {
           {/* File Queue List */}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden divide-y divide-slate-100 shadow-xs">
             {items.map((item) => (
-              <div
+              <QueueFileRow
                 key={item.id}
-                className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 hover:bg-slate-50/70 transition-colors"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
-                    {item.previewUrl ? (
-                      <img
-                        src={item.previewUrl}
-                        alt={item.file.name}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : ['eps', 'ai', 'pdf', 'svg', 'psd', 'psb'].includes(item.ext) ? (
-                      <FileCode2 className="w-5 h-5 text-indigo-600" />
-                    ) : (
-                      <ImageIcon className="w-5 h-5 text-slate-400" />
-                    )}
-                  </div>
-
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-slate-900 truncate">{item.file.name}</p>
-                    <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-500">
-                      <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono font-bold text-slate-700 uppercase text-[10px]">
-                        {item.ext || 'FILE'}
-                      </span>
-                      {item.width && item.height && (
-                        <span className="font-mono text-slate-600">
-                          {item.width} &times; {item.height} px (Unchanged)
-                        </span>
-                      )}
-                      <span className="font-mono">
-                        Original:{' '}
-                        <strong
-                          className={
-                            item.originalBytes < MIN_1MB_BYTES ? 'text-amber-600' : 'text-slate-700'
-                          }
-                        >
-                          {formatBytes(item.originalBytes)}
-                        </strong>
-                      </span>
-                      {item.finalBytes !== undefined && (
-                        <span className="font-mono text-emerald-700 font-bold">
-                          &rarr; {formatBytes(item.finalBytes)}
-                        </span>
-                      )}
-                    </div>
-                    {item.method && item.status === 'done' && (
-                      <p className="text-[10px] text-slate-400 mt-0.5">
-                        {item.method}
-                        {item.verified ? ' · Integrity Verified' : ''}
-                      </p>
-                    )}
-                    {item.error && (
-                      <p className="text-[11px] text-rose-600 font-medium mt-0.5 flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3 shrink-0" />
-                        <span>{item.error}</span>
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                  {item.status === 'idle' && (
-                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-semibold">
-                      Queued
-                    </span>
-                  )}
-                  {item.status === 'processing' && (
-                    <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[11px] font-bold inline-flex items-center gap-1.5">
-                      <RefreshCw className="w-3 h-3 animate-spin" />
-                      Boosting...
-                    </span>
-                  )}
-                  {item.status === 'done' && item.outputUrl && (
-                    <>
-                      <span
-                        className={cn(
-                          'px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1',
-                          item.skipped
-                            ? 'bg-slate-100 text-slate-600'
-                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        )}
-                      >
-                        <CheckCircle2 className="w-3 h-3" />
-                        {item.skipped ? 'Untouched' : 'Ready'}
-                      </span>
-                      <a
-                        href={item.outputUrl}
-                        download={item.file.name}
-                        className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors"
-                      >
-                        <Download className="w-3 h-3" />
-                        Save
-                      </a>
-                    </>
-                  )}
-                  {item.status === 'error' && (
-                    <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">
-                      Failed
-                    </span>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => removeItem(item.id)}
-                    disabled={isProcessing}
-                    title="Remove file"
-                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-40"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
+                item={item}
+                operationMode={operationMode}
+                isProcessing={isProcessing}
+                onDownload={handleDownloadItem}
+                onRemove={removeItem}
+              />
             ))}
           </div>
         </div>
