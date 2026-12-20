@@ -8,12 +8,12 @@ import {
   Dices,
   Download,
   Eraser,
+  Expand,
   FlipHorizontal,
   FlipVertical,
   Grid3X3,
   Heart,
   Lock,
-  Maximize2,
   MousePointer2,
   Move,
   Package,
@@ -21,13 +21,19 @@ import {
   Plus,
   Redo2,
   RefreshCw,
+  Scan,
   ShieldCheck,
   Shuffle,
+  SlidersHorizontal,
+  Square,
+  SquareDashed,
   SquareDashedMousePointer,
   Trash2,
   Undo2,
   Unlock,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   CoreBgCategory,
@@ -127,9 +133,14 @@ export default function BgStudio(_props: BgStudioProps) {
   const lastHistoryPushTimeRef = useRef<number>(0);
 
   // Workbench UI State
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('export');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('design');
   const [activeTool, setActiveTool] = useState<CanvasEditTool>('focal');
   const [showGridGuides, setShowGridGuides] = useState(false);
+  const [showSafeGuides, setShowSafeGuides] = useState(false);
+  const [showCanvasFrame, setShowCanvasFrame] = useState(true);
+  const [showCanvasTools, setShowCanvasTools] = useState(false);
+  const [stageBackdrop, setStageBackdrop] = useState<'art' | 'alpha' | 'white' | 'black'>('art');
+  const [stageZoom, setStageZoom] = useState<number>(1);
   const [brushRadius, setBrushRadius] = useState(0.05);
   const [brushFeather, setBrushFeather] = useState(55);
   const [maskMode, setMaskMode] = useState<MaskActionMode>('erase');
@@ -139,7 +150,9 @@ export default function BgStudio(_props: BgStudioProps) {
   const [editingGalleryId, setEditingGalleryId] = useState<string | null>(null);
 
   // Interactive Canvas Drag State
+  const stageViewportRef = useRef<HTMLDivElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
+  const prevStageZoomRef = useRef<number>(1);
   const [dragInteraction, setDragInteraction] = useState<{
     kind: 'focal' | 'brush' | 'box' | 'element' | 'element-resize';
     startX: number;
@@ -208,7 +221,7 @@ export default function BgStudio(_props: BgStudioProps) {
     width: number;
     height: number;
     aspectLabel: string;
-    resolvedCategory: CoreBgCategory;
+    resolvedCategory: string;
     styleName?: string;
     conceptTitle: string;
     id: string;
@@ -225,6 +238,34 @@ export default function BgStudio(_props: BgStudioProps) {
 
   const targetDims = useMemo(() => resolveTargetDimensions(params), [params]);
   const livePalette = useMemo(() => resolvePaletteHexPreview(params), [params]);
+
+  useEffect(() => {
+    const vp = stageViewportRef.current;
+    const prevZoom = prevStageZoomRef.current;
+    prevStageZoomRef.current = stageZoom;
+    if (!vp) return;
+
+    const raf = requestAnimationFrame(() => {
+      if (stageZoom <= 1) {
+        vp.scrollLeft = 0;
+        vp.scrollTop = 0;
+      } else if (prevZoom <= 1) {
+        vp.scrollLeft = Math.max(0, (vp.scrollWidth - vp.clientWidth) / 2);
+        vp.scrollTop = Math.max(0, (vp.scrollHeight - vp.clientHeight) / 2);
+      } else if (prevZoom !== stageZoom) {
+        const ratio = stageZoom / prevZoom;
+        vp.scrollLeft = Math.max(
+          0,
+          (vp.scrollLeft + vp.clientWidth / 2) * ratio - vp.clientWidth / 2
+        );
+        vp.scrollTop = Math.max(
+          0,
+          (vp.scrollTop + vp.clientHeight / 2) * ratio - vp.clientHeight / 2
+        );
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [stageZoom]);
 
   const applyParamsWithHistory = useCallback(
     (updater: (prev: TechBgParams) => TechBgParams, forceHistory = true) => {
@@ -288,7 +329,7 @@ export default function BgStudio(_props: BgStudioProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo]);
+  }, [handleRedo, handleUndo]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -1277,32 +1318,48 @@ export default function BgStudio(_props: BgStudioProps) {
 
   return (
     <div className="space-y-3 pb-6 sm:pb-10">
-      {/* Compact Top Studio Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-200 pb-2.5">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
-          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-            BG Studio
-          </h2>
-          <p className="text-xs text-slate-500 truncate">
-            Commercial 4K &amp; 8K procedural generator with non-destructive studio editor.
-          </p>
+      {/* Sleek Desktop Software Command Bar */}
+      <div className="bg-white border border-slate-200/90 rounded-2xl px-3.5 py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 shadow-2xs">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 leading-none">
+                BG Studio
+              </h2>
+              <span className="text-[10px] font-mono font-semibold text-slate-500 bg-slate-100 border border-slate-200/80 px-1.5 py-0.5 rounded-md">
+                {targetDims.width}×{targetDims.height}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setInspectorTab('design')}
+              title="Open Design & Style presets"
+              className="text-[11px] text-slate-500 hover:text-slate-900 truncate block max-w-full text-left mt-0.5 cursor-pointer transition-colors"
+            >
+              {stageMeta.resolvedCategory} · {stageMeta.styleName}
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          <div className="flex items-center gap-1 pr-1.5 border-r border-slate-200">
+          {/* Segmented Seed Control Group */}
+          <div className="flex items-center bg-slate-50 border border-slate-200/90 rounded-xl p-0.5 shadow-2xs">
+            <span className="pl-2 pr-1 text-[10px] font-mono font-semibold text-slate-400 select-none">
+              #
+            </span>
             <input
               type="text"
               value={params.seed}
               onChange={(e) => updateParam('seed', e.target.value)}
               aria-label="Seed"
               title="Seed"
-              className="w-24 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-mono text-slate-800 focus:outline-none focus:border-indigo-500"
+              className="w-24 px-1 py-1 bg-transparent text-[11px] font-mono font-medium text-slate-800 focus:outline-none"
             />
             <button
               type="button"
               onClick={handleCopySeed}
               title="Copy seed"
-              className="p-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-slate-600 cursor-pointer"
+              className="p-1.5 hover:bg-white rounded-lg text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
             >
               {copiedSeed ? (
                 <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -1316,10 +1373,10 @@ export default function BgStudio(_props: BgStudioProps) {
               aria-pressed={params.seedLocked}
               title={params.seedLocked ? 'Unlock seed' : 'Lock seed'}
               className={cn(
-                'p-1.5 border rounded-lg transition-colors cursor-pointer',
+                'p-1.5 rounded-lg transition-colors cursor-pointer',
                 params.seedLocked
-                  ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
-                  : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+                  ? 'bg-slate-900 text-white'
+                  : 'hover:bg-white text-slate-500 hover:text-slate-900'
               )}
             >
               {params.seedLocked ? (
@@ -1340,19 +1397,20 @@ export default function BgStudio(_props: BgStudioProps) {
                 )
               }
               title="Roll unique seed"
-              className="p-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-indigo-600 cursor-pointer"
+              className="p-1.5 hover:bg-white rounded-lg text-indigo-600 hover:text-indigo-700 transition-colors cursor-pointer"
             >
               <Dices className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="flex items-center gap-1 pr-1 border-r border-slate-200">
+          {/* Segmented Undo / Redo Pair */}
+          <div className="flex items-center bg-slate-50 border border-slate-200/90 rounded-xl p-0.5 shadow-2xs">
             <button
               type="button"
               onClick={handleUndo}
               disabled={undoStack.length === 0}
               title="Undo (Ctrl+Z)"
-              className="p-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-slate-700 disabled:opacity-35 cursor-pointer"
+              className="p-1.5 hover:bg-white rounded-lg text-slate-700 disabled:opacity-35 transition-colors cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
@@ -1361,7 +1419,7 @@ export default function BgStudio(_props: BgStudioProps) {
               onClick={handleRedo}
               disabled={redoStack.length === 0}
               title="Redo (Ctrl+Y)"
-              className="p-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-slate-700 disabled:opacity-35 cursor-pointer"
+              className="p-1.5 hover:bg-white rounded-lg text-slate-700 disabled:opacity-35 transition-colors cursor-pointer"
             >
               <Redo2 className="w-3.5 h-3.5" />
             </button>
@@ -1370,16 +1428,16 @@ export default function BgStudio(_props: BgStudioProps) {
           <button
             type="button"
             onClick={handleRandomizeAll}
-            className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="h-8 px-3 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-2xs"
           >
-            <Shuffle className="w-3.5 h-3.5 text-slate-600" />
+            <Shuffle className="w-3.5 h-3.5 text-slate-500" />
             Randomize
           </button>
 
           <button
             type="button"
             onClick={handleRegenerateProcedural}
-            className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="h-8 px-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-2xs"
           >
             <RefreshCw className={cn('w-3.5 h-3.5', isRenderingStage && 'animate-spin')} />
             Regenerate
@@ -1391,7 +1449,7 @@ export default function BgStudio(_props: BgStudioProps) {
                 type="button"
                 disabled={isSavingToGallery}
                 onClick={() => handleSaveCurrentToGallery(editingGalleryId)}
-                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                className="h-8 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60 shadow-2xs"
               >
                 <Check className="w-3.5 h-3.5" />
                 {justSavedLabel === 'Updated!' ? 'Updated!' : 'Update Item'}
@@ -1400,7 +1458,7 @@ export default function BgStudio(_props: BgStudioProps) {
                 type="button"
                 disabled={isSavingToGallery}
                 onClick={() => handleSaveCurrentToGallery(null)}
-                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                className="h-8 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60 shadow-2xs"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Save Copy
@@ -1412,7 +1470,7 @@ export default function BgStudio(_props: BgStudioProps) {
               disabled={isSavingToGallery}
               onClick={() => handleSaveCurrentToGallery(null)}
               className={cn(
-                'px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60',
+                'h-8 px-3.5 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60 shadow-2xs',
                 justSavedLabel
                   ? 'bg-emerald-600 text-white'
                   : 'bg-slate-900 hover:bg-slate-800 text-white'
@@ -1429,6 +1487,19 @@ export default function BgStudio(_props: BgStudioProps) {
                   (gallery.length > 0 ? `Add to Gallery (${gallery.length})` : 'Add to Gallery')}
             </button>
           )}
+
+          <button
+            type="button"
+            disabled={Boolean(exportProgress?.active)}
+            onClick={() => exportSingleFullRes(params)}
+            className="h-8 px-3 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200/90 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shadow-2xs"
+          >
+            <Download className="w-3.5 h-3.5 text-slate-600" />
+            Export{' '}
+            {params.resolutionPreset === 'Custom'
+              ? `${targetDims.width}px`
+              : params.resolutionPreset}
+          </button>
         </div>
       </div>
 
@@ -1527,219 +1598,200 @@ export default function BgStudio(_props: BgStudioProps) {
 
       {/* MAIN SPLIT WORKBENCH: Large Interactive Preview Stage (Left) + Docked Side Editing Tools (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_390px] xl:grid-cols-[minmax(0,1fr)_420px] gap-4 items-start">
-        {/* LEFT: Dominant Interactive Preview Stage */}
-        <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden min-w-0">
-          {/* Interactive Canvas Tool Bar */}
-          <div className="px-3 py-2 border-b border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1">
-              {(
-                [
-                  { id: 'focal', label: 'Move Focal', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
-                  {
-                    id: 'brush',
-                    label: maskMode === 'erase' ? 'Erase Brush' : 'Patch Brush',
-                    icon: <Eraser className="w-3.5 h-3.5" />,
-                  },
-                  {
-                    id: 'box',
-                    label: maskMode === 'erase' ? 'Box Remove' : 'Box Patch',
-                    icon: <SquareDashedMousePointer className="w-3.5 h-3.5" />,
-                  },
-                  { id: 'element', label: 'Move / Resize', icon: <Move className="w-3.5 h-3.5" /> },
-                ] as const
-              ).map((tool) => {
-                const active = activeTool === tool.id;
-                const isMaskTool = tool.id === 'brush' || tool.id === 'box';
-                return (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTool(tool.id);
-                      if (isMaskTool || tool.id === 'element') {
-                        setInspectorTab('layers');
-                      }
-                    }}
-                    className={cn(
-                      'px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
-                      active
-                        ? isMaskTool && maskMode === 'erase'
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-indigo-600 text-white'
-                        : 'bg-white hover:bg-slate-100 border border-slate-200 text-slate-700'
-                    )}
-                  >
-                    {tool.icon}
-                    <span>{tool.label}</span>
-                  </button>
-                );
-              })}
+        {/* LEFT: Clean Studio Interactive Preview Stage */}
+        <section className="bg-white border border-slate-200/90 rounded-2xl overflow-hidden min-w-0 flex flex-col shadow-xs">
+          {/* Collapsible Interactive Canvas Editing Tools (shown on toggle or when Brush/Box/Element active) */}
+          {(showCanvasTools || activeTool !== 'focal') && (
+            <div className="px-3 py-2 border-b border-slate-200 bg-slate-50/75 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { id: 'focal', label: 'Move Focal', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
+                    {
+                      id: 'brush',
+                      label: maskMode === 'erase' ? 'Erase Brush' : 'Patch Brush',
+                      icon: <Eraser className="w-3.5 h-3.5" />,
+                    },
+                    {
+                      id: 'box',
+                      label: maskMode === 'erase' ? 'Box Remove' : 'Box Patch',
+                      icon: <SquareDashedMousePointer className="w-3.5 h-3.5" />,
+                    },
+                    { id: 'element', label: 'Move / Resize', icon: <Move className="w-3.5 h-3.5" /> },
+                  ] as const
+                ).map((tool) => {
+                  const active = activeTool === tool.id;
+                  const isMaskTool = tool.id === 'brush' || tool.id === 'box';
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTool(tool.id);
+                        if (isMaskTool || tool.id === 'element') {
+                          setInspectorTab('layers');
+                        }
+                      }}
+                      className={cn(
+                        'px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
+                        active
+                          ? isMaskTool && maskMode === 'erase'
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-indigo-600 text-white'
+                          : 'bg-white hover:bg-slate-100 border border-slate-200 text-slate-700'
+                      )}
+                    >
+                      {tool.icon}
+                      <span>{tool.label}</span>
+                    </button>
+                  );
+                })}
 
-              {(activeTool === 'brush' || activeTool === 'box') && (
-                <div className="flex flex-wrap items-center gap-2 ml-1 pl-2 border-l border-slate-200">
-                  <select
-                    value={maskMode}
-                    onChange={(e) => setMaskMode(e.target.value as MaskActionMode)}
-                    aria-label="Mask tool action"
-                    className="px-2 py-1 bg-white border border-slate-200 rounded-md text-[10px] font-semibold text-slate-800 focus:outline-none"
-                  >
-                    <option value="erase">Mode: Erase Base</option>
-                    <option value="patch-color">Mode: Color Replace</option>
-                    <option value="patch-blur">Mode: Blur Patch</option>
-                  </select>
-                  {maskMode === 'patch-color' && (
-                    <input
-                      type="color"
-                      value={maskPatchColor}
-                      onChange={(e) => setMaskPatchColor(e.target.value)}
-                      title="Patch fill color"
-                      className="w-5 h-5 rounded border border-slate-300 cursor-pointer bg-transparent p-0"
-                    />
-                  )}
-                  {activeTool === 'brush' && (
+                {(activeTool === 'brush' || activeTool === 'box') && (
+                  <div className="flex flex-wrap items-center gap-2 ml-1 pl-2 border-l border-slate-200">
+                    <select
+                      value={maskMode}
+                      onChange={(e) => setMaskMode(e.target.value as MaskActionMode)}
+                      aria-label="Mask tool action"
+                      className="px-2 py-1 bg-white border border-slate-200 rounded-md text-[10px] font-semibold text-slate-800 focus:outline-none"
+                    >
+                      <option value="erase">Mode: Erase Base</option>
+                      <option value="patch-color">Mode: Color Replace</option>
+                      <option value="patch-blur">Mode: Blur Patch</option>
+                    </select>
+                    {maskMode === 'patch-color' && (
+                      <input
+                        type="color"
+                        value={maskPatchColor}
+                        onChange={(e) => setMaskPatchColor(e.target.value)}
+                        title="Patch fill color"
+                        className="w-5 h-5 rounded border border-slate-300 cursor-pointer bg-transparent p-0"
+                      />
+                    )}
+                    {activeTool === 'brush' && (
+                      <label className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                        <span>Size</span>
+                        <input
+                          type="range"
+                          min={1}
+                          max={18}
+                          value={Math.round(brushRadius * 100)}
+                          onChange={(e) => setBrushRadius(Number(e.target.value) / 100)}
+                          className="w-14 h-1.5 accent-indigo-600 cursor-pointer"
+                        />
+                        <span className="font-mono tabular-nums w-6">
+                          {Math.round(brushRadius * 100)}%
+                        </span>
+                      </label>
+                    )}
                     <label className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
-                      <span>Size</span>
+                      <span>Feather</span>
                       <input
                         type="range"
-                        min={1}
-                        max={18}
-                        value={Math.round(brushRadius * 100)}
-                        onChange={(e) => setBrushRadius(Number(e.target.value) / 100)}
+                        min={5}
+                        max={100}
+                        value={brushFeather}
+                        onChange={(e) => setBrushFeather(Number(e.target.value))}
                         className="w-14 h-1.5 accent-indigo-600 cursor-pointer"
                       />
-                      <span className="font-mono tabular-nums w-6">
-                        {Math.round(brushRadius * 100)}%
-                      </span>
                     </label>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => updateParam('flipX', !params.flipX)}
+                  aria-pressed={Boolean(params.flipX)}
+                  title="Flip horizontally"
+                  className={cn(
+                    'p-1.5 border rounded-lg cursor-pointer transition-colors',
+                    params.flipX
+                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                      : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
                   )}
-                  <label className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
-                    <span>Feather</span>
-                    <input
-                      type="range"
-                      min={5}
-                      max={100}
-                      value={brushFeather}
-                      onChange={(e) => setBrushFeather(Number(e.target.value))}
-                      className="w-14 h-1.5 accent-indigo-600 cursor-pointer"
-                    />
-                  </label>
-                </div>
-              )}
+                >
+                  <FlipHorizontal className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateParam('flipY', !params.flipY)}
+                  aria-pressed={Boolean(params.flipY)}
+                  title="Flip vertically"
+                  className={cn(
+                    'p-1.5 border rounded-lg cursor-pointer transition-colors',
+                    params.flipY
+                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                      : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                  )}
+                >
+                  <FlipVertical className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRunStageQualityCheck}
+                  className="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  Quality
+                </button>
+              </div>
             </div>
+          )}
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => updateParam('flipX', !params.flipX)}
-                aria-pressed={Boolean(params.flipX)}
-                title="Flip horizontally"
-                className={cn(
-                  'p-1.5 border rounded-lg cursor-pointer transition-colors',
-                  params.flipX
-                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
-                    : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
-                )}
-              >
-                <FlipHorizontal className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => updateParam('flipY', !params.flipY)}
-                aria-pressed={Boolean(params.flipY)}
-                title="Flip vertically"
-                className={cn(
-                  'p-1.5 border rounded-lg cursor-pointer transition-colors',
-                  params.flipY
-                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
-                    : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
-                )}
-              >
-                <FlipVertical className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowGridGuides((v) => !v)}
-                aria-pressed={showGridGuides}
-                title="Toggle Rule-of-Thirds & Safe Margin Guides"
-                className={cn(
-                  'p-1.5 border rounded-lg cursor-pointer transition-colors',
-                  showGridGuides
-                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
-                    : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
-                )}
-              >
-                <Grid3X3 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleRunStageQualityCheck}
-                className="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                Quality
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!stagePreviewUrl) return;
-                  setLightboxItem({
-                    previewUrl: stagePreviewUrl,
-                    params: cloneTechBgParams(params),
-                    width: targetDims.width,
-                    height: targetDims.height,
-                    aspectLabel: targetDims.aspectLabel,
-                    resolvedCategory: stageMeta.resolvedCategory,
-                    styleName: stageMeta.styleName,
-                    conceptTitle: stageMeta.conceptTitle,
-                    id: 'STAGE',
-                    qualityReport: stageQualityReport || undefined,
-                  });
-                }}
-                className="p-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-700 cursor-pointer"
-                title="Fullscreen preview"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(exportProgress?.active)}
-                onClick={() => exportSingleFullRes(params)}
-                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Export{' '}
-                {params.resolutionPreset === 'Custom'
-                  ? `${targetDims.width}px`
-                  : params.resolutionPreset}
-              </button>
-            </div>
-          </div>
-
-          {/* Large Interactive Stage Viewport */}
+          {/* Clean Studio Viewport Mat (Fixed viewport height so zooming scrolls internally without pushing bottom bar down) */}
           <div
-            className="p-3 sm:p-4 bg-slate-100/90 flex items-center justify-center min-h-[340px] sm:min-h-[460px]"
-            style={
-              params.transparentBackground && stageMeta.supportsTransparency
+            ref={stageViewportRef}
+            className={cn(
+              'relative w-full h-[380px] sm:h-[520px] lg:h-[calc(100dvh-205px)] lg:min-h-[440px] lg:max-h-[710px] overflow-auto transition-colors',
+              stageBackdrop === 'white'
+                ? 'bg-white'
+                : stageBackdrop === 'black'
+                  ? 'bg-[#0B0E14]'
+                  : stageBackdrop === 'alpha'
+                    ? 'bg-slate-100'
+                    : 'bg-[#EAECEF]'
+            )}
+            style={{
+              containerType: 'size',
+              ...(stageBackdrop === 'alpha' || (params.transparentBackground && stageMeta.supportsTransparency && stageBackdrop === 'art')
                 ? {
+                    backgroundColor: '#f1f5f9',
                     backgroundImage:
-                      'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
+                      'linear-gradient(45deg, #dfe4ea 25%, transparent 25%), linear-gradient(-45deg, #dfe4ea 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #dfe4ea 75%), linear-gradient(-45deg, transparent 75%, #dfe4ea 75%)',
                     backgroundSize: '20px 20px',
                     backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
                   }
-                : undefined
-            }
+                : undefined),
+            }}
           >
-            <div
-              ref={stageContainerRef}
-              onPointerDown={handleStagePointerDown}
-              onPointerMove={handleStagePointerMove}
-              onPointerUp={handleStagePointerUp}
-              style={{
-                ...stageAspectStyle,
-                width: `min(100%, calc(min(680px, 68vh) * ${stageAspectRatio.toFixed(4)}))`,
-              }}
-              className={cn(
-                'relative max-w-full rounded-xl overflow-hidden border border-slate-300/80 shadow-md flex items-center justify-center touch-none select-none',
+            <div className="min-w-full min-h-full w-max h-max p-5 sm:p-8 flex items-center justify-center">
+              <div
+                ref={stageContainerRef}
+                onPointerDown={handleStagePointerDown}
+                onPointerMove={handleStagePointerMove}
+                onPointerUp={handleStagePointerUp}
+                style={{
+                  ...stageAspectStyle,
+                  width: `calc(min(calc(100cqw - 56px), calc((100cqh - 56px) * ${stageAspectRatio.toFixed(4)})) * ${stageZoom.toFixed(3)})`,
+                  ...(stageBackdrop === 'alpha'
+                    ? {
+                        backgroundColor: '#f8fafc',
+                        backgroundImage:
+                          'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
+                        backgroundSize: '18px 18px',
+                        backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0px',
+                      }
+                    : undefined),
+                }}
+                className={cn(
+                'relative shrink-0 overflow-hidden flex items-center justify-center touch-none select-none transition-shadow',
+                showCanvasFrame
+                  ? stageBackdrop === 'black'
+                    ? 'border border-white/15 shadow-[0_14px_36px_-8px_rgba(0,0,0,0.65)]'
+                    : 'border border-slate-200/80 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.14)]'
+                  : 'shadow-sm',
                 stageCursorClass
               )}
             >
@@ -1751,31 +1803,35 @@ export default function BgStudio(_props: BgStudioProps) {
                   className="w-full h-full object-contain block pointer-events-none select-none"
                 />
               ) : (
-                <div className="w-full h-full min-h-[320px] bg-slate-900 animate-pulse" />
+                <div className="w-full h-full min-h-[320px] bg-slate-200 animate-pulse" />
               )}
 
-              {/* Interactive SVG Overlay: Grid Guides, Brush Stroke Preview, Box Selection, Element Bounds + Resize Handles */}
+              {/* Interactive SVG Overlay: Grid Guides, Safe Margin Guides, Brush Stroke Preview, Box Selection, Element Bounds + Resize Handles */}
               <svg
                 viewBox="0 0 100 100"
                 preserveAspectRatio="none"
                 className="absolute inset-0 w-full h-full pointer-events-none"
               >
                 {showGridGuides && (
-                  <g stroke="rgba(255,255,255,0.45)" strokeWidth="0.25">
+                  <g stroke="rgba(100,116,139,0.45)" strokeWidth="0.25">
                     <line x1="33.33" y1="0" x2="33.33" y2="100" />
                     <line x1="66.67" y1="0" x2="66.67" y2="100" />
                     <line x1="0" y1="33.33" x2="100" y2="33.33" />
                     <line x1="0" y1="66.67" x2="100" y2="66.67" />
-                    <rect
-                      x="6"
-                      y="6"
-                      width="88"
-                      height="88"
-                      fill="none"
-                      strokeDasharray="1.5 1.5"
-                      stroke="rgba(255,255,255,0.35)"
-                    />
                   </g>
+                )}
+
+                {showSafeGuides && (
+                  <rect
+                    x="6"
+                    y="6"
+                    width="88"
+                    height="88"
+                    fill="none"
+                    strokeDasharray="1.5 1.5"
+                    strokeWidth="0.32"
+                    stroke="rgba(79,70,229,0.55)"
+                  />
                 )}
 
                 {/* Focal Crosshair when dragging */}
@@ -1875,42 +1931,185 @@ export default function BgStudio(_props: BgStudioProps) {
                       );
                     })}
               </svg>
+              </div>
             </div>
           </div>
 
-          {/* Clean Unboxed Stage Metadata Bar */}
-          <div className="px-3.5 py-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 bg-white">
-            <button
-              type="button"
-              onClick={() => setInspectorTab('export')}
-              title="Open Generator & Batch setup in Inspector"
-              className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-left hover:text-indigo-700 transition-colors cursor-pointer"
+          {/* Sleek Studio Bottom Info & View Control Bar */}
+          <div className="px-4 py-2 border-t border-slate-200/90 bg-white flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <div
+              title={`${stageMeta.resolvedCategory} · ${stageMeta.styleName} · ${stageMeta.conceptTitle} (${params.seed})`}
+              className="flex flex-wrap items-center gap-2 min-w-0 font-mono text-[11px] tabular-nums text-slate-500"
             >
-              <span className="font-bold text-slate-900">{stageMeta.resolvedCategory}</span>
-              <span className="text-slate-300">·</span>
-              <span className="font-medium text-slate-700">{stageMeta.styleName}</span>
-              <span className="text-slate-300">·</span>
-              <span className="font-medium text-indigo-700">{stageMeta.conceptTitle}</span>
-              <span className="text-slate-300">·</span>
-              <span className="font-mono tabular-nums text-slate-500">
-                {targetDims.width} × {targetDims.height} px ({targetDims.aspectLabel})
+              <span className="text-slate-600 font-medium">
+                {targetDims.width} × {targetDims.height} px
               </span>
-              <span className="text-slate-300">·</span>
-              <span className="font-mono text-slate-500">{params.seed}</span>
-            </button>
-            <span className="text-[11px] text-slate-400 shrink-0">
-              {activeTool === 'focal'
-                ? 'Tip: Drag canvas to shift focal point'
-                : activeTool === 'brush'
-                  ? maskMode === 'erase'
-                    ? 'Tip: Paint canvas to erase unwanted elements'
-                    : 'Tip: Paint canvas to patch or blur region'
-                  : activeTool === 'box'
-                    ? maskMode === 'erase'
-                      ? 'Tip: Drag box to clear or convert to element'
-                      : 'Tip: Drag box to patch or blur region'
-                    : 'Tip: Drag center to move · Drag corner dot to resize'}
-            </span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span>{targetDims.aspectLabel}</span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={handleRegenerateProcedural}
+                className="text-slate-600 hover:text-slate-900 transition-colors cursor-pointer font-mono inline-flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Recompose
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 ml-auto">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-slate-400 mr-0.5 hidden sm:inline">Backdrop</span>
+                <div className="flex items-center gap-0.5">
+                  {(['art', 'alpha', 'white', 'black'] as const).map((mode) => {
+                    const label =
+                      mode === 'art'
+                        ? 'Art'
+                        : mode === 'alpha'
+                          ? 'Alpha'
+                          : mode === 'white'
+                            ? 'White'
+                            : 'Black';
+                    const active = stageBackdrop === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setStageBackdrop(mode)}
+                        className={cn(
+                          'px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer',
+                          active
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        )}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <span className="w-px h-4 bg-slate-200" aria-hidden="true" />
+
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowCanvasFrame((v) => !v)}
+                  aria-pressed={showCanvasFrame}
+                  title="Toggle canvas border"
+                  className={cn(
+                    'p-1.5 rounded transition-colors cursor-pointer',
+                    showCanvasFrame
+                      ? 'text-slate-900 bg-slate-100'
+                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                  )}
+                >
+                  <Square className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowGridGuides((v) => !v)}
+                  aria-pressed={showGridGuides}
+                  title="Toggle composition grid"
+                  className={cn(
+                    'p-1.5 rounded transition-colors cursor-pointer',
+                    showGridGuides
+                      ? 'text-slate-900 bg-slate-100'
+                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                  )}
+                >
+                  <Grid3X3 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSafeGuides((v) => !v)}
+                  aria-pressed={showSafeGuides}
+                  title="Toggle safe margin guides"
+                  className={cn(
+                    'p-1.5 rounded transition-colors cursor-pointer',
+                    showSafeGuides
+                      ? 'text-slate-900 bg-slate-100'
+                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                  )}
+                >
+                  <SquareDashed className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCanvasTools((v) => !v)}
+                  aria-pressed={showCanvasTools || activeTool !== 'focal'}
+                  title="Toggle canvas editing tools & quality check"
+                  className={cn(
+                    'p-1.5 rounded transition-colors cursor-pointer',
+                    showCanvasTools || activeTool !== 'focal'
+                      ? 'text-slate-900 bg-slate-100'
+                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                  )}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <span className="w-px h-4 bg-slate-200" aria-hidden="true" />
+
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setStageZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+                  title="Zoom out"
+                  className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStageZoom(1)}
+                  title="Reset zoom to 100%"
+                  className="px-1.5 py-0.5 rounded font-mono text-[11px] tabular-nums text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer min-w-[42px] text-center"
+                >
+                  {Math.round(stageZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStageZoom((z) => Math.min(2.0, Number((z + 0.15).toFixed(2))))}
+                  title="Zoom in"
+                  className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStageZoom(1)}
+                  title="Fit to screen"
+                  className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <Scan className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!stagePreviewUrl) return;
+                    setLightboxItem({
+                      previewUrl: stagePreviewUrl,
+                      params: cloneTechBgParams(params),
+                      width: targetDims.width,
+                      height: targetDims.height,
+                      aspectLabel: targetDims.aspectLabel,
+                      resolvedCategory: stageMeta.resolvedCategory,
+                      styleName: stageMeta.styleName,
+                      conceptTitle: stageMeta.conceptTitle,
+                      id: 'STAGE',
+                      qualityReport: stageQualityReport || undefined,
+                    });
+                  }}
+                  title="Fullscreen preview"
+                  className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <Expand className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Expandable Stock Quality Check Drawer */}
@@ -2086,7 +2285,7 @@ export default function BgStudio(_props: BgStudioProps) {
                 : 'No favorites marked yet'}
             </p>
             <p className="text-xs text-slate-400 max-w-md mx-auto">
-              Customize on the live stage above and click Add to Gallery, or use the Batch tab in the right inspector (+5, +10, +20, +50). Every saved item can be reopened in the editor anytime.
+              Customize on the live stage above and click Add to Gallery, or use the Export tab in the right inspector (+5, +10, +20, +50). Every saved item can be reopened in the editor anytime.
             </p>
           </div>
         ) : (

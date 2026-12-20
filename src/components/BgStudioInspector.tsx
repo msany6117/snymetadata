@@ -1,24 +1,49 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
+  Circle,
+  CircleDot,
+  Contrast,
   Copy,
+  Cpu,
   Download,
+  Droplet,
   Eraser,
   Eye,
   EyeOff,
+  FileImage,
   FlipHorizontal,
+  FlipHorizontal2,
   FlipVertical,
+  Frame,
+  Grid3X3,
+  Hash,
   Layers,
+  Maximize,
+  Monitor,
   Package,
+  PaintBucket,
   Palette,
   Plus,
+  Proportions,
+  RectangleHorizontal,
   Replace,
   RotateCcw,
-  Sliders,
+  Scan,
+  Search,
+  Shapes,
+  SlidersHorizontal,
+  Sparkle,
+  Sparkles,
+  Square,
   SquareDashedMousePointer,
+  Star,
+  Sun,
+  Thermometer,
   Trash2,
+  Wand2,
 } from 'lucide-react';
 import {
   ASPECT_RATIOS,
@@ -55,7 +80,7 @@ import {
 } from './BgStudioPickers';
 import { cn } from '../lib/utils';
 
-export type InspectorTab = 'structure' | 'layers' | 'color' | 'export';
+export type InspectorTab = 'design' | 'structure' | 'layers' | 'color' | 'export';
 export type CanvasEditTool = 'focal' | 'brush' | 'box' | 'element';
 
 interface BgStudioInspectorProps {
@@ -71,7 +96,10 @@ interface BgStudioInspectorProps {
     accent: string;
     highlight: string;
   };
-  onSwatchChange: (slot: 'base' | 'primary' | 'secondary' | 'accent' | 'highlight', hex: string) => void;
+  onSwatchChange: (
+    slot: 'base' | 'primary' | 'secondary' | 'accent' | 'highlight',
+    hex: string
+  ) => void;
   onResetDefaults: () => void;
   activeTool: CanvasEditTool;
   onToolChange: (tool: CanvasEditTool) => void;
@@ -100,64 +128,93 @@ interface BgStudioInspectorProps {
   onExportFullRes: () => void;
 }
 
-const LAYER_LABELS: Array<{ key: keyof LayerOpacityConfig; label: string }> = [
-  { key: 'atmosphere', label: 'Atmosphere & Base' },
-  { key: 'structure', label: 'Core Geometry / Mesh' },
-  { key: 'lighting', label: 'Volumetric Lighting' },
-  { key: 'texture', label: 'Film Grain & Vignette' },
+const LAYER_LABELS: Array<{
+  key: keyof LayerOpacityConfig;
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  { key: 'atmosphere', label: 'Atmosphere & Base', icon: <Droplet className="w-3 h-3" /> },
+  { key: 'structure', label: 'Core Geometry / Mesh', icon: <Shapes className="w-3 h-3" /> },
+  { key: 'lighting', label: 'Volumetric Lighting', icon: <Sun className="w-3 h-3" /> },
+  { key: 'texture', label: 'Film Grain & Vignette', icon: <Sparkle className="w-3 h-3" /> },
 ];
 
 const CLEAR_ZONE_PRESETS: Array<{ id: ClearZonePreset; label: string }> = [
-  { id: 'none', label: 'None' },
-  { id: 'left', label: 'Left Space' },
-  { id: 'right', label: 'Right Space' },
-  { id: 'center', label: 'Center' },
-  { id: 'top', label: 'Top Header' },
-  { id: 'bottom', label: 'Bottom' },
+  { id: 'none', label: 'None (Full Canvas)' },
+  { id: 'left', label: 'Left Copy Space' },
+  { id: 'right', label: 'Right Copy Space' },
+  { id: 'center', label: 'Center Clear Zone' },
+  { id: 'top', label: 'Top Header Space' },
+  { id: 'bottom', label: 'Bottom Footer Space' },
 ];
 
-const ELEMENT_TEMPLATES: Array<{ type: CustomElementType; label: string; defaults: Partial<CustomOverlayElement> }> = [
+const ELEMENT_TEMPLATES: Array<{
+  type: CustomElementType;
+  label: string;
+  icon: React.ReactNode;
+  defaults: Partial<CustomOverlayElement>;
+}> = [
   {
     type: 'glow-orb',
     label: 'Glow Orb',
+    icon: <Sun className="w-3.5 h-3.5" />,
     defaults: { size: 0.28, aspect: 1, opacity: 70, blur: 36, rotation: 0 },
   },
   {
     type: 'glass-panel',
     label: 'Glass Card',
+    icon: <Square className="w-3.5 h-3.5" />,
     defaults: { size: 0.34, aspect: 1.45, opacity: 82, blur: 18, rotation: -6 },
   },
   {
     type: 'ring',
     label: 'Accent Ring',
+    icon: <CircleDot className="w-3.5 h-3.5" />,
     defaults: { size: 0.26, aspect: 1, opacity: 75, blur: 0, rotation: 0 },
   },
   {
     type: 'circle',
     label: 'Solid Disc',
+    icon: <Circle className="w-3.5 h-3.5" />,
     defaults: { size: 0.2, aspect: 1, opacity: 65, blur: 0, rotation: 0 },
   },
   {
     type: 'pill',
     label: 'Pill Capsule',
+    icon: <RectangleHorizontal className="w-3.5 h-3.5" />,
     defaults: { size: 0.16, aspect: 2.2, opacity: 72, blur: 0, rotation: -18 },
   },
   {
     type: 'light-beam',
     label: 'Light Beam',
+    icon: <Wand2 className="w-3.5 h-3.5" />,
     defaults: { size: 0.32, aspect: 2.6, opacity: 62, blur: 40, rotation: -28 },
   },
   {
     type: 'starburst',
     label: 'Starburst',
+    icon: <Star className="w-3.5 h-3.5" />,
     defaults: { size: 0.28, aspect: 1, opacity: 85, blur: 0, rotation: 15 },
   },
   {
     type: 'grid-frame',
     label: 'Tech Frame',
+    icon: <Grid3X3 className="w-3.5 h-3.5" />,
     defaults: { size: 0.36, aspect: 1.4, opacity: 78, blur: 0, rotation: 0 },
   },
 ];
+
+type ShapeFilterGroup =
+  | 'all'
+  | 'burst'
+  | 'geometric'
+  | 'sacred'
+  | 'swiss'
+  | 'techmark'
+  | 'y2k'
+  | 'acid'
+  | 'marble'
+  | 'techwire';
 
 export default function BgStudioInspector({
   activeTab,
@@ -194,34 +251,61 @@ export default function BgStudioInspector({
   exportActive,
   onExportFullRes,
 }: BgStudioInspectorProps) {
-  const [showShapeDrawer, setShowShapeDrawer] = React.useState(false);
-  const [shapeFilter, setShapeFilter] = React.useState<
-    'all' | 'burst' | 'geometric' | 'sacred' | 'swiss' | 'techmark' | 'y2k' | 'acid' | 'marble' | 'techwire'
-  >('all');
+  const [showShapeDrawer, setShowShapeDrawer] = useState(false);
+  const [shapeFilter, setShapeFilter] = useState<ShapeFilterGroup>('all');
+  const [shapeSearch, setShapeSearch] = useState('');
 
-  const filteredBadgeShapes = React.useMemo(() => {
-    if (shapeFilter === 'all') return BADGE_SHAPES;
-    if (shapeFilter === 'burst') {
-      return BADGE_SHAPES.filter(
-        (s) => s.group === 'sunburst' || s.group === 'seal' || s.group === 'cloud' || s.group === 'flare'
-      );
-    }
-    return BADGE_SHAPES.filter((s) => s.group === shapeFilter);
-  }, [shapeFilter]);
+  // Section accordions for clean desktop software organization
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    artworkStyle: true,
+    canvasOutput: true,
+    framing: true,
+    geometry: true,
+    optical: true,
+    layerStack: true,
+    clearZone: true,
+    masks: true,
+    elements: true,
+    swatches: true,
+    grading: true,
+    batch: true,
+    export: true,
+  });
 
-  const shapeFilterOptions = React.useMemo(
+  const toggleSection = (key: string) =>
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  const filteredBadgeShapes = useMemo(() => {
+    const q = shapeSearch.trim().toLowerCase();
+    return BADGE_SHAPES.filter((s) => {
+      const groupOk =
+        shapeFilter === 'all'
+          ? true
+          : shapeFilter === 'burst'
+            ? s.group === 'sunburst' ||
+              s.group === 'seal' ||
+              s.group === 'cloud' ||
+              s.group === 'flare'
+            : s.group === shapeFilter;
+      if (!groupOk) return false;
+      if (!q) return true;
+      return s.label.toLowerCase().includes(q) || s.id.toLowerCase().includes(q);
+    });
+  }, [shapeFilter, shapeSearch]);
+
+  const shapeFilterOptions = useMemo(
     () =>
       [
-        { id: 'all', label: `All (${BADGE_SHAPES.length})` },
-        { id: 'techwire', label: 'Tech Wire' },
-        { id: 'marble', label: 'Marble Swirl' },
-        { id: 'acid', label: 'Y2K / Acid' },
-        { id: 'y2k', label: '120 Shapes' },
-        { id: 'burst', label: 'Bursts' },
-        { id: 'geometric', label: 'Bauhaus' },
-        { id: 'sacred', label: 'Pyramids' },
-        { id: 'swiss', label: 'Swiss/Grid' },
-        { id: 'techmark', label: 'Tech Marks' },
+        { id: 'all', label: `All Shapes (${BADGE_SHAPES.length})` },
+        { id: 'techwire', label: 'Tech Wire Vectors' },
+        { id: 'marble', label: 'Marble & Liquid Swirl' },
+        { id: 'acid', label: 'Y2K / Acid Graphics' },
+        { id: 'y2k', label: 'Geometric 120 Pack' },
+        { id: 'burst', label: 'Sunbursts & Seals' },
+        { id: 'geometric', label: 'Bauhaus Forms' },
+        { id: 'sacred', label: 'Sacred Pyramids' },
+        { id: 'swiss', label: 'Swiss Grids' },
+        { id: 'techmark', label: 'HUD & Tech Marks' },
       ] as const,
     []
   );
@@ -233,6 +317,11 @@ export default function BgStudioInspector({
 
   const activeElement =
     customElements.find((el) => el.id === selectedElementId) || customElements[0] || null;
+
+  const totalStylesCount = useMemo(
+    () => BG_TAXONOMY.reduce((sum, c) => sum + c.styles.length, 0),
+    []
+  );
 
   const updateLayer = (key: keyof LayerOpacityConfig, val: number) => {
     commitParamsMutation((prev) => ({
@@ -388,37 +477,50 @@ export default function BgStudioInspector({
   };
 
   const tabs: Array<{ id: InspectorTab; label: string; icon: React.ReactNode; badge?: number }> = [
-    { id: 'structure', label: 'Structure', icon: <Sliders className="w-3.5 h-3.5" /> },
+    { id: 'design', label: 'Design', icon: <Sparkles className="w-3.5 h-3.5" /> },
+    { id: 'structure', label: 'Tune', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
     {
       id: 'layers',
-      label: 'Layers & Mask',
+      label: 'Layers',
       icon: <Layers className="w-3.5 h-3.5" />,
       badge: eraseMasks.length + customElements.length || undefined,
     },
     { id: 'color', label: 'Color', icon: <Palette className="w-3.5 h-3.5" /> },
-    { id: 'export', label: 'Batch', icon: <Package className="w-3.5 h-3.5" /> },
+    { id: 'export', label: 'Export', icon: <Download className="w-3.5 h-3.5" /> },
   ];
 
   return (
-    <aside className="bg-white border border-slate-200 rounded-2xl flex flex-col lg:sticky lg:top-2 lg:h-[calc(100dvh-100px)] lg:max-h-[780px] min-h-[420px] overflow-hidden shadow-xs">
-      {/* Inspector Header + Tabs */}
-      <div className="border-b border-slate-200 bg-slate-50/70 px-3 pt-2.5 pb-2 space-y-2 shrink-0">
+    <aside className="bg-white border border-slate-200/90 rounded-2xl flex flex-col lg:sticky lg:top-2 lg:h-[calc(100dvh-100px)] lg:max-h-[820px] min-h-[460px] overflow-hidden shadow-xs">
+      {/* Studio Software Inspector Top Bar */}
+      <div className="border-b border-slate-200/90 bg-slate-50/75 px-3 pt-2.5 pb-2 space-y-2 shrink-0">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-bold text-slate-900 tracking-tight truncate">
-            Studio Editing Inspector
-          </h3>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-6 h-6 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0 shadow-2xs">
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-xs font-semibold text-slate-900 tracking-tight truncate leading-tight">
+                Studio Inspector
+              </h3>
+              <p className="text-[10px] font-mono tabular-nums text-slate-500 truncate leading-tight">
+                {targetDims.width}×{targetDims.height} · {targetDims.aspectLabel}
+              </p>
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={onResetDefaults}
             title="Reset all adjustments, masks, layers, and elements"
-            className="px-2 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-[10px] font-semibold text-slate-600 hover:text-slate-900 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="h-7 px-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-[10px] font-medium text-slate-600 hover:text-slate-900 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
           >
             <RotateCcw className="w-3 h-3" />
-            Reset All
+            Reset
           </button>
         </div>
 
-        <div className="grid grid-cols-4 gap-1 bg-slate-200/60 p-1 rounded-xl">
+        {/* Software 5-Tab Segmented Rail */}
+        <div className="grid grid-cols-5 gap-0.5 bg-slate-200/70 p-0.5 rounded-xl">
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -427,7 +529,7 @@ export default function BgStudioInspector({
                 type="button"
                 onClick={() => onTabChange(tab.id)}
                 className={cn(
-                  'py-1.5 px-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap',
+                  'py-1.5 px-1 rounded-[9px] text-[10.5px] font-semibold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap',
                   active
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -436,7 +538,7 @@ export default function BgStudioInspector({
                 {tab.icon}
                 <span>{tab.label}</span>
                 {tab.badge ? (
-                  <span className="text-[9px] font-mono tabular-nums text-indigo-600 font-bold">
+                  <span className="text-[9px] font-mono tabular-nums px-1 py-0 rounded bg-slate-900 text-white font-semibold leading-tight">
                     {tab.badge}
                   </span>
                 ) : null}
@@ -447,24 +549,319 @@ export default function BgStudioInspector({
       </div>
 
       {/* Scrollable Inspector Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
-        {activeTab === 'structure' && (
+      <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+        {activeTab === 'design' && (
           <>
-            {/* Camera & Symmetry */}
-            <div className="space-y-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                Framing &amp; Symmetry
-              </span>
+            <InspectorSection
+              title="Artwork Style & Engine"
+              icon={<Sparkles className="w-3.5 h-3.5" />}
+              isOpen={openSections.artworkStyle}
+              onToggle={() => toggleSection('artworkStyle')}
+              rightLabel={`${totalStylesCount} styles`}
+            >
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-medium text-slate-600 flex items-center justify-between">
+                  <span>Category</span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {BG_TAXONOMY.length} groups
+                  </span>
+                </label>
+                <SearchableCategoryPicker
+                  value={params.category}
+                  onChange={(val) => updateParam('category', val)}
+                />
+              </div>
 
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-medium text-slate-600 flex items-center justify-between">
+                  <span>Pattern / Style</span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {totalStylesCount} presets
+                  </span>
+                </label>
+                <SearchableStylePicker
+                  category={params.category}
+                  value={params.styleSelection}
+                  onChange={(val) => updateParam('styleSelection', val)}
+                />
+              </div>
+
+              {params.styleSelection === 'badge-burst-shape-patterns' && (
+                <div className="p-2.5 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
+                      <Shapes className="w-3.5 h-3.5 text-slate-500" />
+                      Shape Motif ({BADGE_SHAPES.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateParam('badgeShapeId', 'auto')}
+                      className={cn(
+                        'px-2 py-0.5 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors',
+                        !params.badgeShapeId || params.badgeShapeId === 'auto'
+                          ? 'bg-slate-900 border-slate-900 text-white'
+                          : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                      )}
+                    >
+                      Auto Cycle
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-[1fr_1fr] gap-1.5">
+                    <InspectorSelect
+                      icon={<Shapes className="w-3.5 h-3.5" />}
+                      value={shapeFilter}
+                      onChange={(v) => setShapeFilter(v as ShapeFilterGroup)}
+                      ariaLabel="Shape motif group"
+                    >
+                      {shapeFilterOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </InspectorSelect>
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={shapeSearch}
+                        onChange={(e) => setShapeSearch(e.target.value)}
+                        placeholder="Find shape..."
+                        className="w-full h-9 pl-8 pr-2.5 bg-white border border-slate-200/90 rounded-xl text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 shadow-2xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-6 gap-1 max-h-40 overflow-y-auto p-1 bg-white border border-slate-200/80 rounded-xl">
+                    {filteredBadgeShapes.map((shape) => {
+                      const active = params.badgeShapeId === shape.id;
+                      return (
+                        <button
+                          key={shape.id}
+                          type="button"
+                          onClick={() => updateParam('badgeShapeId', shape.id)}
+                          title={shape.label}
+                          aria-label={shape.label}
+                          className={cn(
+                            'aspect-square p-1.5 rounded-lg border flex items-center justify-center cursor-pointer transition-colors',
+                            active
+                              ? 'bg-slate-900 border-slate-900 text-white shadow-2xs'
+                              : 'bg-slate-50/70 hover:bg-slate-100 border-slate-200/80 text-slate-800'
+                          )}
+                        >
+                          <svg viewBox="-50 -50 100 100" className="w-full h-full fill-current">
+                            <path d={getBadgeShapeSvgPath(shape.id)} fillRule="evenodd" />
+                          </svg>
+                        </button>
+                      );
+                    })}
+                    {filteredBadgeShapes.length === 0 && (
+                      <div className="col-span-6 py-4 text-center text-[11px] text-slate-400">
+                        No shapes matching &ldquo;{shapeSearch}&rdquo;
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-medium text-slate-600 flex items-center justify-between">
+                  <span>Color Direction</span>
+                  <span className="text-[10px] font-mono text-slate-400">25 palettes</span>
+                </label>
+                <SearchableColorPicker
+                  value={params.colorStyle}
+                  onChange={(val) => updateParam('colorStyle', val as ColorStyleOption)}
+                />
+              </div>
+
+              {params.colorStyle === 'Custom Palette' && (
+                <div className="grid grid-cols-4 gap-1.5 p-2 rounded-xl bg-slate-50 border border-slate-200/80">
+                  {(['primary', 'secondary', 'accent', 'highlight'] as const).map((slot) => (
+                    <label
+                      key={slot}
+                      className="flex flex-col items-center gap-1 cursor-pointer"
+                    >
+                      <input
+                        type="color"
+                        value={params.customPalette[slot]}
+                        onChange={(e) =>
+                          commitParamsMutation((prev) => ({
+                            ...prev,
+                            customPalette: {
+                              ...prev.customPalette,
+                              [slot]: e.target.value,
+                            },
+                          }))
+                        }
+                        className="w-full h-6 rounded-md border border-slate-200 cursor-pointer bg-transparent p-0"
+                      />
+                      <span className="text-[9.5px] font-medium text-slate-600 capitalize">
+                        {slot}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </InspectorSection>
+
+            <InspectorSection
+              title="Canvas Format & Resolution"
+              icon={<Maximize className="w-3.5 h-3.5" />}
+              isOpen={openSections.canvasOutput}
+              onToggle={() => toggleSection('canvasOutput')}
+              rightLabel={`${targetDims.width}×${targetDims.height}`}
+            >
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-slate-500 block">
+                  <label className="text-[11px] font-medium text-slate-600 block">
+                    Complexity
+                  </label>
+                  <InspectorSelect
+                    icon={<Cpu className="w-3.5 h-3.5" />}
+                    value={params.complexity}
+                    onChange={(v) =>
+                      updateParam('complexity', v as TechBgParams['complexity'])
+                    }
+                    ariaLabel="Complexity"
+                  >
+                    {COMPLEXITY_LEVELS.map((lvl) => (
+                      <option key={lvl} value={lvl}>
+                        {lvl}
+                      </option>
+                    ))}
+                  </InspectorSelect>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-slate-600 block">
+                    Aspect Ratio
+                  </label>
+                  <InspectorSelect
+                    icon={<Proportions className="w-3.5 h-3.5" />}
+                    value={params.aspectRatio}
+                    onChange={(v) =>
+                      updateParam('aspectRatio', v as TechBgParams['aspectRatio'])
+                    }
+                    ariaLabel="Aspect Ratio"
+                    mono
+                  >
+                    {ASPECT_RATIOS.map((ratio) => (
+                      <option key={ratio} value={ratio}>
+                        {ratio}
+                      </option>
+                    ))}
+                  </InspectorSelect>
+                </div>
+              </div>
+
+              {params.aspectRatio === 'Custom' && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200/80">
+                  <span className="text-[11px] font-medium text-slate-600">Custom Ratio</span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.customRatioW}
+                      onChange={(e) =>
+                        updateParam(
+                          'customRatioW',
+                          Math.min(100, Math.max(1, Number(e.target.value) || 1))
+                        )
+                      }
+                      className="w-14 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums focus:outline-none focus:border-slate-900"
+                    />
+                    <span className="text-xs text-slate-400">:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.customRatioH}
+                      onChange={(e) =>
+                        updateParam(
+                          'customRatioH',
+                          Math.min(100, Math.max(1, Number(e.target.value) || 1))
+                        )
+                      }
+                      className="w-14 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums focus:outline-none focus:border-slate-900"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-slate-600 block">
+                  Output Resolution
+                </label>
+                <InspectorSelect
+                  icon={<Monitor className="w-3.5 h-3.5" />}
+                  value={params.resolutionPreset}
+                  onChange={(v) => updateParam('resolutionPreset', v as ResolutionPreset)}
+                  ariaLabel="Output Resolution"
+                >
+                  <option value="4K">4K Ultra HD (Stock Standard)</option>
+                  <option value="8K">8K Master Print</option>
+                  <option value="Custom">Custom Pixel Dimensions</option>
+                </InspectorSelect>
+              </div>
+
+              {params.resolutionPreset === 'Custom' && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200/80">
+                  <span className="text-[11px] font-medium text-slate-600">Pixels (W × H)</span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={320}
+                      max={12000}
+                      value={params.customWidth}
+                      onChange={(e) =>
+                        updateParam(
+                          'customWidth',
+                          Math.max(320, Math.min(12000, Number(e.target.value) || 3840))
+                        )
+                      }
+                      className="w-20 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums focus:outline-none focus:border-slate-900"
+                    />
+                    <span className="text-xs text-slate-400">×</span>
+                    <input
+                      type="number"
+                      min={320}
+                      max={12000}
+                      value={params.customHeight}
+                      onChange={(e) =>
+                        updateParam(
+                          'customHeight',
+                          Math.max(320, Math.min(12000, Number(e.target.value) || 2160))
+                        )
+                      }
+                      className="w-20 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums focus:outline-none focus:border-slate-900"
+                    />
+                  </div>
+                </div>
+              )}
+            </InspectorSection>
+          </>
+        )}
+
+        {activeTab === 'structure' && (
+          <>
+            <InspectorSection
+              title="Framing & Symmetry"
+              icon={<Frame className="w-3.5 h-3.5" />}
+              isOpen={openSections.framing}
+              onToggle={() => toggleSection('framing')}
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-slate-600 block">
                     Camera Framing
                   </label>
-                  <select
+                  <InspectorSelect
+                    icon={<Frame className="w-3.5 h-3.5" />}
                     value={params.compositionMode || 'auto'}
-                    onChange={(e) => updateParam('compositionMode', e.target.value as CompositionMode)}
-                    className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
+                    onChange={(v) => updateParam('compositionMode', v as CompositionMode)}
+                    ariaLabel="Camera Framing"
                   >
                     <option value="auto">Dynamic Auto</option>
                     <option value="diagonal-flow">Diagonal Flow</option>
@@ -473,34 +870,35 @@ export default function BgStudioInspector({
                     <option value="minimal-negative-space">Minimal Copy Space</option>
                     <option value="macro-closeup">Macro Close-up</option>
                     <option value="low-angle-perspective">Low-Angle 3D</option>
-                  </select>
+                  </InspectorSelect>
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-slate-500 block">
+                  <label className="text-[11px] font-medium text-slate-600 block">
                     Symmetry Mirror
                   </label>
-                  <select
+                  <InspectorSelect
+                    icon={<FlipHorizontal2 className="w-3.5 h-3.5" />}
                     value={params.symmetry}
-                    onChange={(e) => updateParam('symmetry', e.target.value as SymmetryMode)}
-                    className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
+                    onChange={(v) => updateParam('symmetry', v as SymmetryMode)}
+                    ariaLabel="Symmetry Mirror"
                   >
-                    <option value="none">None</option>
-                    <option value="mirror-x">Mirror X</option>
-                    <option value="mirror-y">Mirror Y</option>
+                    <option value="none">None (Natural)</option>
+                    <option value="mirror-x">Mirror Horizontal</option>
+                    <option value="mirror-y">Mirror Vertical</option>
                     <option value="kaleido-4">Kaleidoscope 4-Way</option>
-                  </select>
+                  </InspectorSelect>
                 </div>
               </div>
-            </div>
+            </InspectorSection>
 
-            {/* Geometry Controls */}
-            <div className="pt-3 border-t border-slate-100 space-y-2.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                Geometry &amp; Flow
-              </span>
-
-              <div className="space-y-2.5">
+            <InspectorSection
+              title="Geometry & Flow"
+              icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+              isOpen={openSections.geometry}
+              onToggle={() => toggleSection('geometry')}
+            >
+              <div className="space-y-3">
                 <InspectorSlider
                   label="Density"
                   value={params.density}
@@ -567,13 +965,14 @@ export default function BgStudioInspector({
                   onChange={(v) => updateParam('lineWeight', v)}
                 />
               </div>
-            </div>
+            </InspectorSection>
 
-            {/* Depth & Lighting */}
-            <div className="pt-3 border-t border-slate-100 space-y-2.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                Optical Depth &amp; Glow
-              </span>
+            <InspectorSection
+              title="Optical Depth & Glow"
+              icon={<Sun className="w-3.5 h-3.5" />}
+              isOpen={openSections.optical}
+              onToggle={() => toggleSection('optical')}
+            >
               <div className="grid grid-cols-2 gap-3">
                 <InspectorSlider
                   label="Lighting / Glow"
@@ -594,32 +993,33 @@ export default function BgStudioInspector({
                   onChange={(v) => updateParam('depth', v)}
                 />
               </div>
-            </div>
+            </InspectorSection>
           </>
         )}
 
         {activeTab === 'layers' && (
           <>
-            {/* Layer Stack Visibility & Opacity */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Layer Mix &amp; Visibility
-                </span>
+            <InspectorSection
+              title="Layer Mix & Visibility"
+              icon={<Layers className="w-3.5 h-3.5" />}
+              isOpen={openSections.layerStack}
+              onToggle={() => toggleSection('layerStack')}
+              rightAction={
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={(e) => {
+                    e.stopPropagation();
                     commitParamsMutation((prev) => ({
                       ...prev,
                       layerConfig: { ...DEFAULT_LAYER_CONFIG },
-                    }))
-                  }
-                  className="text-[10px] font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
+                    }));
+                  }}
+                  className="text-[10px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
                 >
                   Reset 100%
                 </button>
-              </div>
-
+              }
+            >
               <div className="space-y-1.5">
                 {LAYER_LABELS.map((item) => {
                   const val = layers[item.key];
@@ -627,7 +1027,7 @@ export default function BgStudioInspector({
                   return (
                     <div
                       key={item.key}
-                      className="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1"
+                      className="px-2.5 py-2 rounded-xl border border-slate-200/80 bg-slate-50/50 space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -648,7 +1048,8 @@ export default function BgStudioInspector({
                               <EyeOff className="w-3 h-3" />
                             )}
                           </button>
-                          <span className="text-[11px] font-semibold text-slate-800 truncate">
+                          <span className="text-slate-400 shrink-0">{item.icon}</span>
+                          <span className="text-[11px] font-medium text-slate-800 truncate">
                             {item.label}
                           </span>
                         </div>
@@ -662,54 +1063,54 @@ export default function BgStudioInspector({
                         max={100}
                         value={val}
                         onChange={(e) => updateLayer(item.key, Number(e.target.value))}
-                        className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                        className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-900"
                       />
                     </div>
                   );
                 })}
               </div>
-            </div>
+            </InspectorSection>
 
-            {/* Smart Copy-Space Clear Zone */}
-            <div className="pt-3 border-t border-slate-100 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Smart Clear Zone (Copy Space)
-                </span>
-                {clearZone.preset !== 'none' && (
+            <InspectorSection
+              title="Smart Clear Zone (Copy Space)"
+              icon={<Scan className="w-3.5 h-3.5" />}
+              isOpen={openSections.clearZone}
+              onToggle={() => toggleSection('clearZone')}
+              rightAction={
+                clearZone.preset !== 'none' ? (
                   <button
                     type="button"
-                    onClick={() => updateClearZone({ preset: 'none' })}
-                    className="text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      updateClearZone({ preset: 'none' });
+                    }}
+                    className="text-[10px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
                   >
                     Clear
                   </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-3 gap-1.5">
-                {CLEAR_ZONE_PRESETS.map((z) => {
-                  const active = clearZone.preset === z.id;
-                  return (
-                    <button
-                      key={z.id}
-                      type="button"
-                      onClick={() => updateClearZone({ preset: z.id })}
-                      className={cn(
-                        'py-1.5 px-2 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer',
-                        active
-                          ? 'bg-indigo-600 border-indigo-600 text-white'
-                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
-                      )}
-                    >
+                ) : undefined
+              }
+            >
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-slate-600 block">
+                  Copy-Space Zone Position
+                </label>
+                <InspectorSelect
+                  icon={<Scan className="w-3.5 h-3.5" />}
+                  value={clearZone.preset}
+                  onChange={(v) => updateClearZone({ preset: v as ClearZonePreset })}
+                  ariaLabel="Copy-Space Zone Position"
+                >
+                  {CLEAR_ZONE_PRESETS.map((z) => (
+                    <option key={z.id} value={z.id}>
                       {z.label}
-                    </button>
-                  );
-                })}
+                    </option>
+                  ))}
+                </InspectorSelect>
               </div>
 
               {clearZone.preset !== 'none' && (
-                <div className="space-y-2 pt-1">
+                <div className="grid grid-cols-2 gap-3 pt-1">
                   <InspectorSlider
                     label="Clear Strength"
                     value={clearZone.strength}
@@ -730,47 +1131,42 @@ export default function BgStudioInspector({
                   />
                 </div>
               )}
-            </div>
+            </InspectorSection>
 
-            {/* Element Eraser & Region Replace Masks */}
-            <div className="pt-3 border-t border-slate-100 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Erase &amp; Replace Masks
-                </span>
-                {eraseMasks.length > 0 && (
+            <InspectorSection
+              title="Erase & Replace Masks"
+              icon={<Eraser className="w-3.5 h-3.5" />}
+              isOpen={openSections.masks}
+              onToggle={() => toggleSection('masks')}
+              rightAction={
+                eraseMasks.length > 0 ? (
                   <button
                     type="button"
-                    onClick={clearAllMasks}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      clearAllMasks();
+                    }}
                     className="text-[10px] font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
                   >
-                    Clear All ({eraseMasks.length})
+                    Clear ({eraseMasks.length})
                   </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
-                {(
-                  [
-                    { id: 'erase', label: 'Erase Base' },
-                    { id: 'patch-color', label: 'Color Patch' },
-                    { id: 'patch-blur', label: 'Blur Patch' },
-                  ] as const
-                ).map((modeOpt) => (
-                  <button
-                    key={modeOpt.id}
-                    type="button"
-                    onClick={() => onMaskModeChange(modeOpt.id)}
-                    className={cn(
-                      'py-1 px-1.5 rounded-lg text-[10px] font-semibold cursor-pointer transition-colors whitespace-nowrap',
-                      maskMode === modeOpt.id
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    )}
-                  >
-                    {modeOpt.label}
-                  </button>
-                ))}
+                ) : undefined
+              }
+            >
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-slate-600 block">
+                  Mask Action Mode
+                </label>
+                <InspectorSelect
+                  icon={<PaintBucket className="w-3.5 h-3.5" />}
+                  value={maskMode}
+                  onChange={(v) => onMaskModeChange(v as MaskActionMode)}
+                  ariaLabel="Mask Action Mode"
+                >
+                  <option value="erase">Erase to Base Layer</option>
+                  <option value="patch-color">Color Fill Patch</option>
+                  <option value="patch-blur">Soft Blur Patch</option>
+                </InspectorSelect>
               </div>
 
               <div className="grid grid-cols-2 gap-1.5">
@@ -778,12 +1174,12 @@ export default function BgStudioInspector({
                   type="button"
                   onClick={() => onToolChange(activeTool === 'brush' ? 'focal' : 'brush')}
                   className={cn(
-                    'py-2 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap',
+                    'h-8 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap',
                     activeTool === 'brush'
                       ? maskMode === 'erase'
                         ? 'bg-rose-600 border-rose-600 text-white'
-                        : 'bg-indigo-600 border-indigo-600 text-white'
-                      : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                        : 'bg-slate-900 border-slate-900 text-white'
+                      : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
                   )}
                 >
                   <Eraser className="w-3.5 h-3.5" />
@@ -793,12 +1189,12 @@ export default function BgStudioInspector({
                   type="button"
                   onClick={() => onToolChange(activeTool === 'box' ? 'focal' : 'box')}
                   className={cn(
-                    'py-2 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap',
+                    'h-8 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap',
                     activeTool === 'box'
                       ? maskMode === 'erase'
                         ? 'bg-rose-600 border-rose-600 text-white'
-                        : 'bg-indigo-600 border-indigo-600 text-white'
-                      : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                        : 'bg-slate-900 border-slate-900 text-white'
+                      : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
                   )}
                 >
                   <SquareDashedMousePointer className="w-3.5 h-3.5" />
@@ -811,8 +1207,8 @@ export default function BgStudioInspector({
                   className={cn(
                     'p-2.5 rounded-xl border space-y-2',
                     maskMode === 'erase'
-                      ? 'bg-rose-50/70 border-rose-200/80'
-                      : 'bg-indigo-50/60 border-indigo-200/80'
+                      ? 'bg-rose-50/60 border-rose-200/80'
+                      : 'bg-slate-50 border-slate-200/90'
                   )}
                 >
                   {activeTool === 'brush' && (
@@ -836,7 +1232,7 @@ export default function BgStudioInspector({
                     onChange={onBrushFeatherChange}
                   />
                   {maskMode !== 'erase' && (
-                    <div className="space-y-2 pt-1 border-t border-indigo-200/60">
+                    <div className="space-y-2 pt-1.5 border-t border-slate-200/80">
                       <InspectorSlider
                         label="Patch Strength"
                         value={maskPatchOpacity}
@@ -874,7 +1270,7 @@ export default function BgStudioInspector({
                     return (
                       <div
                         key={mask.id}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white flex items-center justify-between gap-1.5 text-[11px]"
+                        className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-1.5 text-[11px]"
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
                           <button
@@ -884,7 +1280,7 @@ export default function BgStudioInspector({
                             title={mask.enabled ? 'Disable mask' : 'Enable mask'}
                           >
                             {mask.enabled ? (
-                              <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                              <Eye className="w-3.5 h-3.5 text-slate-900" />
                             ) : (
                               <EyeOff className="w-3.5 h-3.5 text-slate-400" />
                             )}
@@ -910,7 +1306,7 @@ export default function BgStudioInspector({
                               })
                             }
                             aria-label="Mask action mode"
-                            className="px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded text-[10px] font-medium text-slate-700 focus:outline-none"
+                            className="px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded-md text-[10px] font-medium text-slate-700 focus:outline-none focus:border-slate-900"
                           >
                             <option value="erase">Erase</option>
                             <option value="patch-color">Color</option>
@@ -921,7 +1317,7 @@ export default function BgStudioInspector({
                               type="button"
                               onClick={() => onConvertMaskToElement(mask.id, 'glass-panel')}
                               title="Replace box area with editable element"
-                              className="p-1 rounded hover:bg-indigo-50 text-indigo-600 cursor-pointer"
+                              className="p-1 rounded-md hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer"
                             >
                               <Replace className="w-3 h-3" />
                             </button>
@@ -940,62 +1336,76 @@ export default function BgStudioInspector({
                   })}
                 </div>
               )}
-            </div>
+            </InspectorSection>
 
-            {/* Custom Overlay Elements Studio */}
-            <div className="pt-3 border-t border-slate-100 space-y-2.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                Add &amp; Edit Elements
-              </span>
-
-              <div className="grid grid-cols-4 gap-1">
+            <InspectorSection
+              title="Overlay Elements Studio"
+              icon={<Shapes className="w-3.5 h-3.5" />}
+              isOpen={openSections.elements}
+              onToggle={() => toggleSection('elements')}
+              rightLabel={customElements.length > 0 ? `${customElements.length} active` : undefined}
+            >
+              <div className="grid grid-cols-4 gap-1.5">
                 {ELEMENT_TEMPLATES.map((tpl) => (
                   <button
                     key={tpl.type}
                     type="button"
                     onClick={() => addCustomElement(tpl)}
-                    className="py-1.5 px-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-700 text-[10px] font-semibold text-slate-700 flex items-center justify-center gap-0.5 cursor-pointer transition-colors whitespace-nowrap"
+                    title={`Add ${tpl.label}`}
+                    className="py-2 px-1 rounded-xl border border-slate-200/90 bg-slate-50/70 hover:bg-slate-900 hover:border-slate-900 hover:text-white text-[10px] font-medium text-slate-700 flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
                   >
-                    <Plus className="w-2.5 h-2.5 shrink-0" />
-                    <span className="truncate">{tpl.label}</span>
+                    <span className="opacity-80">{tpl.icon}</span>
+                    <span className="truncate w-full text-center px-0.5">{tpl.label}</span>
                   </button>
                 ))}
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <button
                   type="button"
                   onClick={() => setShowShapeDrawer((v) => !v)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-[10px] font-semibold text-slate-700 cursor-pointer transition-colors"
+                  className="w-full h-9 px-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-between text-[11px] font-semibold text-slate-800 cursor-pointer transition-colors shadow-2xs"
                 >
-                  <span>Icon &amp; Geo Shapes ({BADGE_SHAPES.length})</span>
+                  <span className="flex items-center gap-2">
+                    <Shapes className="w-3.5 h-3.5 text-slate-500" />
+                    Icon &amp; Geo Shapes Library ({BADGE_SHAPES.length})
+                  </span>
                   <ChevronDown
                     className={cn(
-                      'w-3.5 h-3.5 text-slate-500 transition-transform',
+                      'w-3.5 h-3.5 text-slate-400 transition-transform',
                       showShapeDrawer && 'rotate-180'
                     )}
                   />
                 </button>
+
                 {showShapeDrawer && (
-                  <div className="space-y-1.5">
-                    <div className="grid grid-cols-3 gap-1 bg-slate-100 p-0.5 rounded-lg">
-                      {shapeFilterOptions.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setShapeFilter(opt.id)}
-                          className={cn(
-                            'py-1 rounded-md text-[9px] font-semibold cursor-pointer transition-colors whitespace-nowrap',
-                            shapeFilter === opt.id
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
+                  <div className="p-2 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-2">
+                    <div className="grid grid-cols-[1fr_1fr] gap-1.5">
+                      <InspectorSelect
+                        icon={<Shapes className="w-3.5 h-3.5" />}
+                        value={shapeFilter}
+                        onChange={(v) => setShapeFilter(v as ShapeFilterGroup)}
+                        ariaLabel="Filter icon shapes"
+                      >
+                        {shapeFilterOptions.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </InspectorSelect>
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={shapeSearch}
+                          onChange={(e) => setShapeSearch(e.target.value)}
+                          placeholder="Search shapes..."
+                          className="w-full h-9 pl-8 pr-2.5 bg-white border border-slate-200/90 rounded-xl text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 shadow-2xs"
+                        />
+                      </div>
                     </div>
-                    <div className="grid grid-cols-6 gap-1 max-h-44 overflow-y-auto p-1 bg-slate-50 border border-slate-200 rounded-xl">
+
+                    <div className="grid grid-cols-6 gap-1 max-h-44 overflow-y-auto p-1 bg-white border border-slate-200/80 rounded-xl">
                       {filteredBadgeShapes.map((shape) => (
                         <button
                           key={shape.id}
@@ -1003,20 +1413,25 @@ export default function BgStudioInspector({
                           onClick={() => addBadgeShapeElement(shape)}
                           title={`Add ${shape.label}`}
                           aria-label={`Add ${shape.label}`}
-                          className="aspect-square p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-slate-800 hover:text-indigo-700 flex items-center justify-center cursor-pointer transition-colors"
+                          className="aspect-square p-1.5 rounded-lg border border-slate-200/80 bg-slate-50/70 hover:bg-slate-900 hover:border-slate-900 hover:text-white text-slate-800 flex items-center justify-center cursor-pointer transition-colors"
                         >
                           <svg viewBox="-50 -50 100 100" className="w-full h-full fill-current">
                             <path d={getBadgeShapeSvgPath(shape.id)} fillRule="evenodd" />
                           </svg>
                         </button>
                       ))}
+                      {filteredBadgeShapes.length === 0 && (
+                        <div className="col-span-6 py-4 text-center text-[11px] text-slate-400">
+                          No shapes matching &ldquo;{shapeSearch}&rdquo;
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
               </div>
 
               {customElements.length > 0 && (
-                <div className="space-y-2">
+                <div className="space-y-2 pt-1">
                   <div className="space-y-1 max-h-36 overflow-y-auto">
                     {customElements.map((el, idx) => {
                       const isSel = activeElement?.id === el.id;
@@ -1028,20 +1443,20 @@ export default function BgStudioInspector({
                             onToolChange('element');
                           }}
                           className={cn(
-                            'px-2 py-1.5 rounded-lg border flex items-center justify-between gap-1.5 text-[11px] cursor-pointer transition-colors',
+                            'px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-1.5 text-[11px] cursor-pointer transition-colors',
                             isSel
-                              ? 'bg-indigo-50 border-indigo-300 text-indigo-950'
+                              ? 'bg-slate-900 border-slate-900 text-white'
                               : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-800'
                           )}
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <span
-                              className="w-3 h-3 rounded-full border border-slate-300 shrink-0"
+                              className="w-3 h-3 rounded-full border border-white/40 shrink-0"
                               style={{ backgroundColor: el.color }}
                             />
                             <span
                               className={cn(
-                                'font-semibold truncate',
+                                'font-medium truncate',
                                 !el.enabled && 'opacity-45 line-through'
                               )}
                             >
@@ -1056,7 +1471,12 @@ export default function BgStudioInspector({
                               type="button"
                               disabled={idx === 0}
                               onClick={() => moveElementOrder(el.id, -1)}
-                              className="p-1 text-slate-400 hover:text-slate-900 disabled:opacity-25 cursor-pointer"
+                              className={cn(
+                                'p-1 disabled:opacity-25 cursor-pointer',
+                                isSel
+                                  ? 'text-slate-300 hover:text-white'
+                                  : 'text-slate-400 hover:text-slate-900'
+                              )}
                               title="Send backward"
                             >
                               <ArrowDown className="w-3 h-3" />
@@ -1065,7 +1485,12 @@ export default function BgStudioInspector({
                               type="button"
                               disabled={idx === customElements.length - 1}
                               onClick={() => moveElementOrder(el.id, 1)}
-                              className="p-1 text-slate-400 hover:text-slate-900 disabled:opacity-25 cursor-pointer"
+                              className={cn(
+                                'p-1 disabled:opacity-25 cursor-pointer',
+                                isSel
+                                  ? 'text-slate-300 hover:text-white'
+                                  : 'text-slate-400 hover:text-slate-900'
+                              )}
                               title="Bring forward"
                             >
                               <ArrowUp className="w-3 h-3" />
@@ -1073,7 +1498,12 @@ export default function BgStudioInspector({
                             <button
                               type="button"
                               onClick={() => updateElement(el.id, { enabled: !el.enabled })}
-                              className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                              className={cn(
+                                'p-1 cursor-pointer',
+                                isSel
+                                  ? 'text-slate-300 hover:text-white'
+                                  : 'text-slate-500 hover:text-slate-900'
+                              )}
                               title={el.enabled ? 'Hide element' : 'Show element'}
                             >
                               {el.enabled ? (
@@ -1085,7 +1515,12 @@ export default function BgStudioInspector({
                             <button
                               type="button"
                               onClick={() => duplicateElement(el)}
-                              className="p-1 text-slate-500 hover:text-indigo-700 cursor-pointer"
+                              className={cn(
+                                'p-1 cursor-pointer',
+                                isSel
+                                  ? 'text-slate-300 hover:text-white'
+                                  : 'text-slate-500 hover:text-slate-900'
+                              )}
                               title="Duplicate element"
                             >
                               <Copy className="w-3 h-3" />
@@ -1093,7 +1528,12 @@ export default function BgStudioInspector({
                             <button
                               type="button"
                               onClick={() => removeElement(el.id)}
-                              className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                              className={cn(
+                                'p-1 cursor-pointer',
+                                isSel
+                                  ? 'text-slate-300 hover:text-rose-300'
+                                  : 'text-slate-400 hover:text-rose-600'
+                              )}
                               title="Delete element"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -1105,52 +1545,55 @@ export default function BgStudioInspector({
                   </div>
 
                   {activeElement && (
-                    <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+                    <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/75 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <select
-                          value={
-                            activeElement.type === 'badge-shape'
-                              ? `badge:${activeElement.shapeId || 'sunburst-28'}`
-                              : activeElement.type
-                          }
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            if (val.startsWith('badge:')) {
-                              const nextShapeId = val.slice(6) as BadgeShapeId;
-                              const shapeDef = BADGE_SHAPES.find((s) => s.id === nextShapeId);
-                              updateElement(activeElement.id, {
-                                type: 'badge-shape',
-                                shapeId: nextShapeId,
-                                label: shapeDef ? shapeDef.label : activeElement.label,
-                              });
-                              return;
+                        <div className="relative flex-1">
+                          <select
+                            value={
+                              activeElement.type === 'badge-shape'
+                                ? `badge:${activeElement.shapeId || 'sunburst-28'}`
+                                : activeElement.type
                             }
-                            const nextType = val as CustomElementType;
-                            const tpl = ELEMENT_TEMPLATES.find((t) => t.type === nextType);
-                            updateElement(activeElement.id, {
-                              type: nextType,
-                              shapeId: undefined,
-                              label: tpl ? tpl.label : activeElement.label,
-                            });
-                          }}
-                          aria-label="Change element shape"
-                          className="flex-1 px-2 py-1 bg-white border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
-                        >
-                          <optgroup label="Studio Elements">
-                            {ELEMENT_TEMPLATES.map((t) => (
-                              <option key={t.type} value={t.type}>
-                                Shape: {t.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                          <optgroup label={`Icon & Geo Shapes (${BADGE_SHAPES.length})`}>
-                            {BADGE_SHAPES.map((s) => (
-                              <option key={s.id} value={`badge:${s.id}`}>
-                                Icon: {s.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                        </select>
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val.startsWith('badge:')) {
+                                const nextShapeId = val.slice(6) as BadgeShapeId;
+                                const shapeDef = BADGE_SHAPES.find((s) => s.id === nextShapeId);
+                                updateElement(activeElement.id, {
+                                  type: 'badge-shape',
+                                  shapeId: nextShapeId,
+                                  label: shapeDef ? shapeDef.label : activeElement.label,
+                                });
+                                return;
+                              }
+                              const nextType = val as CustomElementType;
+                              const tpl = ELEMENT_TEMPLATES.find((t) => t.type === nextType);
+                              updateElement(activeElement.id, {
+                                type: nextType,
+                                shapeId: undefined,
+                                label: tpl ? tpl.label : activeElement.label,
+                              });
+                            }}
+                            aria-label="Change element shape"
+                            className="w-full h-8 pl-2.5 pr-7 bg-white border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 appearance-none focus:outline-none focus:border-slate-900"
+                          >
+                            <optgroup label="Studio Elements">
+                              {ELEMENT_TEMPLATES.map((t) => (
+                                <option key={t.type} value={t.type}>
+                                  Shape: {t.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label={`Icon & Geo Shapes (${BADGE_SHAPES.length})`}>
+                              {BADGE_SHAPES.map((s) => (
+                                <option key={s.id} value={`badge:${s.id}`}>
+                                  Icon: {s.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </select>
+                          <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </div>
 
                         <div className="flex items-center gap-1 shrink-0">
                           <button
@@ -1161,10 +1604,10 @@ export default function BgStudioInspector({
                             aria-pressed={Boolean(activeElement.flipX)}
                             title="Flip element horizontally"
                             className={cn(
-                              'p-1 border rounded-md cursor-pointer',
+                              'p-1.5 border rounded-lg cursor-pointer transition-colors',
                               activeElement.flipX
-                                ? 'bg-indigo-100 border-indigo-300 text-indigo-700'
-                                : 'bg-white border-slate-200 text-slate-600'
+                                ? 'bg-slate-900 border-slate-900 text-white'
+                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
                             )}
                           >
                             <FlipHorizontal className="w-3 h-3" />
@@ -1177,10 +1620,10 @@ export default function BgStudioInspector({
                             aria-pressed={Boolean(activeElement.flipY)}
                             title="Flip element vertically"
                             className={cn(
-                              'p-1 border rounded-md cursor-pointer',
+                              'p-1.5 border rounded-lg cursor-pointer transition-colors',
                               activeElement.flipY
-                                ? 'bg-indigo-100 border-indigo-300 text-indigo-700'
-                                : 'bg-white border-slate-200 text-slate-600'
+                                ? 'bg-slate-900 border-slate-900 text-white'
+                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
                             )}
                           >
                             <FlipVertical className="w-3 h-3" />
@@ -1192,7 +1635,7 @@ export default function BgStudioInspector({
                               updateElement(activeElement.id, { color: e.target.value })
                             }
                             title="Element color"
-                            className="w-6 h-6 rounded border border-slate-300 cursor-pointer bg-transparent p-0"
+                            className="w-7 h-7 rounded-lg border border-slate-300 cursor-pointer bg-transparent p-0"
                           />
                         </div>
                       </div>
@@ -1269,35 +1712,36 @@ export default function BgStudioInspector({
                   )}
                 </div>
               )}
-            </div>
+            </InspectorSection>
           </>
         )}
 
         {activeTab === 'color' && (
           <>
-            {/* 5-Slot Interactive Color Swatches */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Live Palette Swatches
-                </span>
-                {(params.colorStyle === 'Custom Palette' || params.useCustomBaseColor) && (
+            <InspectorSection
+              title="Live Palette Swatches"
+              icon={<Palette className="w-3.5 h-3.5" />}
+              isOpen={openSections.swatches}
+              onToggle={() => toggleSection('swatches')}
+              rightAction={
+                params.colorStyle === 'Custom Palette' || params.useCustomBaseColor ? (
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={(e) => {
+                      e.stopPropagation();
                       commitParamsMutation((prev) => ({
                         ...prev,
                         colorStyle: 'Random / Procedural',
                         useCustomBaseColor: false,
-                      }))
-                    }
-                    className="text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                      }));
+                    }}
+                    className="text-[10px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
                   >
-                    Restore Auto Colors
+                    Restore Auto
                   </button>
-                )}
-              </div>
-
+                ) : undefined
+              }
+            >
               <div className="grid grid-cols-5 gap-1.5">
                 {(
                   [
@@ -1310,7 +1754,7 @@ export default function BgStudioInspector({
                 ).map(([slot, label]) => (
                   <label
                     key={slot}
-                    className="flex flex-col items-center gap-1 p-1.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-white cursor-pointer transition-colors"
+                    className="flex flex-col items-center gap-1 p-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 hover:bg-white hover:border-slate-300 cursor-pointer transition-colors"
                     title={`Customize ${label} (${livePalette[slot]})`}
                   >
                     <input
@@ -1319,7 +1763,7 @@ export default function BgStudioInspector({
                       onChange={(e) => onSwatchChange(slot, e.target.value)}
                       className="w-8 h-7 rounded-md border border-slate-200 cursor-pointer bg-transparent p-0"
                     />
-                    <span className="text-[10px] font-semibold text-slate-700">{label}</span>
+                    <span className="text-[10px] font-medium text-slate-700">{label}</span>
                     <span className="text-[9px] font-mono uppercase text-slate-400">
                       {livePalette[slot].slice(1)}
                     </span>
@@ -1329,7 +1773,7 @@ export default function BgStudioInspector({
 
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <label
-                  className="flex items-center gap-2 px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50/60 text-[11px] font-medium text-slate-700 cursor-pointer"
+                  className="h-9 flex items-center gap-2 px-2.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 cursor-pointer transition-colors"
                   title={
                     supportsTransparency
                       ? 'Active style supports transparent PNG/WebP output.'
@@ -1340,7 +1784,7 @@ export default function BgStudioInspector({
                     type="checkbox"
                     checked={params.transparentBackground}
                     onChange={(e) => updateParam('transparentBackground', e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    className="rounded border-slate-300 text-slate-900 focus:ring-slate-900"
                   />
                   <span className="truncate">Transparent BG</span>
                 </label>
@@ -1350,355 +1794,106 @@ export default function BgStudioInspector({
                   onClick={() => updateParam('invertColors', !params.invertColors)}
                   aria-pressed={Boolean(params.invertColors)}
                   className={cn(
-                    'px-2.5 py-2 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors',
+                    'h-9 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors',
                     params.invertColors
                       ? 'bg-slate-900 border-slate-900 text-white'
-                      : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                      : 'bg-white hover:bg-slate-50 border-slate-200/90 text-slate-700'
                   )}
                 >
-                  {params.invertColors ? 'Inverted Colors' : 'Invert Polarity'}
+                  <Contrast className="w-3.5 h-3.5" />
+                  <span>{params.invertColors ? 'Inverted' : 'Invert Polarity'}</span>
                 </button>
               </div>
-            </div>
+            </InspectorSection>
 
-            {/* Color & Tone Grading */}
-            <div className="pt-3 border-t border-slate-100 space-y-2.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                Tone &amp; Color Grading
-              </span>
-              <InspectorSlider
-                label="Saturation"
-                value={params.saturation}
-                defaultValue={DEFAULT_TECH_BG_PARAMS.saturation}
-                min={0}
-                max={200}
-                unit="%"
-                onChange={(v) => updateParam('saturation', v)}
-              />
-              <InspectorSlider
-                label="Hue Shift"
-                value={params.hueShift}
-                defaultValue={DEFAULT_TECH_BG_PARAMS.hueShift}
-                min={-180}
-                max={180}
-                unit="°"
-                onChange={(v) => updateParam('hueShift', v)}
-              />
-              <InspectorSlider
-                label="Temperature (Warmth)"
-                value={params.warmth ?? 0}
-                defaultValue={0}
-                min={-50}
-                max={50}
-                unit=""
-                onChange={(v) => updateParam('warmth', v)}
-              />
-              <div className="grid grid-cols-2 gap-3">
+            <InspectorSection
+              title="Tone & Color Grading"
+              icon={<Contrast className="w-3.5 h-3.5" />}
+              isOpen={openSections.grading}
+              onToggle={() => toggleSection('grading')}
+            >
+              <div className="space-y-3">
                 <InspectorSlider
-                  label="Contrast"
-                  value={params.contrast}
-                  defaultValue={DEFAULT_TECH_BG_PARAMS.contrast}
-                  min={50}
-                  max={160}
-                  unit="%"
-                  onChange={(v) => updateParam('contrast', v)}
-                />
-                <InspectorSlider
-                  label="Brightness"
-                  value={params.brightness}
-                  defaultValue={DEFAULT_TECH_BG_PARAMS.brightness}
-                  min={60}
-                  max={140}
-                  unit="%"
-                  onChange={(v) => updateParam('brightness', v)}
-                />
-                <InspectorSlider
-                  label="Film Grain"
-                  value={params.grain}
-                  defaultValue={DEFAULT_TECH_BG_PARAMS.grain}
+                  label="Saturation"
+                  icon={<Droplet className="w-3 h-3" />}
+                  value={params.saturation}
+                  defaultValue={DEFAULT_TECH_BG_PARAMS.saturation}
                   min={0}
-                  max={100}
+                  max={200}
                   unit="%"
-                  onChange={(v) => updateParam('grain', v)}
+                  onChange={(v) => updateParam('saturation', v)}
                 />
                 <InspectorSlider
-                  label="Vignette"
-                  value={params.vignette}
-                  defaultValue={DEFAULT_TECH_BG_PARAMS.vignette}
-                  min={0}
-                  max={100}
-                  unit="%"
-                  onChange={(v) => updateParam('vignette', v)}
+                  label="Hue Shift"
+                  icon={<Palette className="w-3 h-3" />}
+                  value={params.hueShift}
+                  defaultValue={DEFAULT_TECH_BG_PARAMS.hueShift}
+                  min={-180}
+                  max={180}
+                  unit="°"
+                  onChange={(v) => updateParam('hueShift', v)}
                 />
+                <InspectorSlider
+                  label="Temperature (Warmth)"
+                  icon={<Thermometer className="w-3 h-3" />}
+                  value={params.warmth ?? 0}
+                  defaultValue={0}
+                  min={-50}
+                  max={50}
+                  unit=""
+                  onChange={(v) => updateParam('warmth', v)}
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <InspectorSlider
+                    label="Contrast"
+                    value={params.contrast}
+                    defaultValue={DEFAULT_TECH_BG_PARAMS.contrast}
+                    min={50}
+                    max={160}
+                    unit="%"
+                    onChange={(v) => updateParam('contrast', v)}
+                  />
+                  <InspectorSlider
+                    label="Brightness"
+                    value={params.brightness}
+                    defaultValue={DEFAULT_TECH_BG_PARAMS.brightness}
+                    min={60}
+                    max={140}
+                    unit="%"
+                    onChange={(v) => updateParam('brightness', v)}
+                  />
+                  <InspectorSlider
+                    label="Film Grain"
+                    value={params.grain}
+                    defaultValue={DEFAULT_TECH_BG_PARAMS.grain}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    onChange={(v) => updateParam('grain', v)}
+                  />
+                  <InspectorSlider
+                    label="Vignette"
+                    value={params.vignette}
+                    defaultValue={DEFAULT_TECH_BG_PARAMS.vignette}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    onChange={(v) => updateParam('vignette', v)}
+                  />
+                </div>
               </div>
-            </div>
+            </InspectorSection>
           </>
         )}
 
         {activeTab === 'export' && (
           <>
-            {/* Generator & Format Setup */}
-            <div className="space-y-2.5 pb-3.5 border-b border-slate-100">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Generator &amp; Format
-                </span>
-                <span className="text-[10px] font-mono tabular-nums text-indigo-600 font-semibold">
-                  {targetDims.width}×{targetDims.height} ({targetDims.aspectLabel})
-                </span>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-semibold text-slate-500 block">
-                  Category ({BG_TAXONOMY.length})
-                </label>
-                <SearchableCategoryPicker
-                  value={params.category}
-                  onChange={(val) => updateParam('category', val)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-semibold text-slate-500 block">
-                  Pattern / Style ({BG_TAXONOMY.reduce((sum, c) => sum + c.styles.length, 0)})
-                </label>
-                <SearchableStylePicker
-                  category={params.category}
-                  value={params.styleSelection}
-                  onChange={(val) => updateParam('styleSelection', val)}
-                />
-              </div>
-
-              {params.styleSelection === 'badge-burst-shape-patterns' && (
-                <div className="pt-1 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-semibold text-slate-500">
-                      Pattern Shape Motif ({BADGE_SHAPES.length})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => updateParam('badgeShapeId', 'auto')}
-                      className={cn(
-                        'px-2 py-0.5 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors',
-                        !params.badgeShapeId || params.badgeShapeId === 'auto'
-                          ? 'bg-indigo-600 border-indigo-600 text-white'
-                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
-                      )}
-                    >
-                      Auto (All {BADGE_SHAPES.length})
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1 bg-slate-100 p-0.5 rounded-lg">
-                    {shapeFilterOptions.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setShapeFilter(opt.id)}
-                        className={cn(
-                          'py-1 rounded-md text-[9px] font-semibold cursor-pointer transition-colors whitespace-nowrap',
-                          shapeFilter === opt.id
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-6 gap-1 max-h-40 overflow-y-auto p-1 bg-slate-50 border border-slate-200 rounded-xl">
-                    {filteredBadgeShapes.map((shape) => {
-                      const active = params.badgeShapeId === shape.id;
-                      return (
-                        <button
-                          key={shape.id}
-                          type="button"
-                          onClick={() => updateParam('badgeShapeId', shape.id)}
-                          title={shape.label}
-                          aria-label={shape.label}
-                          className={cn(
-                            'aspect-square p-1.5 rounded-lg border flex items-center justify-center cursor-pointer transition-colors',
-                            active
-                              ? 'bg-indigo-600 border-indigo-600 text-white'
-                              : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-800 hover:border-indigo-300'
-                          )}
-                        >
-                          <svg viewBox="-50 -50 100 100" className="w-full h-full fill-current">
-                            <path d={getBadgeShapeSvgPath(shape.id)} fillRule="evenodd" />
-                          </svg>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-semibold text-slate-500 block">
-                  Color Direction (25)
-                </label>
-                <SearchableColorPicker
-                  value={params.colorStyle}
-                  onChange={(val) => updateParam('colorStyle', val as ColorStyleOption)}
-                />
-              </div>
-
-              {params.colorStyle === 'Custom Palette' && (
-                <div className="grid grid-cols-4 gap-1.5 p-2 rounded-xl bg-slate-50 border border-slate-200">
-                  {(['primary', 'secondary', 'accent', 'highlight'] as const).map((slot) => (
-                    <label
-                      key={slot}
-                      className="flex flex-col items-center gap-1 cursor-pointer"
-                    >
-                      <input
-                        type="color"
-                        value={params.customPalette[slot]}
-                        onChange={(e) =>
-                          commitParamsMutation((prev) => ({
-                            ...prev,
-                            customPalette: {
-                              ...prev.customPalette,
-                              [slot]: e.target.value,
-                            },
-                          }))
-                        }
-                        className="w-full h-6 rounded-md border border-slate-200 cursor-pointer bg-transparent p-0"
-                      />
-                      <span className="text-[9px] font-semibold text-slate-600 capitalize">
-                        {slot}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-slate-500 block">
-                    Complexity
-                  </label>
-                  <select
-                    value={params.complexity}
-                    onChange={(e) =>
-                      updateParam('complexity', e.target.value as TechBgParams['complexity'])
-                    }
-                    className="w-full min-h-[36px] px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
-                  >
-                    {COMPLEXITY_LEVELS.map((lvl) => (
-                      <option key={lvl} value={lvl}>
-                        {lvl}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-slate-500 block">
-                    Aspect Ratio
-                  </label>
-                  <select
-                    value={params.aspectRatio}
-                    onChange={(e) =>
-                      updateParam('aspectRatio', e.target.value as TechBgParams['aspectRatio'])
-                    }
-                    className="w-full min-h-[36px] px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-mono font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
-                  >
-                    {ASPECT_RATIOS.map((ratio) => (
-                      <option key={ratio} value={ratio}>
-                        {ratio}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {params.aspectRatio === 'Custom' && (
-                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <span className="text-[10px] font-semibold text-slate-600">Custom Ratio</span>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={params.customRatioW}
-                      onChange={(e) =>
-                        updateParam('customRatioW', Math.min(100, Math.max(1, Number(e.target.value) || 1)))
-                      }
-                      className="w-14 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums"
-                    />
-                    <span className="text-xs text-slate-400">:</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={params.customRatioH}
-                      onChange={(e) =>
-                        updateParam('customRatioH', Math.min(100, Math.max(1, Number(e.target.value) || 1)))
-                      }
-                      className="w-14 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums"
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-semibold text-slate-500 block">Resolution</label>
-                <select
-                  value={params.resolutionPreset}
-                  onChange={(e) =>
-                    updateParam('resolutionPreset', e.target.value as ResolutionPreset)
-                  }
-                  className="w-full min-h-[36px] px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 focus:outline-none focus:border-indigo-500"
-                >
-                  {(['4K', '8K', 'Custom'] as ResolutionPreset[]).map((preset) => (
-                    <option key={preset} value={preset}>
-                      {preset}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {params.resolutionPreset === 'Custom' && (
-                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <span className="text-[10px] font-semibold text-slate-600">Pixels (W × H)</span>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      min={320}
-                      max={12000}
-                      value={params.customWidth}
-                      onChange={(e) =>
-                        updateParam(
-                          'customWidth',
-                          Math.max(320, Math.min(12000, Number(e.target.value) || 3840))
-                        )
-                      }
-                      className="w-20 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums"
-                    />
-                    <span className="text-xs text-slate-400">×</span>
-                    <input
-                      type="number"
-                      min={320}
-                      max={12000}
-                      value={params.customHeight}
-                      onChange={(e) =>
-                        updateParam(
-                          'customHeight',
-                          Math.max(320, Math.min(12000, Number(e.target.value) || 2160))
-                        )
-                      }
-                      className="w-20 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Batch Queue */}
-            <div className="space-y-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                Commercial Batch Queue
-              </span>
-
+            <InspectorSection
+              title="Commercial Batch Queue"
+              icon={<Package className="w-3.5 h-3.5" />}
+              isOpen={openSections.batch}
+              onToggle={() => toggleSection('batch')}
+            >
               <div className="grid grid-cols-4 gap-1.5">
                 {[5, 10, 20, 50].map((qty) => (
                   <button
@@ -1706,7 +1901,7 @@ export default function BgStudioInspector({
                     type="button"
                     disabled={batchActive}
                     onClick={() => onRunBatch(qty)}
-                    className="py-2 rounded-xl bg-slate-50 hover:bg-indigo-50 hover:text-indigo-700 border border-slate-200 text-xs font-semibold font-mono tabular-nums text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                    className="h-9 rounded-xl bg-slate-50 hover:bg-slate-900 hover:text-white border border-slate-200/90 text-xs font-semibold font-mono tabular-nums text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
                   >
                     +{qty}
                   </button>
@@ -1714,54 +1909,56 @@ export default function BgStudioInspector({
               </div>
 
               <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min={1}
-                  max={200}
-                  value={customBatchQty}
-                  onChange={(e) =>
-                    onCustomBatchQtyChange(Math.max(1, Math.min(200, Number(e.target.value) || 1)))
-                  }
-                  className="w-20 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono tabular-nums"
-                />
+                <div className="relative w-24 shrink-0">
+                  <Hash className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="number"
+                    min={1}
+                    max={200}
+                    value={customBatchQty}
+                    onChange={(e) =>
+                      onCustomBatchQtyChange(
+                        Math.max(1, Math.min(200, Number(e.target.value) || 1))
+                      )
+                    }
+                    aria-label="Custom batch count"
+                    className="w-full h-9 pl-7 pr-2 bg-white border border-slate-200/90 rounded-xl text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:border-slate-900"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={batchActive}
                   onClick={() => onRunBatch(customBatchQty)}
-                  className="flex-1 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  className="flex-1 h-9 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shadow-2xs"
                 >
+                  <Plus className="w-3.5 h-3.5" />
                   Generate Batch ({customBatchQty})
                 </button>
               </div>
-            </div>
+            </InspectorSection>
 
-            {/* Export Options */}
-            <div className="pt-3 border-t border-slate-100 space-y-3">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                Export Output Settings
-              </span>
-
+            <InspectorSection
+              title="Export Output Settings"
+              icon={<Download className="w-3.5 h-3.5" />}
+              isOpen={openSections.export}
+              onToggle={() => toggleSection('export')}
+            >
               <div className="space-y-1">
                 <label className="text-[11px] font-medium text-slate-600 block">
                   File Format
                 </label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['png', 'jpeg', 'webp'] as ExportFormat[]).map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      onClick={() => onExportSettingsChange((s) => ({ ...s, format: fmt }))}
-                      className={cn(
-                        'py-1.5 rounded-lg border text-xs font-semibold uppercase cursor-pointer transition-colors',
-                        exportSettings.format === fmt
-                          ? 'bg-indigo-600 border-indigo-600 text-white'
-                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
-                      )}
-                    >
-                      {fmt}
-                    </button>
-                  ))}
-                </div>
+                <InspectorSelect
+                  icon={<FileImage className="w-3.5 h-3.5" />}
+                  value={exportSettings.format}
+                  onChange={(v) =>
+                    onExportSettingsChange((s) => ({ ...s, format: v as ExportFormat }))
+                  }
+                  ariaLabel="Export File Format"
+                >
+                  <option value="png">PNG — Lossless (+ Alpha Transparency)</option>
+                  <option value="jpeg">JPEG — High Quality Photography</option>
+                  <option value="webp">WebP — Optimized Modern Web</option>
+                </InspectorSelect>
               </div>
 
               {exportSettings.format !== 'png' && (
@@ -1787,7 +1984,7 @@ export default function BgStudioInspector({
                     onExportSettingsChange((s) => ({ ...s, filenamePrefix: e.target.value }))
                   }
                   placeholder="bg-studio"
-                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:border-indigo-500"
+                  className="w-full h-9 px-3 bg-white border border-slate-200/90 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:border-slate-900 shadow-2xs"
                 />
               </div>
 
@@ -1795,12 +1992,12 @@ export default function BgStudioInspector({
                 type="button"
                 disabled={exportActive}
                 onClick={onExportFullRes}
-                className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                className="w-full h-10 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors shadow-xs"
               >
                 <Download className="w-3.5 h-3.5" />
                 Export {exportSettings.format.toUpperCase()} ({targetDims.width}×{targetDims.height})
               </button>
-            </div>
+            </InspectorSection>
           </>
         )}
       </div>
@@ -1808,8 +2005,106 @@ export default function BgStudioInspector({
   );
 }
 
+function InspectorSection({
+  title,
+  icon,
+  isOpen,
+  onToggle,
+  rightLabel,
+  rightAction,
+  children,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  isOpen: boolean;
+  onToggle: () => void;
+  rightLabel?: string;
+  rightAction?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="px-3.5 py-3">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onToggle}
+          className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer group"
+        >
+          <span className="text-slate-500 group-hover:text-slate-900 transition-colors shrink-0">
+            {icon}
+          </span>
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 group-hover:text-slate-900 truncate transition-colors">
+            {title}
+          </span>
+          {rightLabel && (
+            <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
+              {rightLabel}
+            </span>
+          )}
+        </button>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {rightAction}
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-label={isOpen ? `Collapse ${title}` : `Expand ${title}`}
+            className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+          >
+            <ChevronDown
+              className={cn(
+                'w-3.5 h-3.5 transition-transform duration-150',
+                isOpen && 'rotate-180'
+              )}
+            />
+          </button>
+        </div>
+      </div>
+
+      {isOpen && <div className="pt-2.5 space-y-2.5">{children}</div>}
+    </div>
+  );
+}
+
+function InspectorSelect({
+  icon,
+  value,
+  onChange,
+  ariaLabel,
+  mono,
+  children,
+}: {
+  icon: React.ReactNode;
+  value: string;
+  onChange: (value: string) => void;
+  ariaLabel: string;
+  mono?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="relative">
+      <span className="text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center">
+        {icon}
+      </span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label={ariaLabel}
+        className={cn(
+          'w-full h-9 pl-8 pr-7 bg-white hover:border-slate-300 border border-slate-200/90 rounded-xl text-[11.5px] font-medium text-slate-800 appearance-none cursor-pointer transition-colors focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 shadow-2xs truncate',
+          mono && 'font-mono'
+        )}
+      >
+        {children}
+      </select>
+      <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+    </div>
+  );
+}
+
 function InspectorSlider({
   label,
+  icon,
   value,
   defaultValue,
   min,
@@ -1818,6 +2113,7 @@ function InspectorSlider({
   onChange,
 }: {
   label: string;
+  icon?: React.ReactNode;
   value: number;
   defaultValue: number;
   min: number;
@@ -1830,15 +2126,16 @@ function InspectorSlider({
     <div className="space-y-1 min-w-0">
       <div className="flex items-center justify-between gap-1 text-[11px]">
         <div className="flex items-center gap-1.5 min-w-0">
+          {icon && <span className="text-slate-400 shrink-0">{icon}</span>}
           <span className="font-medium text-slate-600 truncate">{label}</span>
           {isModified && (
             <button
               type="button"
               onClick={() => onChange(defaultValue)}
               title={`Reset ${label} to ${defaultValue}${unit}`}
-              className="text-[9px] text-indigo-600 hover:text-indigo-800 font-semibold cursor-pointer shrink-0"
+              className="p-0.5 text-slate-400 hover:text-slate-900 cursor-pointer shrink-0 transition-colors"
             >
-              reset
+              <RotateCcw className="w-2.5 h-2.5" />
             </button>
           )}
         </div>
@@ -1853,7 +2150,7 @@ function InspectorSlider({
         max={max}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+        className="w-full h-1.5 bg-slate-200/90 rounded-lg appearance-none cursor-pointer accent-slate-900"
       />
     </div>
   );

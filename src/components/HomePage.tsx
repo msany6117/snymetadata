@@ -6,7 +6,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 
-export type WorkspaceTab = 'metadata' | 'studio' | 'techbg' | 'settings';
+export type WorkspaceTab = 'metadata' | 'studio' | 'techbg' | 'hazeglow' | 'settings';
 export type PublicRouteTab = 'home' | 'about' | WorkspaceTab;
 
 interface HomePageProps {

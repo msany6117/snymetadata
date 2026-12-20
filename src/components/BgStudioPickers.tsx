@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Search, Sparkles, X } from 'lucide-react';
+import { Check, ChevronDown, FolderKanban, Search, Shapes, Sparkles, X } from 'lucide-react';
 import {
   BG_TAXONOMY,
   CATEGORY_OPTIONS,
@@ -154,12 +154,15 @@ export function SearchableCategoryPicker({ value, onChange }: CategoryPickerProp
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         className={cn(
-          'w-full min-h-[36px] px-2.5 py-1.5 bg-slate-50 hover:bg-white border rounded-lg text-[11px] font-medium text-slate-800 flex items-center justify-between gap-1.5 transition-colors cursor-pointer text-left',
-          open ? 'border-indigo-500 bg-white ring-2 ring-indigo-500/15' : 'border-slate-200'
+          'w-full h-9 px-2.5 bg-white hover:border-slate-300 border rounded-lg text-[11px] font-medium text-slate-800 flex items-center justify-between gap-2 transition-all cursor-pointer text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)]',
+          open ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200/90'
         )}
         title={value}
       >
-        <span className="truncate">{value}</span>
+        <span className="flex items-center gap-2 min-w-0">
+          <FolderKanban className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <span className="truncate">{value}</span>
+        </span>
         <ChevronDown
           className={cn('w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform', open && 'rotate-180')}
         />
@@ -188,7 +191,7 @@ export function SearchableCategoryPicker({ value, onChange }: CategoryPickerProp
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search 16 categories..."
+                placeholder={`Search ${BG_TAXONOMY.length} categories...`}
                 className="flex-1 min-w-0 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
               />
               {query && (
@@ -315,12 +318,15 @@ export function SearchableStylePicker({ category, value, onChange }: StylePicker
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         className={cn(
-          'w-full min-h-[36px] px-2.5 py-1.5 bg-slate-50 hover:bg-white border rounded-lg text-[11px] font-medium text-slate-800 flex items-center justify-between gap-1.5 transition-colors cursor-pointer text-left',
-          open ? 'border-indigo-500 bg-white ring-2 ring-indigo-500/15' : 'border-slate-200'
+          'w-full h-9 px-2.5 bg-white hover:border-slate-300 border rounded-lg text-[11px] font-medium text-slate-800 flex items-center justify-between gap-2 transition-all cursor-pointer text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)]',
+          open ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200/90'
         )}
         title={activeLabel}
       >
-        <span className="truncate">{activeLabel}</span>
+        <span className="flex items-center gap-2 min-w-0">
+          <Shapes className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <span className="truncate">{activeLabel}</span>
+        </span>
         <ChevronDown
           className={cn('w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform', open && 'rotate-180')}
         />
@@ -487,8 +493,8 @@ export function SearchableColorPicker({ value, onChange }: ColorDirectionPickerP
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         className={cn(
-          'w-full min-h-[36px] px-2.5 py-1.5 bg-slate-50 hover:bg-white border rounded-lg text-[11px] font-medium text-slate-800 flex items-center justify-between gap-1.5 transition-colors cursor-pointer text-left',
-          open ? 'border-indigo-500 bg-white ring-2 ring-indigo-500/15' : 'border-slate-200'
+          'w-full h-9 px-2.5 bg-white hover:border-slate-300 border rounded-lg text-[11px] font-medium text-slate-800 flex items-center justify-between gap-1.5 transition-all cursor-pointer text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)]',
+          open ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200/90'
         )}
         title={value}
       >

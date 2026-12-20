@@ -26,7 +26,7 @@ const FAQS = [
     a: 'Yes. Upload .psd, .eps, .ai, .pdf, or .svg files directly—SNYMETADATA extracts embedded previews automatically or pairs same-filename .jpg/.png references to generate accurate titles, descriptions, and keywords.',
   },
   {
-    q: 'How does 1-click batch packaging work in PSD & Zip Maker?',
+    q: 'How does 1-click batch packaging work in PSD File Maker?',
     a: 'Drop multiple images at once and click Generate. All converted .psd files and their matching .jpg previews are auto-numbered sequentially (01, 02, 03...) and placed together inside one downloadable folder.',
   },
   {
@@ -104,7 +104,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
               onClick={() => onNavigate('studio')}
               className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-5 py-2.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 text-xs font-semibold rounded-xl transition-all duration-200 hover:-translate-y-0.5 inline-flex items-center justify-center cursor-pointer whitespace-nowrap shrink-0"
             >
-              Open PSD &amp; Zip Maker
+              Open PSD File Maker
             </button>
           </div>
         </section>
@@ -137,7 +137,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
                 <span>02. Sequential 1-Click Batch Folder Packaging</span>
               </div>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Upload multiple graphics together in PSD &amp; Zip Maker to
+                Upload multiple graphics together in PSD File Maker to
                 produce one ZIP folder containing auto-numbered PSD and JPG preview pairs (`01`,
                 `02`, `03`...) with preserved original dimensions.
               </p>
@@ -161,7 +161,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
               </div>
               <p className="text-sm text-slate-600 leading-relaxed">
                 Configure multiple Gemini and Groq keys with automatic health rotation. Switching
-                between Home, About, Metadata, PSD &amp; Zip Maker, and BG Studio preserves every active
+                between Home, About, Metadata, PSD File Maker, and BG Studio preserves every active
                 batch and result.
               </p>
             </article>
@@ -201,7 +201,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
                   <td className="py-3.5 px-5">Freepik Contributor Bulk Upload</td>
                 </tr>
                 <tr>
-                  <td className="py-3.5 px-5 font-bold text-slate-900">PSD &amp; Zip Maker</td>
+                  <td className="py-3.5 px-5 font-bold text-slate-900">PSD File Maker</td>
                   <td className="py-3.5 px-5 font-mono tabular-nums">PNG, JPG, SVG, WebP, AI, EPS</td>
                   <td className="py-3.5 px-5 font-mono">.psd + .jpg (1 numbered folder)</td>
                   <td className="py-3.5 px-5 font-mono tabular-nums">2 MB – 200 MB · 72–1200 PPI</td>
@@ -270,7 +270,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
                 <span>01. Browser-First Asset Processing</span>
               </div>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Files opened in Metadata Generator, PSD &amp; Zip Maker, BG Studio, and File Size
+                Files opened in Metadata Generator, PSD File Maker, BG Studio, and File Size
                 Studio are processed directly inside your browser. Original source files, generated
                 backgrounds, and exported CSV or ZIP packages stay on your device.
               </p>

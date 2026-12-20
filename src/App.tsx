@@ -41,6 +41,7 @@ import AuthScreen from './components/AuthScreen';
 import AdminPanel from './components/AdminPanel';
 import FreepikConverter from './components/FreepikConverter';
 import BgStudio from './components/BgStudio';
+import HazeglowStudio from './components/HazeglowStudio';
 import FileSizeStudio from './components/FileSizeStudio';
 import HomePage from './components/HomePage';
 import AboutPage from './components/AboutPage';
@@ -53,10 +54,18 @@ export default function App() {
   const [images, setImages] = useState<ImageMetadata[]>([]);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
-  const [activeTab, setActiveTab] = useState<'home' | 'about' | 'metadata' | 'studio' | 'techbg' | 'filesize' | 'settings' | 'admin'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'about' | 'metadata' | 'studio' | 'techbg' | 'hazeglow' | 'filesize' | 'settings' | 'admin'>(() => {
+    if (typeof window !== 'undefined' && window.location.hash.includes('c=')) {
+      return 'hazeglow';
+    }
+    return 'home';
+  });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [studioMounted, setStudioMounted] = useState(false);
   const [techBgMounted, setTechBgMounted] = useState(false);
+  const [hazeglowMounted, setHazeglowMounted] = useState(() =>
+    typeof window !== 'undefined' && window.location.hash.includes('c=')
+  );
   const [fileSizeMounted, setFileSizeMounted] = useState(false);
   const [studioSessionKey, setStudioSessionKey] = useState(0);
   const [isProcessingAll, setIsProcessingAll] = useState(false);
@@ -161,7 +170,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileNavOpen]);
 
-  const handleSelectTab = (tab: 'home' | 'about' | 'metadata' | 'studio' | 'techbg' | 'filesize' | 'settings' | 'admin') => {
+  const handleSelectTab = (tab: 'home' | 'about' | 'metadata' | 'studio' | 'techbg' | 'hazeglow' | 'filesize' | 'settings' | 'admin') => {
     setActiveTab(tab);
     setMobileNavOpen(false);
   };
@@ -305,6 +314,7 @@ export default function App() {
   useEffect(() => {
     if (activeTab === 'studio') setStudioMounted(true);
     if (activeTab === 'techbg') setTechBgMounted(true);
+    if (activeTab === 'hazeglow') setHazeglowMounted(true);
     if (activeTab === 'filesize') setFileSizeMounted(true);
   }, [activeTab]);
 
@@ -322,6 +332,7 @@ export default function App() {
     setActiveTab('metadata');
     setStudioMounted(false);
     setTechBgMounted(false);
+    setHazeglowMounted(false);
     setFileSizeMounted(false);
     setStudioSessionKey(k => k + 1);
     const guestUid = generateSafeId('guest_');
@@ -1086,9 +1097,10 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key === '1') setActiveTab('metadata');
       if ((e.ctrlKey || e.metaKey) && e.key === '2') setActiveTab('studio');
       if ((e.ctrlKey || e.metaKey) && e.key === '3') setActiveTab('techbg');
-      if ((e.ctrlKey || e.metaKey) && e.key === '4') setActiveTab('filesize');
-      if ((e.ctrlKey || e.metaKey) && e.key === '5') setActiveTab('settings');
-      if ((e.ctrlKey || e.metaKey) && e.key === '6' && isAdminRef.current) setActiveTab('admin');
+      if ((e.ctrlKey || e.metaKey) && e.key === '4') setActiveTab('hazeglow');
+      if ((e.ctrlKey || e.metaKey) && e.key === '5') setActiveTab('filesize');
+      if ((e.ctrlKey || e.metaKey) && e.key === '6') setActiveTab('settings');
+      if ((e.ctrlKey || e.metaKey) && e.key === '7' && isAdminRef.current) setActiveTab('admin');
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -1123,12 +1135,13 @@ export default function App() {
     return matchesFilter && matchesSearch;
   });
 
-  const mobileTabLabels: Record<'home' | 'about' | 'metadata' | 'studio' | 'techbg' | 'filesize' | 'settings' | 'admin', string> = {
+  const mobileTabLabels: Record<'home' | 'about' | 'metadata' | 'studio' | 'techbg' | 'hazeglow' | 'filesize' | 'settings' | 'admin', string> = {
     home: 'Home',
     about: 'About',
     metadata: 'Metadata Generator',
-    studio: 'PSD & Zip Maker',
+    studio: 'PSD File Maker',
     techbg: 'BG Studio',
+    hazeglow: 'Hazeglow Mesh',
     filesize: 'File Size Expander',
     settings: 'AI Configuration',
     admin: 'Admin Dashboard',
@@ -1253,7 +1266,7 @@ export default function App() {
               <SidebarItem 
                 active={activeTab === 'studio'} 
                 icon={<Layers className="w-4 h-4 text-indigo-600" />} 
-                label="PSD & Zip Maker" 
+                label="PSD File Maker" 
                 onClick={() => setActiveTab('studio')} 
               />
               <SidebarItem 
@@ -1261,6 +1274,12 @@ export default function App() {
                 icon={<Cpu className="w-4 h-4 text-indigo-600" />} 
                 label="BG Studio" 
                 onClick={() => setActiveTab('techbg')} 
+              />
+              <SidebarItem 
+                active={activeTab === 'hazeglow'} 
+                icon={<Sparkles className="w-4 h-4 text-sky-500" />} 
+                label="Hazeglow Mesh" 
+                onClick={() => setActiveTab('hazeglow')} 
               />
               <SidebarItem 
                 active={activeTab === 'filesize'} 
@@ -1500,7 +1519,7 @@ export default function App() {
                 <SidebarItem
                   active={activeTab === 'studio'}
                   icon={<Layers className="w-4 h-4 text-indigo-600" />}
-                  label="PSD & Zip Maker"
+                  label="PSD File Maker"
                   onClick={() => handleSelectTab('studio')}
                 />
                 <SidebarItem
@@ -1508,6 +1527,12 @@ export default function App() {
                   icon={<Cpu className="w-4 h-4 text-indigo-600" />}
                   label="BG Studio"
                   onClick={() => handleSelectTab('techbg')}
+                />
+                <SidebarItem
+                  active={activeTab === 'hazeglow'}
+                  icon={<Sparkles className="w-4 h-4 text-sky-500" />}
+                  label="Hazeglow Mesh"
+                  onClick={() => handleSelectTab('hazeglow')}
                 />
                 <SidebarItem
                   active={activeTab === 'filesize'}
@@ -1735,8 +1760,29 @@ export default function App() {
         </header>
 
         {/* Main Workspace */}
-        <main className="flex-1 relative overflow-y-auto overflow-x-hidden custom-scrollbar bg-[#f8fafc]">
-          <div className="max-w-7xl mx-auto p-3.5 sm:p-6 lg:p-12 pb-6 lg:pb-12">
+        <main
+          className={cn(
+            'flex-1 relative custom-scrollbar',
+            activeTab === 'hazeglow'
+              ? 'overflow-hidden bg-black'
+              : 'overflow-y-auto overflow-x-hidden bg-[#f8fafc]'
+          )}
+        >
+          {(activeTab === 'hazeglow' || hazeglowMounted) && (
+            <div
+              key={`hazeglow-${studioSessionKey}`}
+              className={activeTab === 'hazeglow' ? 'w-full h-full block' : 'hidden'}
+            >
+              <HazeglowStudio active={activeTab === 'hazeglow'} />
+            </div>
+          )}
+
+          <div
+            className={cn(
+              'max-w-7xl mx-auto p-3.5 sm:p-6 lg:p-12 pb-6 lg:pb-12',
+              activeTab === 'hazeglow' && 'hidden'
+            )}
+          >
             
               <div className={activeTab === 'metadata' ? 'space-y-5 sm:space-y-6 block' : 'hidden'}>
                   {!serverGeminiConfigured && !settings.apiKeys.some(k => Boolean(k.key?.trim())) && (
@@ -2278,21 +2324,21 @@ export default function App() {
           aria-label="Mobile Studio Navigation"
           className="lg:hidden shrink-0 bg-white/95 backdrop-blur-xl border-t border-slate-200/80 px-1.5 pt-1 pb-safe z-20"
         >
-          <div className="grid grid-cols-5 gap-0.5">
+          <div className="grid grid-cols-6 gap-0.5">
             <button
               type="button"
               onClick={() => handleSelectTab('metadata')}
               className={cn(
-                "relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-1",
+                "relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-0.5",
                 activeTab === 'metadata'
                   ? "text-indigo-700 bg-indigo-50/80 font-bold"
                   : "text-slate-500 hover:text-slate-900"
               )}
             >
               <Sparkles className={cn("w-4 h-4", activeTab === 'metadata' ? "text-indigo-600" : "text-slate-400")} />
-              <span className="truncate max-w-full">Metadata</span>
+              <span className="truncate max-w-full whitespace-nowrap">Metadata</span>
               {images.length > 0 && (
-                <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white text-[9px] font-mono font-bold flex items-center justify-center">
+                <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white text-[9px] font-mono font-bold flex items-center justify-center">
                   {images.length > 99 ? '99+' : images.length}
                 </span>
               )}
@@ -2302,28 +2348,42 @@ export default function App() {
               type="button"
               onClick={() => handleSelectTab('studio')}
               className={cn(
-                "min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-1",
+                "min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-0.5",
                 activeTab === 'studio'
                   ? "text-indigo-700 bg-indigo-50/80 font-bold"
                   : "text-slate-500 hover:text-slate-900"
               )}
             >
               <Layers className={cn("w-4 h-4", activeTab === 'studio' ? "text-indigo-600" : "text-slate-400")} />
-              <span className="truncate max-w-full">PSD Zip</span>
+              <span className="truncate max-w-full whitespace-nowrap">PSD Zip</span>
             </button>
 
             <button
               type="button"
               onClick={() => handleSelectTab('techbg')}
               className={cn(
-                "min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-1",
+                "min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-0.5",
                 activeTab === 'techbg'
                   ? "text-indigo-700 bg-indigo-50/80 font-bold"
                   : "text-slate-500 hover:text-slate-900"
               )}
             >
               <Cpu className={cn("w-4 h-4", activeTab === 'techbg' ? "text-indigo-600" : "text-slate-400")} />
-              <span className="truncate max-w-full">BG Studio</span>
+              <span className="truncate max-w-full whitespace-nowrap">BG Studio</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectTab('hazeglow')}
+              className={cn(
+                "min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer px-0.5",
+                activeTab === 'hazeglow'
+                  ? "text-indigo-700 bg-indigo-50/80 font-bold"
+                  : "text-slate-500 hover:text-slate-900"
+              )}
+            >
+              <Sparkles className={cn("w-4 h-4", activeTab === 'hazeglow' ? "text-sky-500" : "text-slate-400")} />
+              <span className="truncate max-w-full whitespace-nowrap">Hazeglow</span>
             </button>
 
             <button
