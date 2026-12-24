@@ -1,7 +1,31 @@
 import crypto from "crypto";
 
 export default async function handler(req: any, res: any) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+  const originHeader = String(req?.headers?.origin || "").trim();
+  if (originHeader) {
+    const expectedHost = String(req?.headers?.["x-forwarded-host"] || req?.headers?.host || "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    let allowed = false;
+    try {
+      const parsedOrigin = new URL(originHeader);
+      if (expectedHost && parsedOrigin.host.toLowerCase() === expectedHost) {
+        allowed = true;
+      } else if (process.env.APP_URL) {
+        const configured = new URL(process.env.APP_URL);
+        if (parsedOrigin.origin.toLowerCase() === configured.origin.toLowerCase()) {
+          allowed = true;
+        }
+      }
+    } catch {
+      allowed = false;
+    }
+    if (allowed) {
+      res.setHeader("Access-Control-Allow-Origin", originHeader);
+      res.setHeader("Vary", "Origin");
+    }
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
   res.setHeader("X-Content-Type-Options", "nosniff");

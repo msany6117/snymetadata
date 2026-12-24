@@ -4,6 +4,8 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Code2,
   Copy,
@@ -21,6 +23,7 @@ import {
   Redo2,
   RotateCcw,
   Save,
+  Search,
   Shuffle,
   Sun,
   Trash2,
@@ -57,6 +60,7 @@ import {
   triggerBlobDownload,
 } from "../services/hazeglow/exportUtils";
 import {
+  EFFECT_GROUPS,
   EFFECT_META,
   EFFECT_OPTIONS,
   HAZEGLOW_EXPORT_SIZES,
@@ -205,7 +209,33 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
       const raw = localStorage.getItem(SAVED_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter(
+              (item: any): item is Record<string, any> =>
+                Boolean(item && typeof item === "object" && typeof item.id === "string" && typeof item.name === "string")
+            )
+            .slice(0, 100)
+            .map((item) => {
+              const safeThumb =
+                typeof item.thumbUrl === "string" &&
+                /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(item.thumbUrl)
+                  ? item.thumbUrl
+                  : undefined;
+              return {
+                id: item.id,
+                name: item.name.slice(0, 120),
+                config: parseConfig(item.config),
+                updatedAt:
+                  typeof item.updatedAt === "number" && Number.isFinite(item.updatedAt)
+                    ? item.updatedAt
+                    : typeof item.createdAt === "number" && Number.isFinite(item.createdAt)
+                      ? item.createdAt
+                      : Date.now(),
+                thumbUrl: safeThumb,
+              };
+            });
+        }
       }
     } catch {
       // ignore storage errors
@@ -695,8 +725,9 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
         `hazeglow-${config.shape}-${config.seed}-${exportSize.width}x${exportSize.height}-${res.fps}fps.${res.ext}`
       );
       const mbps = (res.bitrate / 1_000_000).toFixed(0);
+      const verb = res.engine === "webcodecs" ? "Rendered" : "Saved";
       setVideoCompletedLabel(
-        `Saved ${res.ext.toUpperCase()} · ${res.codecLabel} · ${res.fps} fps · ~${mbps} Mbps`
+        `${verb} ${res.ext.toUpperCase()} · ${exportSize.width}×${exportSize.height} · ${res.codecLabel} · ${res.fps} fps · ~${mbps} Mbps`
       );
     } catch (err: any) {
       if (err?.name !== "AbortError") {
@@ -779,9 +810,13 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
     }
   };
 
+  const isExportBusy = isExportingImage || videoProgress !== null;
   const activeConfig = useMemo<GradientConfig>(
-    () => (paused || !active ? { ...config, motion: "none" } : config),
-    [active, config, paused]
+    () =>
+      paused || !active || isExportBusy
+        ? { ...config, motion: "none", hover: 0 }
+        : config,
+    [active, config, isExportBusy, paused]
   );
 
   const activePresetId = useMemo(() => {
@@ -864,6 +899,20 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
             </optgroup>
             <optgroup label="Showcase">
               {HAZEGLOW_PRESETS.filter((p) => p.group === "Showcase").map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Signature (20 New)">
+              {HAZEGLOW_PRESETS.filter((p) => p.group === "Signature").map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Premium (25 New)">
+              {HAZEGLOW_PRESETS.filter((p) => p.group === "Premium").map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.label}
                 </option>
@@ -1022,8 +1071,19 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
         {/* ==================== SHAPE ==================== */}
         {activeTab === "shape" && (
           <>
-            <HgSection title="Shape">
-              <div className="hg-bevel-well grid grid-cols-5 gap-1 p-1 rounded-xl border" style={{ borderColor: "var(--hg-line-soft)" }}>
+            <HgSection
+              title="Shape"
+              right={
+                <span
+                  className="font-mono text-[10px] tabular-nums"
+                  style={{ color: "var(--hg-muted-fg)" }}
+                >
+                  {SHAPE_OPTIONS.findIndex((o) => o.value === config.shape) + 1} /{" "}
+                  {SHAPE_OPTIONS.length}
+                </span>
+              }
+            >
+              <div className="hg-bevel-well grid grid-cols-3 gap-1 p-1 rounded-xl border" style={{ borderColor: "var(--hg-line-soft)" }}>
                 {SHAPE_OPTIONS.map((opt) => {
                   const selected = config.shape === opt.value;
                   return (
@@ -1032,7 +1092,7 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                       type="button"
                       onClick={() => handleSetShape(opt.value)}
                       className={cn(
-                        "py-1.5 rounded-lg text-[11px] font-semibold capitalize transition-all cursor-pointer whitespace-nowrap shrink-0",
+                        "py-1.5 px-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap truncate",
                         selected && "hg-bevel-raised"
                       )}
                       style={{
@@ -1220,11 +1280,17 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                   step={0.01}
                   onChange={(v) => patchConfig({ size: [config.size[0], v] }, "height")}
                 />
-                {(config.shape === "pill" ||
-                  config.shape === "blob" ||
-                  config.shape === "ring") && (
+                {config.shape !== "band" && config.shape !== "mesh" && (
                   <HgSlider
-                    label="Roundness"
+                    label={
+                      config.shape === "rays"
+                        ? "Ray count"
+                        : config.shape === "wave"
+                          ? "Wave frequency"
+                          : config.shape === "crescent"
+                            ? "Crescent curve"
+                            : "Roundness"
+                    }
                     value={config.roundness}
                     min={RANGES.roundness[0]}
                     max={RANGES.roundness[1]}
@@ -1449,9 +1515,20 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
         {/* ==================== MOTION ==================== */}
         {activeTab === "motion" && (
           <>
-            <HgSection title="Motion">
+            <HgSection
+              title="Motion"
+              right={
+                <span
+                  className="font-mono text-[10px] tabular-nums"
+                  style={{ color: "var(--hg-muted-fg)" }}
+                >
+                  {MOTION_OPTIONS.findIndex((o) => o.value === config.motion) + 1} /{" "}
+                  {MOTION_OPTIONS.length}
+                </span>
+              }
+            >
               <div
-                className="hg-bevel-well grid grid-cols-4 gap-1 p-1 rounded-xl border"
+                className="hg-bevel-well grid grid-cols-3 gap-1 p-1 rounded-xl border"
                 style={{ borderColor: "var(--hg-line-soft)" }}
               >
                 {MOTION_OPTIONS.map((opt) => {
@@ -1460,9 +1537,10 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                     <button
                       key={opt.value}
                       type="button"
+                      title={opt.label}
                       onClick={() => patchConfig({ motion: opt.value as Motion })}
                       className={cn(
-                        "py-1.5 rounded-lg text-[11px] font-semibold capitalize transition-all cursor-pointer whitespace-nowrap shrink-0",
+                        "py-1.5 px-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap truncate",
                         selected && "hg-bevel-raised"
                       )}
                       style={{
@@ -1567,32 +1645,25 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
 
         {/* ==================== EFFECT ==================== */}
         {activeTab === "effect" && (
-          <HgSection title="Effect">
-            <div
-              className="hg-bevel-well grid grid-cols-3 gap-1 p-1 rounded-xl border"
-              style={{ borderColor: "var(--hg-line-soft)" }}
-            >
-              {EFFECT_OPTIONS.map((opt) => {
-                const selected = config.effect === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => handleSelectEffect(opt.value)}
-                    className={cn(
-                      "py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0",
-                      selected && "hg-bevel-raised"
-                    )}
-                    style={{
-                      backgroundColor: selected ? "var(--hg-surface)" : "transparent",
-                      color: selected ? "var(--hg-fg)" : "var(--hg-muted-fg)",
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+          <HgSection
+            title="Effect"
+            right={
+              <span
+                className="font-mono text-[10px] tabular-nums"
+                style={{ color: "var(--hg-muted-fg)" }}
+              >
+                {Math.max(
+                  1,
+                  EFFECT_OPTIONS.findIndex((o) => o.value === config.effect) + 1
+                )}{" "}
+                / {EFFECT_OPTIONS.length}
+              </span>
+            }
+          >
+            <HgEffectDropdown
+              value={config.effect}
+              onChange={handleSelectEffect}
+            />
 
             {config.effect !== "none" && (
               <>
@@ -1602,7 +1673,7 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                   min={RANGES.effectSize[0]}
                   max={RANGES.effectSize[1]}
                   step={1}
-                  format={(v) => `${Math.round(v)}px`}
+                  format={(v) => formatEffectSizeValue(config.effect, v)}
                   onChange={(v) => patchConfig({ effectSize: v }, "effectSize")}
                 />
                 {EFFECT_META[config.effect].amountLabel && (
@@ -1926,7 +1997,11 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                         className="flex items-center justify-between text-[11px] font-semibold"
                         style={{ color: "var(--hg-accent)" }}
                       >
-                        <span>Recording frames...</span>
+                        <span>
+                          {videoStatusLabel?.startsWith("Finalizing")
+                            ? "Finalizing video..."
+                            : "Rendering frames..."}
+                        </span>
                         <span className="font-mono tabular-nums">
                           {Math.round(videoProgress * 100)}%
                         </span>
@@ -2652,3 +2727,269 @@ function HgLedToggle({
     </button>
   );
 }
+
+function formatEffectSizeValue(effect: Effect, value: number): string {
+  const t = (value - 2) / 62;
+  switch (effect) {
+    case "contour":
+      return `${Math.max(3, Math.round(4 + t * 22))} lvl`;
+    case "kaleido":
+      return `${Math.max(3, Math.round(3 + t * 13))}×`;
+    case "posterize":
+      return `${Math.max(2, Math.round(2 + t * 12))} bands`;
+    case "duotone":
+      return `${(0.85 + t * 1.25).toFixed(2)}`;
+    case "thermal":
+      return `${(0.85 + t * 1.05).toFixed(2)}`;
+    case "iridescent":
+      return `${(1.4 + t * 2.8).toFixed(1)}×`;
+    case "solarize":
+      return `${(0.2 + t * 0.65).toFixed(2)}`;
+    case "vignette":
+      return `${Math.round((1 - t * 0.6) * 100)}%`;
+    default:
+      return `${Math.round(value)}px`;
+  }
+}
+
+function HgEffectDropdown({
+  value,
+  onChange,
+}: {
+  value: Effect;
+  onChange: (effect: Effect) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const activeOptionRef = useRef<HTMLButtonElement>(null);
+
+  const currentIndex = Math.max(
+    0,
+    EFFECT_OPTIONS.findIndex((o) => o.value === value)
+  );
+  const currentOption = EFFECT_OPTIONS[currentIndex] ?? EFFECT_OPTIONS[0];
+
+  const handleStep = (delta: number) => {
+    const nextIdx =
+      (currentIndex + delta + EFFECT_OPTIONS.length) % EFFECT_OPTIONS.length;
+    const next = EFFECT_OPTIONS[nextIdx];
+    if (next) onChange(next.value);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    const raf = requestAnimationFrame(() => {
+      activeOptionRef.current?.scrollIntoView({ block: "nearest" });
+      searchInputRef.current?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const groupedOptions = useMemo(() => {
+    return EFFECT_GROUPS.map((group) => {
+      const items = EFFECT_OPTIONS.filter((opt) => {
+        if (opt.group !== group) return false;
+        if (!normalizedQuery) return true;
+        return (
+          opt.label.toLowerCase().includes(normalizedQuery) ||
+          opt.group.toLowerCase().includes(normalizedQuery) ||
+          opt.value.toLowerCase().includes(normalizedQuery)
+        );
+      });
+      return { group, items };
+    }).filter((entry) => entry.items.length > 0);
+  }, [normalizedQuery]);
+
+  return (
+    <div ref={containerRef} className="relative">
+      <div className="flex items-stretch gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            setOpen((prev) => {
+              if (!prev) setQuery("");
+              return !prev;
+            });
+          }}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          className="hg-bevel-well flex-1 min-w-0 h-10 px-3 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition-colors hover:brightness-110 text-left"
+          style={{
+            borderColor: open ? "var(--hg-accent)" : "var(--hg-line-soft)",
+            color: "var(--hg-fg)",
+          }}
+        >
+          <span className="min-w-0 flex flex-col leading-tight">
+            <span className="text-xs font-semibold truncate">
+              {currentOption.label}
+            </span>
+            <span
+              className="font-mono text-[9px] uppercase tracking-[0.06em] truncate"
+              style={{ color: "var(--hg-muted-fg)" }}
+            >
+              {currentOption.value === "none" ? "No shader" : currentOption.group}
+            </span>
+          </span>
+          <ChevronDown
+            size={14}
+            className={cn(
+              "shrink-0 transition-transform duration-150",
+              open && "rotate-180"
+            )}
+            style={{ color: "var(--hg-muted-fg)" }}
+          />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleStep(-1)}
+          aria-label="Previous effect"
+          title="Previous effect"
+          className="hg-bevel w-9 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:brightness-110"
+          style={{
+            borderColor: "var(--hg-line)",
+            color: "var(--hg-muted-fg)",
+          }}
+        >
+          <ChevronLeft size={14} />
+        </button>
+        <button
+          type="button"
+          onClick={() => handleStep(1)}
+          aria-label="Next effect"
+          title="Next effect"
+          className="hg-bevel w-9 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:brightness-110"
+          style={{
+            borderColor: "var(--hg-line)",
+            color: "var(--hg-muted-fg)",
+          }}
+        >
+          <ChevronRight size={14} />
+        </button>
+      </div>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Select shader effect"
+          className="hg-panel absolute left-0 right-0 top-[calc(100%+6px)] z-50 rounded-xl border overflow-hidden shadow-2xl backdrop-blur-xl"
+          style={{
+            borderColor: "var(--hg-line)",
+            backgroundColor: "var(--hg-surface)",
+          }}
+        >
+          <div
+            className="flex items-center gap-2 px-2.5 py-2 border-b"
+            style={{ borderColor: "var(--hg-line-soft)" }}
+          >
+            <Search
+              size={13}
+              className="shrink-0"
+              style={{ color: "var(--hg-muted-fg)" }}
+            />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={`Search ${EFFECT_OPTIONS.length} effects...`}
+              className="w-full min-w-0 bg-transparent text-xs outline-none placeholder:opacity-60"
+              style={{ color: "var(--hg-fg)" }}
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label="Clear search"
+                className="p-0.5 rounded cursor-pointer hover:brightness-125"
+                style={{ color: "var(--hg-muted-fg)" }}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+
+          <div className="hg-scrollbar max-h-72 overflow-y-auto p-1.5 space-y-2">
+            {groupedOptions.length === 0 ? (
+              <div
+                className="py-5 text-center text-[11px]"
+                style={{ color: "var(--hg-muted-fg)" }}
+              >
+                No matching effects
+              </div>
+            ) : (
+              groupedOptions.map(({ group, items }) => (
+                <div key={group} className="space-y-0.5">
+                  <div
+                    className="px-2 pt-1 pb-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em]"
+                    style={{ color: "var(--hg-muted-fg)" }}
+                  >
+                    {group}
+                  </div>
+                  {items.map((opt) => {
+                    const selected = opt.value === value;
+                    return (
+                      <button
+                        key={opt.value}
+                        ref={selected ? activeOptionRef : undefined}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => {
+                          onChange(opt.value);
+                          setOpen(false);
+                        }}
+                        className={cn(
+                          "w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer transition-all text-left",
+                          selected ? "hg-bevel-raised font-semibold" : "hover:brightness-110"
+                        )}
+                        style={{
+                          backgroundColor: selected
+                            ? "var(--hg-surface)"
+                            : "transparent",
+                          color: selected ? "var(--hg-fg)" : "var(--hg-muted-fg)",
+                        }}
+                      >
+                        <span className="truncate">{opt.label}</span>
+                        {selected && (
+                          <Check
+                            size={13}
+                            className="shrink-0"
+                            style={{ color: "var(--hg-accent)" }}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+

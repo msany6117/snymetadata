@@ -35,7 +35,11 @@ service cloud.firestore {
         && request.resource.data.uid == userId
         && request.resource.data.email is string
         && request.resource.data.email.size() <= 320
-        && request.resource.data.role in ['user', 'admin'];
+        && request.resource.data.role in ['user', 'admin']
+        && (!('savedApiKey' in request.resource.data) || (request.resource.data.savedApiKey is string && request.resource.data.savedApiKey.size() <= 512))
+        && (!('savedGroqKey' in request.resource.data) || (request.resource.data.savedGroqKey is string && request.resource.data.savedGroqKey.size() <= 512))
+        && request.resource.data.createdAt is string
+        && request.resource.data.createdAt.size() <= 64;
     }
 
     function isValidAssetPayload(assetId) {
@@ -44,8 +48,15 @@ service cloud.firestore {
         && request.resource.data.id == assetId
         && request.resource.data.userId is string
         && request.resource.data.name is string && request.resource.data.name.size() <= 500
-        && request.resource.data.type in ['Photo', 'Video', 'Vector', 'Illustration']
-        && request.resource.data.status in ['idle', 'processing', 'completed', 'error'];
+        && request.resource.data.type in ['Photo', 'Video', 'Vector', 'PSD', 'Illustration']
+        && request.resource.data.status in ['idle', 'processing', 'completed', 'error']
+        && (!('title' in request.resource.data) || (request.resource.data.title is string && request.resource.data.title.size() <= 500))
+        && (!('description' in request.resource.data) || (request.resource.data.description is string && request.resource.data.description.size() <= 2500))
+        && (!('keywords' in request.resource.data) || (request.resource.data.keywords is list && request.resource.data.keywords.size() <= 100))
+        && (!('preview' in request.resource.data) || (request.resource.data.preview is string && request.resource.data.preview.size() <= 500000 && (request.resource.data.preview.size() == 0 || request.resource.data.preview.matches('^(https?://|data:image/(jpeg|jpg|png|webp|gif|heic|heif);base64,).*'))))
+        && (!('errorMsg' in request.resource.data) || (request.resource.data.errorMsg is string && request.resource.data.errorMsg.size() <= 500))
+        && request.resource.data.createdAt is string
+        && request.resource.data.createdAt.size() <= 64;
     }
 
     match /users/{userId} {

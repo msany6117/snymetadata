@@ -40,8 +40,30 @@ export async function extractMeshFromPhoto(
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("Could not read that image."));
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        el.onload = null;
+        el.onerror = null;
+        reject(new Error("Timed out reading that image."));
+      }, 8000);
+      el.onload = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        el.onload = null;
+        el.onerror = null;
+        resolve(el);
+      };
+      el.onerror = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        el.onload = null;
+        el.onerror = null;
+        reject(new Error("Could not read that image."));
+      };
       el.src = bitmapUrl;
     });
 

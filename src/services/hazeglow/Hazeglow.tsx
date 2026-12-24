@@ -21,6 +21,7 @@ import {
   type PointerTarget,
   type Renderer,
 } from "./core";
+import { createCanvas2dRenderer } from "./canvas2dFallback";
 import { createStallWatch, paceFrame } from "./frame";
 import { MAX_RESTORES } from "./renderer";
 
@@ -72,6 +73,7 @@ export const Hazeglow = forwardRef<HazeglowHandle, HazeglowProps>(function Hazeg
   const [engaged, setEngaged] = useState(false);
   const [stalled, setStalled] = useState(false);
   const [shown, setShown] = useState(false);
+  const [useCanvas2d, setUseCanvas2d] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
 
   useImperativeHandle(ref, () => ({ getTime: () => timeRef.current }), []);
@@ -89,23 +91,41 @@ export const Hazeglow = forwardRef<HazeglowHandle, HazeglowProps>(function Hazeg
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const renderer = createRenderer(canvas);
+    let renderer: Renderer | null = null;
+    if (useCanvas2d) {
+      renderer = createCanvas2dRenderer(canvas);
+    } else {
+      try {
+        renderer = createRenderer(canvas, { initialConfig: configRef.current });
+      } catch (error) {
+        console.error("[hazeglow] WebGL2 initialization threw:", error);
+        renderer = null;
+      }
+      if (!renderer) {
+        console.warn("[hazeglow] Switching to smooth Canvas 2D preview fallback.");
+        setUseCanvas2d(true);
+        return;
+      }
+    }
     if (!renderer) {
       unsupportedRef.current?.();
       return;
     }
-    rendererRef.current = renderer;
+    const activeRenderer = renderer;
+    rendererRef.current = activeRenderer;
     let active = true;
-    void renderer.ready.then((ok) => {
+    void activeRenderer.ready.then((ok) => {
       if (!active) return;
       if (ok) setShown(true);
+      else if (!useCanvas2d) setUseCanvas2d(true);
       else unsupportedRef.current?.();
     });
 
+    const maxRatio = activeRenderer.isSoftware ? 1 : MAX_PIXEL_RATIO;
     const resizeObserver = new ResizeObserver(() => {
-      const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
-      renderer.resize(canvas.clientWidth * ratio, canvas.clientHeight * ratio);
-      renderer.render(configRef.current, timeRef.current, pointerRef.current);
+      const ratio = Math.min(window.devicePixelRatio || 1, maxRatio);
+      activeRenderer.resize(Math.max(1, canvas.clientWidth * ratio), Math.max(1, canvas.clientHeight * ratio));
+      activeRenderer.render(configRef.current, timeRef.current, pointerRef.current);
     });
     resizeObserver.observe(canvas);
 
@@ -117,10 +137,11 @@ export const Hazeglow = forwardRef<HazeglowHandle, HazeglowProps>(function Hazeg
 
     let losses = 0;
     const onContextLost = () => {
+      if (!active || useCanvas2d) return;
       losses += 1;
       if (losses > MAX_RESTORES) {
-        setStalled(true);
-        unsupportedRef.current?.();
+        console.warn("[hazeglow] WebGL2 context lost repeatedly; switching to Canvas 2D fallback.");
+        setUseCanvas2d(true);
       }
     };
     canvas.addEventListener("webglcontextlost", onContextLost);
@@ -130,10 +151,10 @@ export const Hazeglow = forwardRef<HazeglowHandle, HazeglowProps>(function Hazeg
       canvas.removeEventListener("webglcontextlost", onContextLost);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
-      renderer.dispose();
+      activeRenderer.dispose();
       rendererRef.current = null;
     };
-  }, []);
+  }, [useCanvas2d]);
 
   useEffect(() => {
     configRef.current = config;
@@ -175,9 +196,11 @@ export const Hazeglow = forwardRef<HazeglowHandle, HazeglowProps>(function Hazeg
   const follow = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!reactive) return;
     const bounds = event.currentTarget.getBoundingClientRect();
+    const w = Math.max(1, bounds.width);
+    const h = Math.max(1, bounds.height);
     targetRef.current = {
-      x: (event.clientX - bounds.left) / bounds.width,
-      y: (event.clientY - bounds.top) / bounds.height,
+      x: (event.clientX - bounds.left) / w,
+      y: (event.clientY - bounds.top) / h,
       inside: true,
     };
     engage(true);
@@ -190,6 +213,7 @@ export const Hazeglow = forwardRef<HazeglowHandle, HazeglowProps>(function Hazeg
 
   return (
     <canvas
+      key={useCanvas2d ? "c2d" : "gl2"}
       ref={canvasRef}
       aria-hidden="true"
       onPointerEnter={follow}

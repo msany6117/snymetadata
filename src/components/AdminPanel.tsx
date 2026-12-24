@@ -104,7 +104,9 @@ export default function AdminPanel() {
   // Aggregate stats
   const totalUsers = users.length;
   const totalAssets = assets.length;
-  const activeKeysCount = users.filter(u => Boolean(u.hasApiKeys || u.savedApiKey || u.savedGroqKey)).length;
+  const activeKeysCount = users.filter(u =>
+    Boolean(u && (u.hasApiKeys || (u.savedSettings?.apiKeyCount ?? 0) > 0 || u.savedApiKey || u.savedGroqKey))
+  ).length;
 
   const typeCounts = { Photo: 0, Video: 0, Vector: 0, Illustration: 0 };
   const statusCounts = { idle: 0, processing: 0, completed: 0, error: 0 };
@@ -119,10 +121,14 @@ export default function AdminPanel() {
   });
 
   // Filter users based on search query
-  const filteredUsers = users.filter(user => 
-    user.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    user.uid?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredUsers = users.filter(user => {
+    if (!user || typeof user !== 'object') return false;
+    const q = searchQuery.toLowerCase();
+    return (
+      String(user.email || '').toLowerCase().includes(q) ||
+      String(user.uid || '').toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="space-y-6 sm:space-y-8 font-sans">
@@ -285,8 +291,14 @@ export default function AdminPanel() {
             <tbody className="divide-y divide-slate-100">
               {filteredUsers.length > 0 ? (
                 filteredUsers.map((user, idx) => {
-                  const userAssetsCount = assets.filter(a => a.userId === user.uid).length;
-                  const hasKeys = Boolean(user.hasApiKeys || user.savedApiKey || user.savedGroqKey);
+                  const userAssetsCount = assets.filter(a => a && a.userId === user.uid).length;
+                  const resolvedKeyCount =
+                    typeof user.apiKeyCount === 'number'
+                      ? user.apiKeyCount
+                      : typeof user.savedSettings?.apiKeyCount === 'number'
+                        ? user.savedSettings.apiKeyCount
+                        : 0;
+                  const hasKeys = Boolean(user.hasApiKeys || resolvedKeyCount > 0 || user.savedApiKey || user.savedGroqKey);
                   return (
                     <tr key={user.uid || idx} className="hover:bg-slate-50/60 transition-colors">
                       <td className="p-4 text-xs font-semibold text-slate-900">{user.email || 'Guest'}</td>
@@ -309,7 +321,7 @@ export default function AdminPanel() {
                           {hasKeys ? (
                             <>
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              {user.apiKeyCount ? `${user.apiKeyCount} Active` : 'Active Keys'}
+                              {resolvedKeyCount > 0 ? `${resolvedKeyCount} Active` : 'Active Keys'}
                             </>
                           ) : 'No API Keys'}
                         </span>

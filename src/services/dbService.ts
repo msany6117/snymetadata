@@ -119,6 +119,7 @@ export async function verifyAuthSession(): Promise<any | null> {
 
 // Helper to determine the backend API base URL
 export function getApiUrl(path: string): string {
+  const safePath = typeof path === "string" && path.startsWith("/") ? path : `/${String(path || "").replace(/^\/+/, "")}`;
   try {
     const localUrl = localStorage.getItem("LENS_LOGIC_API_URL")?.trim();
     if (localUrl && (localUrl.startsWith("http://") || localUrl.startsWith("https://"))) {
@@ -130,17 +131,17 @@ export function getApiUrl(path: string): string {
           !parsed.password;
         if (!isSafe) {
           localStorage.removeItem("LENS_LOGIC_API_URL");
-          return path;
+          return safePath;
         }
         // Ignore any stale API URL override from another deployment/origin so same-origin /api is always preferred
         if (typeof window !== "undefined" && parsed.origin !== window.location.origin) {
           localStorage.removeItem("LENS_LOGIC_API_URL");
-          return path;
+          return safePath;
         }
-        return `${localUrl.replace(/\/$/, "")}${path}`;
+        return `${localUrl.replace(/\/$/, "")}${safePath}`;
       } catch {
         localStorage.removeItem("LENS_LOGIC_API_URL");
-        return path;
+        return safePath;
       }
     }
     const envUrl = (import.meta as any).env?.VITE_API_URL;
@@ -152,7 +153,7 @@ export function getApiUrl(path: string): string {
           !parsedEnv.username &&
           !parsedEnv.password
         ) {
-          return `${envUrl.trim().replace(/\/$/, "")}${path}`;
+          return `${envUrl.trim().replace(/\/$/, "")}${safePath}`;
         }
       } catch {
         // Ignore invalid env URL
@@ -160,7 +161,7 @@ export function getApiUrl(path: string): string {
     }
   } catch (_) {}
   // Default to relative path which is always safe and on the same origin (no CORS or invalid URL issues)
-  return path;
+  return safePath;
 }
 
 // Save or update user profile settings
@@ -175,7 +176,19 @@ export async function saveUserProfile(uid: string, email: string, data?: Partial
   }
   const payload: Record<string, any> = { uid, email };
   if (data && "savedSettings" in data && data.savedSettings !== undefined) {
-    payload.savedSettings = data.savedSettings;
+    if (data.savedSettings && typeof data.savedSettings === "object" && !Array.isArray(data.savedSettings)) {
+      const sanitizedSettings = { ...data.savedSettings };
+      if ("apiKeys" in sanitizedSettings) {
+        const rawKeys = Array.isArray(sanitizedSettings.apiKeys) ? sanitizedSettings.apiKeys : [];
+        sanitizedSettings.apiKeyCount = rawKeys.filter(
+          (k: any) => typeof k?.key === "string" && k.key.trim().length > 0
+        ).length;
+        delete sanitizedSettings.apiKeys;
+      }
+      payload.savedSettings = sanitizedSettings;
+    } else {
+      payload.savedSettings = data.savedSettings;
+    }
   }
   if (data?.role) {
     payload.role = data.role;
@@ -308,18 +321,20 @@ export async function loadUserAssets(userId: string): Promise<ImageMetadata[]> {
     }
     const data = await res.json();
     if (Array.isArray(data)) {
-      return data.map((item: any) => ({
-        id: item.id,
-        fileName: item.name,
-        type: item.type,
-        preview: item.preview,
-        title: item.title,
-        description: item.description,
-        keywords: item.keywords,
-        status: item.status,
-        error: item.errorMsg,
-        createdAt: item.createdAt
-      }));
+      return data
+        .filter((item: any) => item && typeof item === "object" && typeof item.id === "string")
+        .map((item: any) => ({
+          id: item.id,
+          fileName: typeof item.name === "string" ? item.name : "unnamed_asset",
+          type: item.type,
+          preview: typeof item.preview === "string" ? item.preview : "",
+          title: typeof item.title === "string" ? item.title : "",
+          description: typeof item.description === "string" ? item.description : "",
+          keywords: Array.isArray(item.keywords) ? item.keywords.map((k: any) => String(k ?? "")) : [],
+          status: item.status,
+          error: typeof item.errorMsg === "string" ? item.errorMsg : "",
+          createdAt: item.createdAt
+        }));
     }
   } catch (err) {
     console.error("loadUserAssets error:", err);

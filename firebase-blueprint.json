@@ -59,7 +59,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["Photo", "Video", "Vector", "Illustration"]
+          "enum": ["Photo", "Video", "Vector", "PSD", "Illustration"]
         },
         "preview": {
           "type": "string",

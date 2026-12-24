@@ -75,7 +75,7 @@ export default async function handler(req: any, res: any) {
       ? Math.max(1, Math.min(60, Math.round(rawKwCount)))
       : 30;
 
-    const useGroq = provider === "Groq" || (provider !== "Gemini" && customKey.startsWith("gsk_"));
+    const useGroq = provider === "Groq" || customKey.startsWith("gsk_");
     const result = useGroq
       ? await generateGroqMetadataServer({
           base64Image: dataUri,

@@ -104,7 +104,7 @@ export function randomConfig(seed: number): GradientConfig {
     shape === "band" ? [0.5, range(0.4, 0.75)] : [range(0.4, 0.6), range(0.38, 0.62)];
   const rampDirection =
     shape === "band" ? range(0.8, 1) : concentric ? range(0, 0.25) : range(0.6, 1);
-  const rotates = shape === "pill" || shape === "blob" || shape === "ring";
+  const rotates = shape !== "band" && shape !== "mesh";
 
   return {
     version: 1,

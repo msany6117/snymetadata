@@ -327,6 +327,9 @@ export async function generateMetadata(
   onAutoSwitchKey?: (switchedKey: ApiKeyEntry, shouldPersist: boolean) => void
 ): Promise<{ title: string; description: string; keywords: string[]; usedKeyId?: string }> {
   
+  if (typeof base64Image !== 'string' || !base64Image.trim()) {
+    throw new Error("Could not encode image preview for AI analysis. Please attach a valid JPG or PNG preview.");
+  }
   let optimizedBase64 = base64Image;
   const isCompactRasterDataUrl = /^data:image\/(jpeg|png|webp);base64,/i.test(base64Image) && base64Image.length < 90000;
   if (!isCompactRasterDataUrl) {
@@ -356,7 +359,7 @@ export async function generateMetadata(
   };
 
   addEntry(activeKey);
-  for (const entry of settings.apiKeys || []) {
+  for (const entry of settings?.apiKeys || []) {
     addEntry(entry);
   }
 
@@ -496,7 +499,7 @@ export async function generateMetadata(
       continue;
     }
     try {
-      await waitForKeySlot(entry, settings.batchSpeed || 'safe');
+      await waitForKeySlot(entry, settings?.batchSpeed || 'safe');
       let result: { title: string; description: string; keywords: string[] };
       if (entry.provider === 'Groq') {
         try {
@@ -908,9 +911,10 @@ function cleanAndRepairJson(str: string): string {
 }
 
 function parseWithRegexFallback(text: string) {
-  const titleMatch = text.match(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-  const descMatch = text.match(/"description"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-  const keywordsMatch = text.match(/"keywords"\s*:\s*\[([\s\S]*?)\]/);
+  const safeText = typeof text === 'string' ? text.slice(0, 64_000) : '';
+  const titleMatch = safeText.match(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  const descMatch = safeText.match(/"description"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  const keywordsMatch = safeText.match(/"keywords"\s*:\s*\[([\s\S]*?)\]/);
   
   const title = titleMatch ? titleMatch[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\') : "Untitled Stock Asset";
   const description = descMatch ? descMatch[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\') : "Stock asset SEO metadata description.";
@@ -968,7 +972,7 @@ function parseAndPolish(
     .map((k: any) => String(k).trim())
     .filter((k: string) => k.length > 0 && !k.includes('"') && !k.includes('\\'));
 
-  const isTransparent = Boolean(settings.transparentBackground);
+  const isTransparent = Boolean(settings?.transparentBackground);
   const { extUpper } = getFormatLabel(fileExtension, assetType, isTransparent);
 
   const safeKwCount = clampKeywordCount(settings?.keywordCount);

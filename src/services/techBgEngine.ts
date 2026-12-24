@@ -362,8 +362,8 @@ export function parseCustomConceptPrompt(rawPrompt?: string): PromptIntent {
     preferredAlgos.push('network-nodes');
   }
   if (has('code', 'source', 'script', 'programming', 'developer', 'terminal')) {
-    preferredShaders.push('studio-minimal');
-    preferredAlgos.push('data-matrix');
+    preferredShaders.push('volumetric-depth-fog');
+    preferredAlgos.push('digital-grid');
   }
   if (has('hud', 'holographic ring', 'telemetry', 'ellipse ring', 'radar ring')) {
     preferredShaders.push('studio-minimal');
@@ -470,44 +470,44 @@ export function parseCustomConceptPrompt(rawPrompt?: string): PromptIntent {
     preferredAlgos.push('topographic-elevation');
   }
   if (has('marble', 'smoke', 'ink', 'plasma', 'fractal')) {
-    preferredShaders.push('noise-ridge', 'fractal-julia');
+    preferredShaders.push('noise-ridge');
     preferredAlgos.push('noise-patterns');
   }
   if (has('islamic', 'girih', 'zellige', 'moroccan', 'arabesque', 'ramadan', 'eid')) {
     preferredShaders.push('studio-minimal');
     preferredAlgos.push('sacred-islamic');
   }
-  if (has('seigaiha', 'asanoha', 'japanese', 'mandala', 'lotus')) {
+  if (has('seigaiha', 'asanoha', 'japanese')) {
     preferredShaders.push('studio-minimal');
     preferredAlgos.push('sacred-islamic');
   }
   if (has('nebula', 'cosmos', 'space', 'eclipse', 'planet', 'astrolabe', 'starfield', 'constellation', 'astronomy')) {
-    preferredShaders.push('studio-minimal');
-    preferredAlgos.push('space-cosmos');
+    preferredShaders.push('volumetric-depth-fog', 'mesh-atmospheric');
+    preferredAlgos.push('particle-field');
   }
   if (has('memphis', 'confetti', 'pop art', 'zigzag')) {
     preferredShaders.push('studio-minimal');
-    preferredAlgos.push('memphis-pop');
+    preferredAlgos.push('geometric-patterns');
   }
   if (has('terrazzo', 'mineral speckle', 'stone fleck')) {
     preferredShaders.push('studio-minimal');
     preferredAlgos.push('terrazzo-stone');
   }
   if (has('bento', 'ui card', 'glass card', 'glass panel')) {
-    preferredShaders.push('mesh-atmospheric');
-    preferredAlgos.push('bento-glass');
+    preferredShaders.push('iridescent-glass', 'frosted-refraction');
+    preferredAlgos.push('flow-waves');
   }
   if (has('origami', 'folded paper', 'embossed', 'archway cutout')) {
     preferredShaders.push('studio-minimal');
     preferredAlgos.push('origami-relief');
   }
   if (has('quantum', 'qubit', 'ferrofluid', 'magnetic', 'dipole')) {
-    preferredShaders.push('studio-minimal');
-    preferredAlgos.push('quantum-ferrofluid');
+    preferredShaders.push('mesh-atmospheric');
+    preferredAlgos.push('network-nodes');
   }
   if (has('outrun', 'synthwave', 'vaporwave', 'cyberpunk', '80s')) {
-    preferredShaders.push('studio-minimal');
-    preferredAlgos.push('synthwave-outrun');
+    preferredShaders.push('volumetric-depth-fog', 'curl-aurora');
+    preferredAlgos.push('digital-grid');
   }
   if (has('bauhaus', 'hatch', 'geometric', 'swiss', 'poly', 'isometric', 'corporate')) {
     preferredShaders.push('studio-minimal', 'architectural-editorial');
@@ -587,6 +587,56 @@ function getContrastInk(palette: ResolvedPalette): [number, number, number] {
   return lerpRgb(palette.accent, [0.08, 0.1, 0.14], 0.42);
 }
 
+/**
+ * Applies tasteful per-seed hue rotation, tonal shift, and saturation breathing
+ * so fixed/named palettes remain faithful to their color family while never
+ * producing identical flat clones across seeds.
+ */
+function rotateHueRgb01(rgb: [number, number, number], deg: number): [number, number, number] {
+  if (Math.abs(deg) < 0.05) return rgb;
+  const rad = (deg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const r = rgb[0], g = rgb[1], b = rgb[2];
+  // Luminance-preserving Rodrigues rotation around (1,1,1) axis
+  const k = 1 / 3;
+  const sq = Math.sqrt(k);
+  const nr = (c + (1 - c) * k) * r + ((1 - c) * k - sq * s) * g + ((1 - c) * k + sq * s) * b;
+  const ng = ((1 - c) * k + sq * s) * r + (c + (1 - c) * k) * g + ((1 - c) * k - sq * s) * b;
+  const nb = ((1 - c) * k - sq * s) * r + ((1 - c) * k + sq * s) * g + (c + (1 - c) * k) * b;
+  return [clamp(nr, 0, 1), clamp(ng, 0, 1), clamp(nb, 0, 1)];
+}
+
+function driftPalette(
+  pal: ResolvedPalette,
+  rng: () => number,
+  hueDegRange: number,
+  lumJitter: number,
+  chromaJitter = 0.12
+): ResolvedPalette {
+  const hShift = (rng() - 0.5) * 2 * hueDegRange;
+  const hAccentShift = (rng() - 0.5) * 1.4 * hueDegRange;
+  const lShift = (rng() - 0.5) * 2 * lumJitter;
+  const satMult = 1 + (rng() - 0.5) * 2 * chromaJitter;
+  const tweak = (rgb: [number, number, number], hDeg: number, lMul: number): [number, number, number] => {
+    const rot = rotateHueRgb01(rgb, hDeg);
+    const lum = rot[0] * 0.299 + rot[1] * 0.587 + rot[2] * 0.114;
+    return [
+      clamp(lum + (rot[0] - lum) * satMult + lShift * lMul, 0, 1),
+      clamp(lum + (rot[1] - lum) * satMult + lShift * lMul, 0, 1),
+      clamp(lum + (rot[2] - lum) * satMult + lShift * lMul, 0, 1),
+    ];
+  };
+  return {
+    base: tweak(pal.base, hShift * 0.6, pal.isLight ? 0.45 : 0.6),
+    primary: tweak(pal.primary, hShift, 0.9),
+    secondary: tweak(pal.secondary, hShift + hAccentShift * 0.5, 1.0),
+    accent: tweak(pal.accent, hShift + hAccentShift, 1.0),
+    highlight: tweak(pal.highlight, hShift * 0.35, 0.45),
+    isLight: pal.isLight,
+  };
+}
+
 function buildOklchHarmonyPalette(
   rng: () => number,
   intent: PromptIntent,
@@ -614,7 +664,6 @@ function buildOklchHarmonyPalette(
   const forcesLightDefault =
     styleId === 'seamless-line-patterns' ||
     styleId === 'minimalist-bauhaus' ||
-    styleId === 'organic-botanical-patterns' ||
     styleId === 'pastel-soft-calm' ||
     styleId === 'paper-cut-waves' ||
     styleId === '3d-studio-podiums' ||
@@ -645,7 +694,6 @@ function buildOklchHarmonyPalette(
     styleId === 'global-network-globe' ||
     styleId === 'circuit-board-microchip' ||
     styleId === 'digital-networks-nodes' ||
-    styleId === 'source-code-depth-layer' ||
     styleId === 'ai-neural-topology';
 
   const isLight =
@@ -1179,173 +1227,238 @@ function resolvePalette(
     const lum = base[0] * 0.299 + base[1] * 0.587 + base[2] * 0.114;
     isLight = lum > 0.58;
   } else if (style === 'Blue & Cyan') {
-    const h = 212 + (rng() - 0.5) * 24;
-    base = oklchToRgb01(0.14, 0.048, 252);
-    primary = oklchToRgb01(0.34, 0.13, h + 24);
-    secondary = oklchToRgb01(0.49, 0.16, 255);
-    accent = oklchToRgb01(0.73, 0.19, h - 10);
-    highlight = oklchToRgb01(0.94, 0.06, 204);
+    const h = 212 + (rng() - 0.5) * 32;
+    const h2 = 248 + (rng() - 0.5) * 28;
+    const lJ = (rng() - 0.5) * 0.04;
+    base = oklchToRgb01(0.13 + lJ, 0.048, h2);
+    primary = oklchToRgb01(0.34 + lJ, 0.135, h + 22);
+    secondary = oklchToRgb01(0.49 + lJ, 0.165, h2);
+    accent = oklchToRgb01(0.73 + lJ * 0.6, 0.195, h - 12);
+    highlight = oklchToRgb01(0.94, 0.06, h - 6);
   } else if (style === 'Midnight Navy & Electric Blue') {
-    base = oklchToRgb01(0.11, 0.045, 258);
-    primary = oklchToRgb01(0.24, 0.11, 255);
-    secondary = oklchToRgb01(0.42, 0.17, 250);
-    accent = oklchToRgb01(0.68, 0.21, 240);
-    highlight = oklchToRgb01(0.92, 0.08, 224);
+    const h = 256 + (rng() - 0.5) * 26;
+    const lJ = (rng() - 0.5) * 0.035;
+    base = oklchToRgb01(0.11 + lJ, 0.046, h);
+    primary = oklchToRgb01(0.24 + lJ, 0.115, h - 4);
+    secondary = oklchToRgb01(0.42 + lJ, 0.175, h - 10 + (rng() - 0.5) * 14);
+    accent = oklchToRgb01(0.68 + lJ * 0.5, 0.21, h - 20 + (rng() - 0.5) * 18);
+    highlight = oklchToRgb01(0.92, 0.08, h - 32);
   } else if (style === 'Purple & Violet') {
-    const h = 294 + (rng() - 0.5) * 28;
-    base = oklchToRgb01(0.14, 0.048, 290);
-    primary = oklchToRgb01(0.34, 0.14, h);
-    secondary = oklchToRgb01(0.5, 0.18, h + 32);
-    accent = oklchToRgb01(0.68, 0.21, h - 28);
-    highlight = oklchToRgb01(0.93, 0.07, 315);
+    const h = 294 + (rng() - 0.5) * 34;
+    const lJ = (rng() - 0.5) * 0.04;
+    base = oklchToRgb01(0.135 + lJ, 0.05, h - 6);
+    primary = oklchToRgb01(0.34 + lJ, 0.145, h);
+    secondary = oklchToRgb01(0.5 + lJ, 0.185, h + 28 + (rng() - 0.5) * 18);
+    accent = oklchToRgb01(0.68 + lJ * 0.5, 0.21, h - 26 + (rng() - 0.5) * 18);
+    highlight = oklchToRgb01(0.93, 0.07, h + 18);
   } else if (style === 'Royal Indigo & Gold') {
-    base = oklchToRgb01(0.13, 0.055, 272);
-    primary = oklchToRgb01(0.29, 0.135, 274);
-    secondary = oklchToRgb01(0.44, 0.14, 260);
-    accent = oklchToRgb01(0.76, 0.155, 86);
-    highlight = oklchToRgb01(0.95, 0.07, 90);
+    const h = 272 + (rng() - 0.5) * 24;
+    const gH = 84 + (rng() - 0.5) * 18;
+    const lJ = (rng() - 0.5) * 0.035;
+    base = oklchToRgb01(0.13 + lJ, 0.055, h);
+    primary = oklchToRgb01(0.29 + lJ, 0.135, h + 4);
+    secondary = oklchToRgb01(0.44 + lJ, 0.145, h - 14);
+    accent = oklchToRgb01(0.76 + lJ * 0.5, 0.16, gH);
+    highlight = oklchToRgb01(0.95, 0.07, gH + 5);
   } else if (style === 'Black & Gold') {
-    base = oklchToRgb01(0.125, 0.015, 78);
-    primary = oklchToRgb01(0.29, 0.072, 82);
-    secondary = oklchToRgb01(0.38, 0.032, 245);
-    accent = oklchToRgb01(0.74, 0.145, 84);
-    highlight = oklchToRgb01(0.93, 0.08, 92);
+    const gH = 82 + (rng() - 0.5) * 18;
+    const lJ = (rng() - 0.5) * 0.03;
+    base = oklchToRgb01(0.12 + lJ, 0.015, gH - 6);
+    primary = oklchToRgb01(0.29 + lJ, 0.075, gH);
+    secondary = oklchToRgb01(0.38 + lJ, 0.04, rng() < 0.5 ? 245 : gH - 18);
+    accent = oklchToRgb01(0.74 + lJ * 0.5, 0.15, gH + 2);
+    highlight = oklchToRgb01(0.93, 0.08, gH + 10);
   } else if (style === 'Obsidian & Champagne') {
-    base = oklchToRgb01(0.115, 0.012, 72);
-    primary = oklchToRgb01(0.28, 0.042, 76);
-    secondary = oklchToRgb01(0.48, 0.055, 78);
-    accent = oklchToRgb01(0.81, 0.072, 82);
-    highlight = oklchToRgb01(0.95, 0.036, 86);
+    const h = 76 + (rng() - 0.5) * 18;
+    const lJ = (rng() - 0.5) * 0.03;
+    base = oklchToRgb01(0.115 + lJ, 0.014, h - 4);
+    primary = oklchToRgb01(0.28 + lJ, 0.044, h);
+    secondary = oklchToRgb01(0.48 + lJ, 0.058, h + 4);
+    accent = oklchToRgb01(0.81, 0.074, h + 8);
+    highlight = oklchToRgb01(0.95, 0.038, h + 12);
   } else if (style === 'Emerald & Forest Jade') {
-    base = oklchToRgb01(0.125, 0.038, 162);
-    primary = oklchToRgb01(0.30, 0.095, 164);
-    secondary = oklchToRgb01(0.48, 0.13, 158);
-    accent = oklchToRgb01(0.72, 0.155, 154);
-    highlight = oklchToRgb01(0.93, 0.055, 152);
+    const h = 160 + (rng() - 0.5) * 28;
+    const lJ = (rng() - 0.5) * 0.035;
+    base = oklchToRgb01(0.125 + lJ, 0.04, h + 2);
+    primary = oklchToRgb01(0.30 + lJ, 0.1, h + 4);
+    secondary = oklchToRgb01(0.48 + lJ, 0.135, h - 4);
+    accent = oklchToRgb01(0.72, 0.16, h - 10);
+    highlight = oklchToRgb01(0.93, 0.058, h - 12);
   } else if (style === 'Ocean Teal & Deep Abyss') {
-    base = oklchToRgb01(0.12, 0.042, 212);
-    primary = oklchToRgb01(0.31, 0.105, 202);
-    secondary = oklchToRgb01(0.50, 0.13, 192);
-    accent = oklchToRgb01(0.74, 0.145, 182);
-    highlight = oklchToRgb01(0.94, 0.048, 185);
+    const h = 202 + (rng() - 0.5) * 28;
+    const lJ = (rng() - 0.5) * 0.035;
+    base = oklchToRgb01(0.12 + lJ, 0.044, h + 12);
+    primary = oklchToRgb01(0.31 + lJ, 0.11, h);
+    secondary = oklchToRgb01(0.50 + lJ, 0.135, h - 10);
+    accent = oklchToRgb01(0.74, 0.15, h - 20);
+    highlight = oklchToRgb01(0.94, 0.05, h - 16);
   } else if (style === 'Rose Gold & Blush') {
     isLight = true;
-    base = oklchToRgb01(0.96, 0.02, 16);
-    primary = oklchToRgb01(0.82, 0.068, 18);
-    secondary = oklchToRgb01(0.70, 0.095, 26);
-    accent = oklchToRgb01(0.56, 0.105, 38);
-    highlight = oklchToRgb01(0.985, 0.012, 24);
+    const h = 22 + (rng() - 0.5) * 22;
+    const lJ = (rng() - 0.5) * 0.025;
+    base = oklchToRgb01(0.958 + lJ, 0.022, h - 6);
+    primary = oklchToRgb01(0.81 + lJ, 0.072, h - 2);
+    secondary = oklchToRgb01(0.69 + lJ, 0.1, h + 8);
+    accent = oklchToRgb01(0.55 + lJ, 0.11, h + 18);
+    highlight = oklchToRgb01(0.985, 0.014, h + 4);
   } else if (style === 'Sunset Coral & Amber') {
-    base = oklchToRgb01(0.14, 0.048, 12);
-    primary = oklchToRgb01(0.38, 0.145, 18);
-    secondary = oklchToRgb01(0.58, 0.185, 32);
-    accent = oklchToRgb01(0.76, 0.175, 58);
-    highlight = oklchToRgb01(0.94, 0.075, 76);
+    const h = 24 + (rng() - 0.5) * 24;
+    const lJ = (rng() - 0.5) * 0.035;
+    base = oklchToRgb01(0.14 + lJ, 0.048, h - 12);
+    primary = oklchToRgb01(0.38 + lJ, 0.148, h - 4);
+    secondary = oklchToRgb01(0.58 + lJ, 0.185, h + 10);
+    accent = oklchToRgb01(0.76, 0.175, h + 32);
+    highlight = oklchToRgb01(0.94, 0.078, h + 48);
   } else if (style === 'Crimson & Obsidian') {
-    base = oklchToRgb01(0.11, 0.028, 16);
-    primary = oklchToRgb01(0.28, 0.125, 20);
-    secondary = oklchToRgb01(0.46, 0.175, 22);
-    accent = oklchToRgb01(0.64, 0.21, 18);
-    highlight = oklchToRgb01(0.93, 0.05, 22);
+    const h = 18 + (rng() - 0.5) * 22;
+    const lJ = (rng() - 0.5) * 0.03;
+    base = oklchToRgb01(0.11 + lJ, 0.03, h - 2);
+    primary = oklchToRgb01(0.28 + lJ, 0.13, h + 2);
+    secondary = oklchToRgb01(0.46 + lJ, 0.18, h + 5);
+    accent = oklchToRgb01(0.64, 0.21, h);
+    highlight = oklchToRgb01(0.93, 0.055, h + 6);
   } else if (style === 'Cyberpunk Magenta & Cyan') {
-    base = oklchToRgb01(0.115, 0.048, 286);
-    primary = oklchToRgb01(0.34, 0.16, 324);
-    secondary = oklchToRgb01(0.56, 0.22, 336);
-    accent = oklchToRgb01(0.78, 0.18, 194);
-    highlight = oklchToRgb01(0.94, 0.08, 196);
+    const mH = 328 + (rng() - 0.5) * 24;
+    const cH = 194 + (rng() - 0.5) * 24;
+    const lJ = (rng() - 0.5) * 0.035;
+    base = oklchToRgb01(0.115 + lJ, 0.048, 286 + (rng() - 0.5) * 22);
+    primary = oklchToRgb01(0.34 + lJ, 0.16, mH - 6);
+    secondary = oklchToRgb01(0.56 + lJ, 0.22, mH + 8);
+    accent = oklchToRgb01(0.78, 0.185, cH);
+    highlight = oklchToRgb01(0.94, 0.08, cH + 4);
   } else if (style === 'Neon') {
     const pairs = [
       [198, 326],
       [158, 296],
       [212, 344],
       [182, 278],
+      [126, 318],
+      [52, 292],
     ];
     const p = pairs[Math.floor(rng() * pairs.length)];
-    base = oklchToRgb01(0.125, 0.045, 260);
-    primary = oklchToRgb01(0.36, 0.16, p[0]);
-    secondary = oklchToRgb01(0.54, 0.22, p[1]);
-    accent = oklchToRgb01(0.75, 0.23, p[0]);
-    highlight = oklchToRgb01(0.92, 0.11, p[1]);
+    const hShift = (rng() - 0.5) * 20;
+    base = oklchToRgb01(0.125 + (rng() - 0.5) * 0.03, 0.048, 250 + (rng() - 0.5) * 40);
+    primary = oklchToRgb01(0.36, 0.165, p[0] + hShift);
+    secondary = oklchToRgb01(0.54, 0.22, p[1] + hShift);
+    accent = oklchToRgb01(0.75, 0.23, p[0] + hShift);
+    highlight = oklchToRgb01(0.92, 0.11, p[1] + hShift);
   } else if (style === 'Warm Travertine & Sand') {
     isLight = true;
-    base = oklchToRgb01(0.945, 0.022, 76);
-    primary = oklchToRgb01(0.78, 0.042, 72);
-    secondary = oklchToRgb01(0.63, 0.048, 68);
-    accent = oklchToRgb01(0.46, 0.05, 62);
-    highlight = oklchToRgb01(0.985, 0.012, 80);
+    const h = 72 + (rng() - 0.5) * 20;
+    const lJ = (rng() - 0.5) * 0.03;
+    base = oklchToRgb01(0.945 + lJ, 0.024, h + 4);
+    primary = oklchToRgb01(0.77 + lJ, 0.046, h);
+    secondary = oklchToRgb01(0.62 + lJ, 0.052, h - 5);
+    accent = oklchToRgb01(0.45 + lJ, 0.055, h - 10);
+    highlight = oklchToRgb01(0.985, 0.014, h + 8);
   } else if (style === 'Sage & Botanical Olive') {
     isLight = true;
-    base = oklchToRgb01(0.95, 0.02, 132);
-    primary = oklchToRgb01(0.76, 0.055, 134);
-    secondary = oklchToRgb01(0.58, 0.072, 136);
-    accent = oklchToRgb01(0.42, 0.075, 130);
-    highlight = oklchToRgb01(0.98, 0.012, 126);
+    const h = 132 + (rng() - 0.5) * 24;
+    const lJ = (rng() - 0.5) * 0.03;
+    base = oklchToRgb01(0.95 + lJ, 0.022, h);
+    primary = oklchToRgb01(0.75 + lJ, 0.06, h + 2);
+    secondary = oklchToRgb01(0.57 + lJ, 0.078, h + 6);
+    accent = oklchToRgb01(0.41 + lJ, 0.08, h - 4);
+    highlight = oklchToRgb01(0.98, 0.014, h - 8);
   } else if (style === 'Terracotta & Cream') {
     isLight = true;
-    base = oklchToRgb01(0.96, 0.022, 68);
-    primary = oklchToRgb01(0.74, 0.095, 42);
-    secondary = oklchToRgb01(0.58, 0.13, 34);
-    accent = oklchToRgb01(0.48, 0.135, 28);
+    const h = 38 + (rng() - 0.5) * 20;
+    const lJ = (rng() - 0.5) * 0.03;
+    base = oklchToRgb01(0.96 + lJ, 0.024, 68 + (rng() - 0.5) * 14);
+    primary = oklchToRgb01(0.74 + lJ, 0.1, h + 4);
+    secondary = oklchToRgb01(0.58 + lJ, 0.135, h - 4);
+    accent = oklchToRgb01(0.47 + lJ, 0.14, h - 10);
     highlight = oklchToRgb01(0.985, 0.014, 72);
   } else if (style === 'Pastel Lavender & Mint') {
     isLight = true;
-    base = oklchToRgb01(0.965, 0.018, 286);
-    primary = oklchToRgb01(0.82, 0.085, 288);
-    secondary = oklchToRgb01(0.84, 0.082, 174);
-    accent = oklchToRgb01(0.64, 0.125, 290);
-    highlight = oklchToRgb01(0.985, 0.012, 220);
+    const h1 = 286 + (rng() - 0.5) * 28;
+    const h2 = 174 + (rng() - 0.5) * 28;
+    const lJ = (rng() - 0.5) * 0.025;
+    base = oklchToRgb01(0.965 + lJ, 0.02, rng() < 0.5 ? h1 : h2);
+    primary = oklchToRgb01(0.81 + lJ, 0.09, h1);
+    secondary = oklchToRgb01(0.83 + lJ, 0.088, h2);
+    accent = oklchToRgb01(0.63 + lJ, 0.13, rng() < 0.5 ? h1 + 6 : h2 - 8);
+    highlight = oklchToRgb01(0.985, 0.014, 220 + (rng() - 0.5) * 30);
   } else if (style === 'Nordic Ice & Silver') {
     isLight = true;
-    base = oklchToRgb01(0.955, 0.014, 232);
-    primary = oklchToRgb01(0.80, 0.028, 234);
-    secondary = oklchToRgb01(0.64, 0.036, 236);
-    accent = oklchToRgb01(0.45, 0.052, 238);
-    highlight = oklchToRgb01(0.99, 0.006, 230);
+    const h = 232 + (rng() - 0.5) * 24;
+    const lJ = (rng() - 0.5) * 0.028;
+    base = oklchToRgb01(0.955 + lJ, 0.016, h);
+    primary = oklchToRgb01(0.79 + lJ, 0.032, h + 2);
+    secondary = oklchToRgb01(0.63 + lJ, 0.04, h + 4);
+    accent = oklchToRgb01(0.44 + lJ, 0.056, h + 6);
+    highlight = oklchToRgb01(0.99, 0.008, h - 4);
   } else if (style === 'Copper, Bronze & Espresso') {
-    base = oklchToRgb01(0.13, 0.032, 42);
-    primary = oklchToRgb01(0.30, 0.078, 44);
-    secondary = oklchToRgb01(0.48, 0.11, 48);
-    accent = oklchToRgb01(0.68, 0.135, 52);
-    highlight = oklchToRgb01(0.92, 0.058, 58);
+    const h = 46 + (rng() - 0.5) * 20;
+    const lJ = (rng() - 0.5) * 0.035;
+    base = oklchToRgb01(0.13 + lJ, 0.034, h - 6);
+    primary = oklchToRgb01(0.30 + lJ, 0.082, h - 2);
+    secondary = oklchToRgb01(0.48 + lJ, 0.115, h + 4);
+    accent = oklchToRgb01(0.68, 0.14, h + 8);
+    highlight = oklchToRgb01(0.92, 0.06, h + 14);
   } else if (style === 'Iridescent Holographic') {
-    base = oklchToRgb01(0.14, 0.042, 255);
-    primary = oklchToRgb01(0.44, 0.16, 238);
-    secondary = oklchToRgb01(0.64, 0.18, 326);
-    accent = oklchToRgb01(0.76, 0.16, 176);
-    highlight = oklchToRgb01(0.95, 0.06, 210);
+    const hOff = rng() * 360;
+    base = oklchToRgb01(0.14 + (rng() - 0.5) * 0.035, 0.046, hOff);
+    primary = oklchToRgb01(0.44, 0.165, hOff + 24);
+    secondary = oklchToRgb01(0.64, 0.185, hOff + 112);
+    accent = oklchToRgb01(0.76, 0.165, hOff + 236);
+    highlight = oklchToRgb01(0.95, 0.062, hOff + 310);
   } else if (style === 'Monochrome') {
     const lightChance = intent.polarity === 'light' ? true : intent.polarity === 'dark' ? false : rng() > 0.5;
+    const tintH = 220 + (rng() - 0.5) * 80;
     isLight = lightChance;
     if (lightChance) {
-      base = oklchToRgb01(0.96, 0.008, 250);
-      primary = oklchToRgb01(0.76, 0.012, 250);
-      secondary = oklchToRgb01(0.56, 0.014, 250);
-      accent = oklchToRgb01(0.3, 0.014, 250);
-      highlight = oklchToRgb01(0.985, 0.004, 250);
+      base = oklchToRgb01(0.955 + (rng() - 0.5) * 0.025, 0.01, tintH);
+      primary = oklchToRgb01(0.75 + (rng() - 0.5) * 0.06, 0.014, tintH);
+      secondary = oklchToRgb01(0.55 + (rng() - 0.5) * 0.06, 0.016, tintH);
+      accent = oklchToRgb01(0.28 + (rng() - 0.5) * 0.06, 0.016, tintH);
+      highlight = oklchToRgb01(0.985, 0.005, tintH);
     } else {
-      base = oklchToRgb01(0.115, 0.01, 250);
-      primary = oklchToRgb01(0.28, 0.014, 250);
-      secondary = oklchToRgb01(0.48, 0.016, 250);
-      accent = oklchToRgb01(0.78, 0.012, 250);
-      highlight = oklchToRgb01(0.97, 0.006, 250);
+      base = oklchToRgb01(0.115 + (rng() - 0.5) * 0.03, 0.012, tintH);
+      primary = oklchToRgb01(0.28 + (rng() - 0.5) * 0.06, 0.015, tintH);
+      secondary = oklchToRgb01(0.48 + (rng() - 0.5) * 0.06, 0.018, tintH);
+      accent = oklchToRgb01(0.78 + (rng() - 0.5) * 0.06, 0.014, tintH);
+      highlight = oklchToRgb01(0.97, 0.006, tintH);
     }
   } else if (style === 'Dark') {
-    const h = intent.hueDeg ?? [216, 248, 192, 286, 332, 160][Math.floor(rng() * 6)];
-    base = oklchToRgb01(0.12, 0.038, h);
-    primary = oklchToRgb01(0.3, 0.11, h + 10);
-    secondary = oklchToRgb01(0.46, 0.13, h + 32);
-    accent = oklchToRgb01(0.7, 0.18, h - 12);
-    highlight = oklchToRgb01(0.94, 0.06, h);
+    const h = intent.hueDeg ?? [216, 248, 192, 286, 332, 160, 28, 355][Math.floor(rng() * 8)] + (rng() - 0.5) * 24;
+    const spread = 24 + rng() * 90;
+    base = oklchToRgb01(0.115 + (rng() - 0.5) * 0.03, 0.04, h);
+    primary = oklchToRgb01(0.3 + (rng() - 0.5) * 0.05, 0.115, h + 10);
+    secondary = oklchToRgb01(0.46 + (rng() - 0.5) * 0.05, 0.135, h + spread);
+    accent = oklchToRgb01(0.7, 0.185, h - 14);
+    highlight = oklchToRgb01(0.94, 0.06, h + 6);
   } else if (style === 'Light') {
     isLight = true;
-    const h = intent.hueDeg ?? 215 + (rng() - 0.5) * 90;
-    base = oklchToRgb01(0.965, 0.016, h);
-    primary = oklchToRgb01(0.78, 0.092, h);
-    secondary = oklchToRgb01(0.67, 0.115, h + 32);
-    accent = oklchToRgb01(0.52, 0.145, h - 14);
-    highlight = oklchToRgb01(0.982, 0.014, h + 6);
+    const h = intent.hueDeg ?? rng() * 360;
+    const spread = 22 + rng() * 64;
+    base = oklchToRgb01(0.962 + (rng() - 0.5) * 0.02, 0.018, h);
+    primary = oklchToRgb01(0.78 + (rng() - 0.5) * 0.05, 0.095, h);
+    secondary = oklchToRgb01(0.67 + (rng() - 0.5) * 0.05, 0.12, h + spread);
+    accent = oklchToRgb01(0.52 + (rng() - 0.5) * 0.05, 0.145, h - 16);
+    highlight = oklchToRgb01(0.985, 0.014, h + 6);
   } else {
-    const oklchPal = buildOklchHarmonyPalette(rng, intent, styleId);
+    const rawPal = buildOklchHarmonyPalette(rng, intent, styleId);
+    // Give signature/hardcoded style palettes tasteful seed-driven hue & luminance individuality
+    const isSigHardcoded =
+      Boolean(styleId) &&
+      (isSignatureGlobeStyle(styleId!) ||
+        isSignatureTechStyle(styleId!) ||
+        isSignatureLightStyle(styleId!) ||
+        isSignaturePatternStyle(styleId!) ||
+        isSignatureMosaicStyle(styleId!) ||
+        isSignatureBauhausStyle(styleId!) ||
+        isSignatureCyberStyle(styleId!));
+    const oklchPal =
+      isSigHardcoded && intent.hueDeg === null && !intent.monochrome
+        ? driftPalette(
+            rawPal,
+            rng,
+            isSignaturePatternStyle(styleId!) || isSignatureMosaicStyle(styleId!) ? 14 : 26,
+            isSignatureLightStyle(styleId!) ? 0.03 : 0.045,
+            0.14
+          )
+        : rawPal;
     base = oklchPal.base;
     primary = oklchPal.primary;
     secondary = oklchPal.secondary;
@@ -1360,6 +1473,16 @@ function resolvePalette(
     isLight = lum > 0.58;
   }
 
+  // Commercial luminance separation guard so copy space & focal accents never collapse into mud
+  const lumaOf = (c: [number, number, number]) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+  const baseLum = lumaOf(base);
+  const hiLum = lumaOf(highlight);
+  if (!isLight && hiLum - baseLum < 0.36) {
+    highlight = lerpRgb(highlight, [0.97, 0.98, 1.0], clamp((0.46 - (hiLum - baseLum)) * 1.4, 0, 0.65));
+  } else if (isLight && baseLum - lumaOf(accent) < 0.22) {
+    accent = lerpRgb(accent, [0.09, 0.12, 0.18], 0.32);
+  }
+
   return { base, primary, secondary, accent, highlight, isLight };
 }
 
@@ -1368,7 +1491,11 @@ function getEffectiveSeedInt(params: TechBgParams): {
   intent: PromptIntent;
 } {
   const intent = parseCustomConceptPrompt(params.customPrompt);
-  const baseHash = hashSeed(params.seed || 'BG-DEFAULT');
+  // Mix category, style, and camera framing deterministically into the effective seed so
+  // switching ANY of them always produces a fresh, uncorrelated composition while keeping
+  // preview and full-resolution 8K export 100% identical for the same selection.
+  const ctxKey = `${params.seed || 'BG-DEFAULT'}|${params.category || 'Auto'}|${params.styleSelection || 'procedural-auto'}|${params.compositionMode || 'auto'}|${params.algorithmOverride || 'auto'}`;
+  const baseHash = hashSeed(ctxKey);
   const seedInt = intent.hasPrompt ? (baseHash ^ intent.promptHash) >>> 0 : baseHash;
   return { seedInt, intent };
 }
@@ -1469,8 +1596,8 @@ const DEFAULT_SHADER_BY_ALGO: Record<BgAlgorithmId, BgShaderStyle> = {
   '3d-torus': 'raymarch-torus',
   'liquid-chrome': 'brushed-anodized',
   '3d-structures': 'studio-podium',
-  'fractal-art': 'fractal-julia',
-  'parametric-curves': 'studio-minimal',
+  'fractal-art': 'noise-ridge',
+  'parametric-curves': 'curl-aurora',
   'noise-patterns': 'surface-textures',
   'moire-patterns': 'studio-minimal',
   'particle-field': 'volumetric-depth-fog',
@@ -1483,33 +1610,31 @@ const DEFAULT_SHADER_BY_ALGO: Record<BgAlgorithmId, BgShaderStyle> = {
   'paper-cut-waves': 'studio-minimal',
   'flat-landscape': 'studio-minimal',
   'sacred-islamic': 'studio-minimal',
-  'space-cosmos': 'studio-minimal',
-  'memphis-pop': 'studio-minimal',
+  'space-cosmos': 'volumetric-depth-fog',
+  'memphis-pop': 'architectural-editorial',
   'terrazzo-stone': 'studio-minimal',
-  'bento-glass': 'mesh-atmospheric',
+  'bento-glass': 'iridescent-glass',
   'origami-relief': 'studio-minimal',
-  'quantum-ferrofluid': 'studio-minimal',
-  'synthwave-outrun': 'studio-minimal',
+  'quantum-ferrofluid': 'mesh-atmospheric',
+  'synthwave-outrun': 'volumetric-depth-fog',
   'badge-shape-patterns': 'studio-minimal',
 };
 
 const CATEGORY_FALLBACK_ALGOS: Record<string, BgAlgorithmId[]> = {
-  'Technology, Digital & Cyber': ['circuit-board', 'network-nodes', 'digital-grid', 'data-matrix', 'quantum-ferrofluid'],
+  'Technology, Digital & Cyber': ['circuit-board', 'network-nodes', 'digital-grid', 'data-matrix'],
   '3D Procedural & Shader Art': ['3d-spheres', '3d-torus', 'liquid-chrome', '3d-structures', 'isometric-architecture'],
-  'Glassmorphism, UI & SaaS Mesh': ['bento-glass', 'flow-waves', 'light-rays'],
-  'Abstract & Geometric Art': ['low-poly', 'geometric-patterns', 'voronoi-patterns', 'memphis-pop', 'moire-patterns'],
-  'Mathematical & Algorithmic Generative Art': ['fractal-art', 'parametric-curves', 'noise-patterns', 'moire-patterns', 'particle-field'],
+  'Glassmorphism, UI & SaaS Mesh': ['flow-waves', 'light-rays', 'light-trails'],
+  'Abstract & Geometric Art': ['low-poly', 'geometric-patterns', 'voronoi-patterns', 'moire-patterns'],
+  'Mathematical & Algorithmic Generative Art': ['noise-patterns', 'moire-patterns', 'particle-field'],
   'Patterns, Textures & Surface Overlays': ['seamless-patterns', 'terrazzo-stone', 'topographic-elevation', 'halftone-matrix', 'noise-patterns', 'badge-shape-patterns'],
   'Commercial, Minimal & Editorial Backgrounds': ['flow-waves', 'flat-landscape', 'light-rays', '3d-spheres', 'topographic-elevation'],
   'Typography, Graphic & Editorial Systems': ['geometric-patterns', 'concentric-patterns', 'halftone-matrix'],
   'Atmospheric, Light & Optical Phenomena': ['light-rays', 'light-trails', 'voronoi-patterns', 'particle-field'],
-  'Abstract Flow, Fluids & Physical Dynamics': ['paper-cut-waves', 'flow-waves', 'particle-field', 'quantum-ferrofluid', 'parametric-curves'],
+  'Abstract Flow, Fluids & Physical Dynamics': ['paper-cut-waves', 'flow-waves', 'particle-field'],
   'Architectural, Structural & Spatial Layouts': ['isometric-architecture', '3d-structures', 'digital-grid', 'geometric-patterns'],
-  'Space, Cosmos & Astronomy': ['space-cosmos', 'particle-field', 'network-nodes'],
   'Islamic, Heritage & Sacred Patterns': ['sacred-islamic', 'seamless-patterns', 'concentric-patterns'],
   'E-Commerce, Product Stage & Packaging': ['3d-structures', '3d-spheres', 'flow-waves'],
   'Paper Craft, Origami & Tactile Relief': ['origami-relief', 'paper-cut-waves', 'topographic-elevation'],
-  'Neon, Synthwave & Cyberpunk': ['synthwave-outrun', 'digital-grid', 'light-trails'],
 };
 
 interface StyleRenderSpec {
@@ -1534,9 +1659,9 @@ const STYLE_TO_SPEC: Record<string, StyleRenderSpec> = {
   'bottom-horizon-digital-globe': { algo: 'network-nodes', shader: 'studio-minimal' },
   'dof-macro-wireframe-horizon': { algo: 'network-nodes', shader: 'studio-minimal' },
   'right-cut-mesh-globe-plexus': { algo: 'network-nodes', shader: 'studio-minimal' },
-  'source-code-depth-layer': { algo: 'data-matrix', shader: 'studio-minimal' },
+  'source-code-depth-layer': { algo: 'digital-grid', shader: 'volumetric-depth-fog', shaderOnly: true },
   'holographic-hud-rings': { algo: 'digital-grid', shader: 'studio-minimal' },
-  'quantum-computing-lattice': { algo: 'quantum-ferrofluid', shader: 'studio-minimal' },
+  'quantum-computing-lattice': { algo: 'network-nodes', shader: 'mesh-atmospheric' },
   'dotted-magenta-wave-surface': { algo: 'network-nodes', shader: 'studio-minimal' },
   'twisted-helix-dot-ribbon': { algo: 'network-nodes', shader: 'studio-minimal' },
   'wavy-cyan-pixel-matrix': { algo: 'network-nodes', shader: 'studio-minimal' },
@@ -1564,9 +1689,9 @@ const STYLE_TO_SPEC: Record<string, StyleRenderSpec> = {
 
   // Glassmorphism, UI & SaaS Mesh
   'mesh-gradients-aurora': { algo: 'flow-waves', shader: 'mesh-atmospheric', shaderOnly: true },
-  'bento-glass-panels': { algo: 'bento-glass', shader: 'mesh-atmospheric' },
+  'bento-glass-panels': { algo: 'flow-waves', shader: 'mesh-atmospheric', shaderOnly: true },
   'soft-grain-gradient-ui': { algo: 'flow-waves', shader: 'mesh-atmospheric', shaderOnly: true },
-  'dichroic-glass-cards': { algo: 'bento-glass', shader: 'iridescent-glass', shaderOnly: true },
+  'dichroic-glass-cards': { algo: 'flow-waves', shader: 'iridescent-glass', shaderOnly: true },
   'clean-saas-hero-wave': { algo: 'flow-waves', shader: 'studio-minimal', shaderOnly: true },
 
   // Abstract & Geometric Art
@@ -1576,20 +1701,20 @@ const STYLE_TO_SPEC: Record<string, StyleRenderSpec> = {
   'moire-interference': { algo: 'moire-patterns', shader: 'studio-minimal' },
   'minimalist-bauhaus': { algo: 'geometric-patterns', shader: 'studio-minimal' },
   'abstract-ribbons-swirls': { algo: 'flow-waves', shader: 'curl-aurora', shaderOnly: true },
-  'retro-groovy-swirls': { algo: 'noise-patterns', shader: 'noise-ridge', shaderOnly: true },
+  'retro-groovy-swirls': { algo: 'flow-waves', shader: 'curl-aurora', shaderOnly: true },
   'groovy-twisted-sunburst-rays': { algo: 'network-nodes', shader: 'studio-minimal' },
   'groovy-psychedelic-marble-waves': { algo: 'network-nodes', shader: 'studio-minimal' },
-  'memphis-pop-geometry': { algo: 'memphis-pop', shader: 'studio-minimal' },
+  'memphis-pop-geometry': { algo: 'geometric-patterns', shader: 'studio-minimal' },
   'op-art-checkerboard-warp': { algo: 'moire-patterns', shader: 'studio-minimal' },
 
   // Mathematical & Algorithmic Generative Art
-  'fractals-self-similar': { algo: 'fractal-art', shader: 'fractal-julia', shaderOnly: true },
+  'fractals-self-similar': { algo: 'noise-patterns', shader: 'noise-ridge', shaderOnly: true },
   'perlin-simplex-noise': { algo: 'noise-patterns', shader: 'terrain-ridge', shaderOnly: true },
   'domain-warping-marble': { algo: 'noise-patterns', shader: 'noise-ridge', shaderOnly: true },
-  'parametric-harmonic-curves': { algo: 'parametric-curves', shader: 'studio-minimal' },
+  'parametric-harmonic-curves': { algo: 'flow-waves', shader: 'curl-aurora', shaderOnly: true },
   'strange-attractors': { algo: 'particle-field', shader: 'mesh-atmospheric' },
   'phyllotaxis-sacred-geometry': { algo: 'concentric-patterns', shader: 'studio-minimal' },
-  'sine-soundwaves-equalizers': { algo: 'parametric-curves', shader: 'studio-minimal' },
+  'sine-soundwaves-equalizers': { algo: 'flow-waves', shader: 'curl-aurora', shaderOnly: true },
   'delaunay-constellation-mesh': { algo: 'low-poly', shader: 'studio-minimal' },
 
   // Patterns, Textures & Surface Overlays
@@ -1598,7 +1723,7 @@ const STYLE_TO_SPEC: Record<string, StyleRenderSpec> = {
   'crimson-side-halftone-waves': { algo: 'network-nodes', shader: 'studio-minimal' },
   'film-grain-paper-texture': { algo: 'noise-patterns', shader: 'surface-textures', shaderOnly: true },
   'stripes-chevrons-rhythms': { algo: 'moire-patterns', shader: 'studio-minimal' },
-  'organic-botanical-patterns': { algo: 'concentric-patterns', shader: 'studio-minimal' },
+  'organic-botanical-patterns': { algo: 'seamless-patterns', shader: 'studio-minimal' },
   'seamless-line-patterns': { algo: 'seamless-patterns', shader: 'studio-minimal' },
   'surface-textures-materials': { algo: 'noise-patterns', shader: 'surface-textures', shaderOnly: true },
   'ribbed-gradient-bars': { algo: 'moire-patterns', shader: 'frosted-refraction', shaderOnly: true },
@@ -1610,7 +1735,7 @@ const STYLE_TO_SPEC: Record<string, StyleRenderSpec> = {
   'minimal-corporate-backdrops': { algo: 'topographic-elevation', shader: 'architectural-editorial', shaderOnly: true },
   'pastel-soft-calm': { algo: 'flow-waves', shader: 'curl-aurora', shaderOnly: true },
   'luxury-dark-gold-editorial': { algo: 'liquid-chrome', shader: 'brushed-anodized', shaderOnly: true },
-  'retro-synthwave-vintage': { algo: 'synthwave-outrun', shader: 'studio-minimal' },
+  'retro-synthwave-vintage': { algo: 'digital-grid', shader: 'volumetric-depth-fog', shaderOnly: true },
   'nature-sky-water-abstracts': { algo: 'flat-landscape', shader: 'terrain-ridge', shaderOnly: true },
   'flat-mountain-lake': { algo: 'flat-landscape', shader: 'studio-minimal' },
   'warm-travertine-plaster': { algo: 'noise-patterns', shader: 'architectural-editorial', shaderOnly: true },
@@ -1644,26 +1769,26 @@ const STYLE_TO_SPEC: Record<string, StyleRenderSpec> = {
   // Abstract Flow, Fluids & Physical Dynamics
   'curl-noise-smoke-ink': { algo: 'light-trails', shader: 'mesh-atmospheric' },
   'reaction-diffusion-turing': { algo: 'noise-patterns', shader: 'turing-monolith', shaderOnly: true },
-  'pendulum-spirograph-harmonograph': { algo: 'parametric-curves', shader: 'studio-minimal' },
+  'pendulum-spirograph-harmonograph': { algo: 'flow-waves', shader: 'curl-aurora', shaderOnly: true },
   'cloth-wave-mesh-deformation': { algo: 'flow-waves', shader: 'curl-aurora', shaderOnly: true },
   'paper-cut-waves': { algo: 'paper-cut-waves', shader: 'studio-minimal' },
-  'magnetic-ferrofluid-spikes': { algo: 'quantum-ferrofluid', shader: 'studio-minimal' },
+  'magnetic-ferrofluid-spikes': { algo: 'flow-waves', shader: 'mesh-atmospheric', shaderOnly: true },
 
   // Architectural, Structural & Spatial Layouts
   'brutalist-concrete-monolithic': { algo: '3d-structures', shader: 'architectural-editorial', shaderOnly: true },
   'grid-systems-blueprints-cad': { algo: 'circuit-board', shader: 'studio-minimal' },
-  'perspective-tunnels-portals': { algo: 'digital-grid', shader: 'volumetric-depth-fog' },
+  'perspective-tunnels-portals': { algo: 'digital-grid', shader: 'volumetric-depth-fog', shaderOnly: true },
   'arched-alcoves-louver-shadows': { algo: '3d-structures', shader: 'architectural-editorial', shaderOnly: true },
 
-  // Space, Cosmos & Astronomy
-  'deep-nebula-starfield': { algo: 'space-cosmos', shader: 'studio-minimal' },
-  'planetary-eclipse-rings': { algo: 'space-cosmos', shader: 'studio-minimal' },
-  'constellation-astrolabe': { algo: 'space-cosmos', shader: 'studio-minimal' },
+  // Legacy redirects for removed Space, Cosmos & Astronomy styles
+  'deep-nebula-starfield': { algo: 'particle-field', shader: 'volumetric-depth-fog', shaderOnly: true },
+  'planetary-eclipse-rings': { algo: 'particle-field', shader: 'volumetric-depth-fog', shaderOnly: true },
+  'constellation-astrolabe': { algo: 'particle-field', shader: 'volumetric-depth-fog', shaderOnly: true },
 
   // Islamic, Heritage & Sacred Patterns
   'islamic-girih-star-lattice': { algo: 'sacred-islamic', shader: 'studio-minimal' },
   'japanese-seigaiha-asanoha': { algo: 'sacred-islamic', shader: 'studio-minimal' },
-  'sacred-mandala-symmetry': { algo: 'sacred-islamic', shader: 'studio-minimal' },
+  'sacred-mandala-symmetry': { algo: 'seamless-patterns', shader: 'studio-minimal' },
 
   // E-Commerce, Product Stage & Packaging
   'cosmetic-pastel-pedestal': { algo: '3d-structures', shader: 'studio-podium', shaderOnly: true },
@@ -1675,10 +1800,10 @@ const STYLE_TO_SPEC: Record<string, StyleRenderSpec> = {
   'embossed-paper-contours': { algo: 'paper-cut-waves', shader: 'studio-minimal' },
   'minimal-layered-arches': { algo: 'origami-relief', shader: 'studio-minimal' },
 
-  // Neon, Synthwave & Cyberpunk
-  'outrun-sun-perspective-grid': { algo: 'synthwave-outrun', shader: 'studio-minimal' },
-  'cyberpunk-neon-rain': { algo: 'synthwave-outrun', shader: 'studio-minimal' },
-  'vaporwave-pastel-grid': { algo: 'synthwave-outrun', shader: 'studio-minimal' },
+  // Legacy redirects for removed Neon, Synthwave & Cyberpunk styles
+  'outrun-sun-perspective-grid': { algo: 'digital-grid', shader: 'volumetric-depth-fog', shaderOnly: true },
+  'cyberpunk-neon-rain': { algo: 'digital-grid', shader: 'volumetric-depth-fog', shaderOnly: true },
+  'vaporwave-pastel-grid': { algo: 'digital-grid', shader: 'volumetric-depth-fog', shaderOnly: true },
 
   // Hand-Drawn, Line & Tile Patterns (104 individual styles)
   ...Object.fromEntries(
@@ -1713,7 +1838,6 @@ const TOP_PRIORITY_COMMERCIAL_STYLES = new Set<string>([
   'right-cut-mesh-globe-plexus',
   'circuit-board-microchip',
   'digital-networks-nodes',
-  'source-code-depth-layer',
   '3d-studio-podiums',
   'cosmetic-pastel-pedestal',
   'minimalist-bauhaus',
@@ -1732,11 +1856,9 @@ const HIGH_PRIORITY_STYLES = new Set<string>([
   'right-cut-mesh-globe-plexus',
   'circuit-board-microchip',
   'digital-networks-nodes',
-  'source-code-depth-layer',
   'ai-neural-topology',
   'pastel-soft-calm',
   'minimal-corporate-backdrops',
-  'bento-glass-panels',
   'paper-cut-waves',
   'seamless-line-patterns',
   'luxury-dark-gold-editorial',
@@ -1746,14 +1868,12 @@ const HIGH_PRIORITY_STYLES = new Set<string>([
   'liquid-chrome-metallic',
   '3d-spheres-torus-forms',
   'minimalist-bauhaus',
-  'organic-botanical-patterns',
   'volumetric-lighting-rays',
   'caustics-water-light',
   'domain-warping-marble',
   'islamic-girih-star-lattice',
   'origami-folded-relief',
   'terrazzo-mineral-speckle',
-  'deep-nebula-starfield',
   'light-leaks-string-lights',
   'cloth-wave-mesh-deformation',
   'surface-textures-materials',
@@ -1764,15 +1884,17 @@ const COMMERCIAL_STOCK_POOL: Array<{ styleId: string; weight: number }> = BG_TAX
   (category) =>
     category.styles.map((style) => ({
       styleId: style.id,
+      // Balanced pool so Auto mode explores ALL categories & styles cleanly instead of
+      // repeating the same ~13 globe/podium styles over and over.
       weight: TOP_PRIORITY_COMMERCIAL_STYLES.has(style.id)
-        ? 9
+        ? 4
         : HIGH_PRIORITY_STYLES.has(style.id)
-          ? 6
+          ? 3
           : isSignaturePatternStyle(style.id) || isSignatureMosaicStyle(style.id)
-            ? 1
+            ? 2
             : isSignatureBauhausStyle(style.id)
               ? 2
-              : 4,
+              : 3,
     }))
 );
 
@@ -1818,6 +1940,54 @@ const COMPOSITION_LABELS: Record<Exclude<CompositionMode, 'auto'>, string> = {
   'low-angle-perspective': 'Low-Angle Perspective',
 };
 
+const CATEGORY_PURPOSE_LABELS: Record<string, string> = {
+  'Technology, Digital & Cyber': 'SaaS & Tech Hero',
+  '3D Procedural & Shader Art': 'Product & Brand Hero',
+  'Glassmorphism, UI & SaaS Mesh': 'App UI & Web Backdrop',
+  'Abstract & Geometric Art': 'Editorial & Campaign',
+  'Mathematical & Algorithmic Generative Art': 'Fine Art & Print',
+  'Patterns, Textures & Surface Overlays': 'Packaging & Texture',
+  'Hand-Drawn, Line & Tile Patterns': 'Stationery & Textile',
+  'Geometric & Moroccan Mosaic Tiles': 'Print & Tile Repeat',
+  'Bauhaus, 3D Isometric & Op-Art': 'Poster & Brand Art',
+  'Commercial, Minimal & Editorial Backgrounds': 'Keynote & Banner',
+  'Typography, Graphic & Editorial Systems': 'Magazine & Layout',
+  'Atmospheric, Light & Optical Phenomena': 'Beauty & Stage Light',
+  'Abstract Flow, Fluids & Physical Dynamics': 'Motion & Creative Reel',
+  'Architectural, Structural & Spatial Layouts': 'Architecture & Studio',
+  'Islamic, Heritage & Sacred Patterns': 'Luxury & Heritage Print',
+  'E-Commerce, Product Stage & Packaging': 'Product Showcase',
+  'Paper Craft, Origami & Tactile Relief': 'Editorial & Craft',
+};
+
+const CLEAN_NO_HAZE_ALGOS = new Set<BgAlgorithmId>([
+  'circuit-board',
+  'digital-grid',
+  'data-matrix',
+  'geometric-patterns',
+  'low-poly',
+  'concentric-patterns',
+  'seamless-patterns',
+  'moire-patterns',
+  'halftone-matrix',
+  'isometric-architecture',
+  'paper-cut-waves',
+  'flat-landscape',
+  'sacred-islamic',
+  'terrazzo-stone',
+  'origami-relief',
+  'badge-shape-patterns',
+]);
+
+const SELF_OPAQUE_PROCEDURAL_ALGOS = new Set<BgAlgorithmId>([
+  'paper-cut-waves',
+  'origami-relief',
+  'terrazzo-stone',
+  'flat-landscape',
+  'seamless-patterns',
+  'sacred-islamic',
+]);
+
 const SELF_CONTAINED_SHADERS = new Set<BgShaderStyle>([
   'brushed-anodized',
   'iridescent-glass',
@@ -1834,10 +2004,45 @@ const SELF_CONTAINED_SHADERS = new Set<BgShaderStyle>([
   'turing-monolith',
   'voronoi-caustic',
   'noise-ridge',
-  'fractal-julia',
   'studio-podium',
   'surface-textures',
   'optical-flares-lights',
+]);
+
+const BANNED_STYLE_IDS = new Set<string>([
+  'organic-botanical-patterns',
+  'planetary-eclipse-rings',
+  'deep-nebula-starfield',
+  'constellation-astrolabe',
+  'outrun-sun-perspective-grid',
+  'vaporwave-pastel-grid',
+  'retro-synthwave-vintage',
+  'cyberpunk-neon-rain',
+  'perspective-tunnels-portals',
+  'sacred-mandala-symmetry',
+  'bento-glass-panels',
+  'fractals-self-similar',
+  'source-code-depth-layer',
+  'retro-groovy-swirls',
+  'memphis-pop-geometry',
+  'parametric-harmonic-curves',
+  'sine-soundwaves-equalizers',
+  'pendulum-spirograph-harmonograph',
+  'magnetic-ferrofluid-spikes',
+]);
+
+const BANNED_ALGOS = new Set<BgAlgorithmId>([
+  'space-cosmos',
+  'bento-glass',
+  'synthwave-outrun',
+  'fractal-art',
+  'memphis-pop',
+  'parametric-curves',
+  'quantum-ferrofluid',
+]);
+
+const BANNED_SHADERS = new Set<BgShaderStyle>([
+  'fractal-julia',
 ]);
 
 function resolveComposition(
@@ -1852,7 +2057,10 @@ function resolveComposition(
     params.styleSelection === 'procedural-auto' ||
     params.styleSelection === 'ai-invention';
 
-  let selectedStyle = !isAutoStyle ? findStyleById(params.styleSelection) : null;
+  let selectedStyle =
+    !isAutoStyle && !BANNED_STYLE_IDS.has(params.styleSelection)
+      ? findStyleById(params.styleSelection)
+      : null;
 
   let resolvedCategory: CoreBgCategory =
     userForcedCategory ||
@@ -1992,41 +2200,20 @@ function resolveComposition(
       isSignatureMosaicStyle(styleId) ||
       isSignatureBauhausStyle(styleId) ||
       isSignatureCyberStyle(styleId) ||
-      styleId === 'source-code-depth-layer' ||
       styleId === 'holographic-hud-rings' ||
       styleId === 'flat-mountain-lake' ||
       styleId === 'islamic-girih-star-lattice' ||
       styleId === 'japanese-seigaiha-asanoha' ||
-      styleId === 'sacred-mandala-symmetry' ||
-      styleId === 'deep-nebula-starfield' ||
-      styleId === 'planetary-eclipse-rings' ||
-      styleId === 'constellation-astrolabe' ||
-      styleId === 'memphis-pop-geometry' ||
       styleId === 'terrazzo-mineral-speckle' ||
-      styleId === 'bento-glass-panels' ||
       styleId === 'origami-folded-relief' ||
       styleId === 'minimal-layered-arches' ||
       styleId === 'quantum-computing-lattice' ||
-      styleId === 'magnetic-ferrofluid-spikes' ||
-      styleId === 'outrun-sun-perspective-grid' ||
-      styleId === 'cyberpunk-neon-rain' ||
-      styleId === 'vaporwave-pastel-grid' ||
-      styleId === 'retro-synthwave-vintage' ||
       styleId === 'badge-burst-shape-patterns'
     ) {
       shaderOnly = false;
     } else if (styleId === 'ribbed-gradient-bars') {
       shaderStyle = 'frosted-refraction';
       shaderOnly = true;
-    } else if (styleId === 'retro-groovy-swirls') {
-      if (variantFloat < 0.65) {
-        shaderStyle = 'noise-ridge';
-        shaderOnly = true;
-      } else {
-        algorithmId = 'flow-waves';
-        shaderStyle = 'studio-minimal';
-        shaderOnly = false;
-      }
     } else if (styleId === 'liquid-chrome-metallic') {
       shaderStyle = variantFloat < 0.5 ? 'raymarch-chrome' : 'brushed-anodized';
       shaderOnly = true;
@@ -2125,6 +2312,34 @@ function resolveComposition(
     shaderStyle = DEFAULT_SHADER_BY_ALGO[algorithmId];
   }
 
+  // Defense-in-depth: never emit banned styles, algorithms, or shaders even for legacy seeds/overrides
+  if (BANNED_ALGOS.has(algorithmId)) {
+    if (algorithmId === 'bento-glass') {
+      algorithmId = 'flow-waves';
+      shaderStyle = 'iridescent-glass';
+    } else if (algorithmId === 'fractal-art') {
+      algorithmId = 'noise-patterns';
+      shaderStyle = 'noise-ridge';
+    } else if (algorithmId === 'memphis-pop') {
+      algorithmId = 'geometric-patterns';
+      shaderStyle = 'architectural-editorial';
+    } else if (algorithmId === 'parametric-curves') {
+      algorithmId = 'flow-waves';
+      shaderStyle = 'curl-aurora';
+    } else if (algorithmId === 'quantum-ferrofluid') {
+      algorithmId = 'flow-waves';
+      shaderStyle = 'mesh-atmospheric';
+    } else {
+      algorithmId = 'digital-grid';
+      shaderStyle = 'volumetric-depth-fog';
+    }
+    shaderOnly = true;
+  }
+  if (BANNED_SHADERS.has(shaderStyle)) {
+    shaderStyle = 'noise-ridge';
+    shaderOnly = true;
+  }
+
   // Strictly ZERO random secondary overlay stacking so every background stays clean, focused, and faithful
   const secondaryAlgorithmId: BgAlgorithmId | null = null;
   const secondaryOpacity = 0;
@@ -2132,20 +2347,19 @@ function resolveComposition(
   const isCopySpaceTechStyle =
     styleId === 'global-network-globe' ||
     styleId === 'circuit-board-microchip' ||
-    styleId === 'source-code-depth-layer' ||
     styleId === 'digital-networks-nodes' ||
     styleId === 'ai-neural-topology';
 
   // Dynamic Composition & Camera Director (breaks centered template look cleanly)
-  const compositionMode: Exclude<CompositionMode, 'auto'> =
-    params.compositionMode && params.compositionMode !== 'auto'
-      ? params.compositionMode
-      : intent.preferredComposition ||
-        (isCopySpaceTechStyle
-          ? rng() < 0.72
-            ? 'minimal-negative-space'
-            : 'rule-of-thirds'
-          : ALL_COMPOSITION_MODES[Math.floor(rng() * ALL_COMPOSITION_MODES.length)]);
+  const isUserExplicitComp = Boolean(params.compositionMode && params.compositionMode !== 'auto');
+  const compositionMode: Exclude<CompositionMode, 'auto'> = isUserExplicitComp
+    ? (params.compositionMode as Exclude<CompositionMode, 'auto'>)
+    : intent.preferredComposition ||
+      (isCopySpaceTechStyle && rng() < 0.36
+        ? rng() < 0.6
+          ? 'minimal-negative-space'
+          : 'rule-of-thirds'
+        : ALL_COMPOSITION_MODES[Math.floor(rng() * ALL_COMPOSITION_MODES.length)]);
 
   let baseFocalX = 0.65;
   let baseFocalY = 0.42;
@@ -2157,52 +2371,56 @@ function resolveComposition(
 
   if (compositionMode === 'diagonal-flow') {
     const topLeftStart = rng() > 0.5;
-    baseFocalX = topLeftStart ? 0.24 + rng() * 0.12 : 0.64 + rng() * 0.12;
-    baseFocalY = topLeftStart ? 0.24 + rng() * 0.14 : 0.62 + rng() * 0.14;
-    angleMin = topLeftStart ? 24 : 204;
-    angleSpan = 36;
+    baseFocalX = topLeftStart ? 0.2 + rng() * 0.16 : 0.64 + rng() * 0.16;
+    baseFocalY = topLeftStart ? 0.2 + rng() * 0.16 : 0.62 + rng() * 0.16;
+    angleMin = topLeftStart ? 26 : 206;
+    angleSpan = 42;
   } else if (compositionMode === 'rule-of-thirds') {
     const colThird = rng() > 0.5 ? 0.333 : 0.667;
     const rowThird = rng() > 0.5 ? 0.333 : 0.667;
-    baseFocalX = colThird + (rng() - 0.5) * 0.06;
-    baseFocalY = rowThird + (rng() - 0.5) * 0.06;
+    baseFocalX = colThird + (rng() - 0.5) * 0.08;
+    baseFocalY = rowThird + (rng() - 0.5) * 0.08;
   } else if (compositionMode === 'corner-light-burst') {
     const rightSide = rng() > 0.5;
     const bottomSide = rng() > 0.5;
-    baseFocalX = rightSide ? 0.8 + rng() * 0.08 : 0.12 + rng() * 0.08;
-    baseFocalY = bottomSide ? 0.78 + rng() * 0.08 : 0.14 + rng() * 0.08;
+    baseFocalX = rightSide ? 0.8 + rng() * 0.1 : 0.1 + rng() * 0.1;
+    baseFocalY = bottomSide ? 0.78 + rng() * 0.1 : 0.12 + rng() * 0.1;
   } else if (compositionMode === 'minimal-negative-space') {
     const heroOnRight = rng() > 0.45;
-    baseFocalX = heroOnRight ? 0.76 + rng() * 0.07 : 0.17 + rng() * 0.07;
-    baseFocalY = 0.34 + rng() * 0.32;
-    negSpaceAxis = heroOnRight ? [-0.96, 0.18] : [0.96, 0.18];
+    baseFocalX = heroOnRight ? 0.76 + rng() * 0.09 : 0.15 + rng() * 0.09;
+    baseFocalY = 0.28 + rng() * 0.42;
+    negSpaceAxis = heroOnRight ? [-0.96, (rng() - 0.5) * 0.36] : [0.96, (rng() - 0.5) * 0.36];
     negSpaceWeight = 0.94;
   } else if (compositionMode === 'macro-closeup') {
-    baseFocalX = rng() > 0.5 ? 0.38 + rng() * 0.08 : 0.54 + rng() * 0.08;
-    baseFocalY = rng() > 0.5 ? 0.36 + rng() * 0.08 : 0.56 + rng() * 0.08;
-    macroZoom = 0.48 + rng() * 0.16;
+    baseFocalX = rng() > 0.5 ? 0.34 + rng() * 0.12 : 0.54 + rng() * 0.12;
+    baseFocalY = rng() > 0.5 ? 0.34 + rng() * 0.12 : 0.54 + rng() * 0.12;
+    macroZoom = 0.54 + rng() * 0.16;
   } else if (compositionMode === 'low-angle-perspective') {
-    baseFocalX = 0.36 + rng() * 0.28;
-    baseFocalY = 0.68 + rng() * 0.1;
-    angleMin = 240;
-    angleSpan = 60;
+    baseFocalX = 0.3 + rng() * 0.4;
+    baseFocalY = 0.68 + rng() * 0.12;
+    angleMin = 235;
+    angleSpan = 70;
   }
 
-  if (styleId === 'dotted-globe-wave-plexus') {
-    baseFocalX = 0.34;
-    baseFocalY = 0.51;
-  } else if (styleId === 'closeup-matrix-globe-cage') {
-    baseFocalX = 0.16;
-    baseFocalY = 0.74;
-  } else if (styleId === 'bottom-horizon-digital-globe') {
-    baseFocalX = 0.5;
-    baseFocalY = 0.82;
-  } else if (styleId === 'dof-macro-wireframe-horizon') {
-    baseFocalX = 0.5;
-    baseFocalY = 0.56;
-  } else if (styleId === 'right-cut-mesh-globe-plexus') {
-    baseFocalX = 0.86;
-    baseFocalY = 0.51;
+  // Only apply signature default globe focal anchors when Camera Framing is Auto;
+  // when the user explicitly selects a framing mode, honor it fully.
+  if (!isUserExplicitComp) {
+    if (styleId === 'dotted-globe-wave-plexus') {
+      baseFocalX = 0.34 + (rng() - 0.5) * 0.08;
+      baseFocalY = 0.51 + (rng() - 0.5) * 0.08;
+    } else if (styleId === 'closeup-matrix-globe-cage') {
+      baseFocalX = 0.16 + (rng() - 0.5) * 0.08;
+      baseFocalY = 0.74 + (rng() - 0.5) * 0.06;
+    } else if (styleId === 'bottom-horizon-digital-globe') {
+      baseFocalX = 0.5 + (rng() - 0.5) * 0.12;
+      baseFocalY = 0.82 + (rng() - 0.5) * 0.04;
+    } else if (styleId === 'dof-macro-wireframe-horizon') {
+      baseFocalX = 0.5 + (rng() - 0.5) * 0.12;
+      baseFocalY = 0.56 + (rng() - 0.5) * 0.08;
+    } else if (styleId === 'right-cut-mesh-globe-plexus') {
+      baseFocalX = 0.86 + (rng() - 0.5) * 0.05;
+      baseFocalY = 0.51 + (rng() - 0.5) * 0.08;
+    }
   }
 
   const focalX = clamp(baseFocalX + (params.offsetX || 0) / 220, 0.08, 0.92);
@@ -2211,8 +2429,8 @@ function resolveComposition(
   const baseAngleDeg = Math.round(angleMin + rng() * angleSpan);
   const lightAngle = (((baseAngleDeg + params.rotation) % 360) * Math.PI) / 180;
 
-  const macroMult = compositionMode === 'macro-closeup' ? 1.42 : 1.0;
-  const geometryScale = clamp((params.scale / 100) * macroMult, 0.35, 2.8);
+  const macroMult = compositionMode === 'macro-closeup' ? 1.38 : 1.0;
+  const geometryScale = clamp((params.scale / 100) * macroMult, 0.35, 2.6);
 
   const styleName = promptStyleLabel || selectedStyle?.style.name || formatAlgoLabel(algorithmId);
   const supportsTransparency = selectedStyle
@@ -2226,8 +2444,6 @@ function resolveComposition(
     normalizedVariant = 0.62 + variantFloat * 0.36;
   } else if (styleId === 'frosted-glass-refraction') {
     normalizedVariant = variantFloat * 0.54;
-  } else if (styleId === 'retro-groovy-swirls') {
-    normalizedVariant = 0.56 + variantFloat * 0.42;
   } else if (styleId === 'domain-warping-marble') {
     normalizedVariant = variantFloat * 0.48;
   } else if (
@@ -2258,9 +2474,10 @@ function resolveComposition(
         )
       : undefined;
 
+  const purposeTag = CATEGORY_PURPOSE_LABELS[resolvedCategory];
   const conceptTitle = resolvedBadgeShape
-    ? `${COMPOSITION_LABELS[compositionMode]} · ${resolvedBadgeShape.label}`
-    : `${COMPOSITION_LABELS[compositionMode]} · ${styleName}`;
+    ? `${COMPOSITION_LABELS[compositionMode]} · ${resolvedBadgeShape.label}${purposeTag ? ` · ${purposeTag}` : ''}`
+    : `${COMPOSITION_LABELS[compositionMode]} · ${styleName}${purposeTag ? ` · ${purposeTag}` : ''}`;
 
   return {
     resolvedCategory,
@@ -2289,22 +2506,36 @@ function resolveComposition(
 // Layer 2: Clean Directional Atmosphere (Only on basic vector backdrops)
 // ============================================================================
 
+function shouldSkipOverlayHaze(s: DrawState): boolean {
+  const { comp, palette } = s;
+  return (
+    s.transparent ||
+    comp.shaderOnly ||
+    SELF_CONTAINED_SHADERS.has(comp.shaderStyle) ||
+    palette.isLight ||
+    CLEAN_NO_HAZE_ALGOS.has(comp.algorithmId) ||
+    isSignaturePatternStyle(comp.styleId) ||
+    isSignatureMosaicStyle(comp.styleId) ||
+    isSignatureBauhausStyle(comp.styleId) ||
+    isSignatureLightStyle(comp.styleId) ||
+    isSignatureCyberStyle(comp.styleId)
+  );
+}
+
 function renderVolumetricAtmosphere(s: DrawState) {
   const { ctx, w, h, palette, comp, glow, depth } = s;
-  if (s.transparent || glow < 0.1 || comp.shaderOnly) return;
-  if (SELF_CONTAINED_SHADERS.has(comp.shaderStyle)) return;
-  if (palette.isLight) return;
+  if (glow < 0.1 || shouldSkipOverlayHaze(s)) return;
 
   const fx = w * comp.focalPoint[0];
   const fy = h * comp.focalPoint[1];
 
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  const bloomR = Math.max(w, h) * (0.42 + depth * 0.24);
+  const bloomR = Math.max(w, h) * (0.4 + depth * 0.22);
   const bloom = ctx.createRadialGradient(fx, fy, 0, fx, fy, bloomR);
-  bloom.addColorStop(0, rgb01ToCss(palette.highlight, 0.08 + glow * 0.12));
-  bloom.addColorStop(0.32, rgb01ToCss(palette.accent, 0.06 + glow * 0.1));
-  bloom.addColorStop(0.7, rgb01ToCss(palette.primary, 0.03 + depth * 0.05));
+  bloom.addColorStop(0, rgb01ToCss(palette.highlight, 0.065 + glow * 0.1));
+  bloom.addColorStop(0.34, rgb01ToCss(palette.accent, 0.045 + glow * 0.08));
+  bloom.addColorStop(0.72, rgb01ToCss(palette.primary, 0.02 + depth * 0.04));
   bloom.addColorStop(1, rgb01ToCss(palette.base, 0));
   ctx.fillStyle = bloom;
   ctx.fillRect(0, 0, w, h);
@@ -2313,9 +2544,7 @@ function renderVolumetricAtmosphere(s: DrawState) {
 
 function renderMaterialFinishLayer(s: DrawState) {
   const { ctx, w, h, palette, comp, depth, glow } = s;
-  if (s.transparent || depth < 0.1 || comp.shaderOnly) return;
-  if (SELF_CONTAINED_SHADERS.has(comp.shaderStyle)) return;
-  if (palette.isLight) return;
+  if (depth < 0.1 || shouldSkipOverlayHaze(s)) return;
 
   const fx = w * comp.focalPoint[0];
   const fy = h * comp.focalPoint[1];
@@ -2324,11 +2553,11 @@ function renderMaterialFinishLayer(s: DrawState) {
   const dy = Math.sin(comp.lightAngle) * span;
 
   ctx.save();
-  const specAlpha = 0.065 * (0.45 + glow * 0.55);
+  const specAlpha = 0.05 * (0.45 + glow * 0.55);
   const specGrad = ctx.createLinearGradient(fx - dx * 0.5, fy - dy * 0.5, fx + dx * 0.5, fy + dy * 0.5);
   specGrad.addColorStop(0, rgb01ToCss(palette.highlight, 0));
-  specGrad.addColorStop(0.45, rgb01ToCss(palette.highlight, specAlpha));
-  specGrad.addColorStop(0.58, rgb01ToCss(palette.accent, specAlpha * 0.45));
+  specGrad.addColorStop(0.46, rgb01ToCss(palette.highlight, specAlpha));
+  specGrad.addColorStop(0.6, rgb01ToCss(palette.accent, specAlpha * 0.4));
   specGrad.addColorStop(1, rgb01ToCss(palette.base, 0));
   ctx.globalCompositeOperation = 'screen';
   ctx.fillStyle = specGrad;
@@ -3621,8 +3850,10 @@ function renderDigitalGrid(s: DrawState) {
     return;
   }
 
-  const isPortal = comp.styleId === 'perspective-tunnels-portals' || (comp.styleId !== 'wireframes-holographic' && comp.styleId !== '3d-terrain-elevation-mesh' && comp.styleId !== 'futuristic-grids-horizons' && comp.variantFloat > 0.64);
-  const isTerrainWire = comp.styleId === 'wireframes-holographic' || comp.styleId === '3d-terrain-elevation-mesh' || (comp.variantFloat > 0.32 && comp.variantFloat <= 0.64);
+  const isTerrainWire =
+    comp.styleId === 'wireframes-holographic' ||
+    comp.styleId === '3d-terrain-elevation-mesh' ||
+    (comp.styleId !== 'futuristic-grids-horizons' && comp.variantFloat > 0.45);
 
   ctx.save();
   ctx.globalCompositeOperation = palette.isLight ? 'source-over' : 'screen';
@@ -3636,39 +3867,7 @@ function renderDigitalGrid(s: DrawState) {
     ctx.fillRect(0, 0, w, h);
   }
 
-  if (isPortal) {
-    const frames = Math.round(14 + density * 14);
-    const maxW = w * 1.08;
-    const maxH = h * 1.08;
-    const twist = (warp - 0.3) * 0.14;
-    for (let i = 1; i <= frames; i++) {
-      const t = Math.pow(i / frames, 1.55);
-      const fw = maxW * t * geoScale;
-      const fh = maxH * t * geoScale;
-      const cornerRad = Math.min(fw, fh) * 0.08;
-      const rot = (1 - t) * twist + (comp.lightAngle - Math.PI * 0.5) * 0.04;
-      const alpha = (0.1 + t * 0.55) * (0.45 + glow * 0.52);
-
-      ctx.save();
-      ctx.translate(vx, vy);
-      ctx.rotate(rot);
-
-      if (glow > 0.25 && i % 4 === 0) {
-        ctx.strokeStyle = rgb01ToCss(palette.accent, alpha * 0.28);
-        ctx.lineWidth = Math.max(2, s.scale * 4.5 * lineScale);
-        ctx.beginPath();
-        ctx.roundRect(-fw * 0.5, -fh * 0.5, fw, fh, cornerRad);
-        ctx.stroke();
-      }
-
-      ctx.strokeStyle = rgb01ToCss(i % 4 === 0 ? palette.highlight : palette.accent, alpha);
-      ctx.lineWidth = Math.max(0.75, s.scale * (0.8 + t * 1.5) * lineScale);
-      ctx.beginPath();
-      ctx.roundRect(-fw * 0.5, -fh * 0.5, fw, fh, cornerRad);
-      ctx.stroke();
-      ctx.restore();
-    }
-  } else if (isTerrainWire) {
+  if (isTerrainWire) {
     // 3D Continuous Quad Wireframe Wave Mesh (drawing BOTH U & V contour curves with DOF fade)
     const cols = clamp(Math.round(52 + density * 38), 44, 96);
     const rows = clamp(Math.round(28 + density * 24), 24, 58);
@@ -3783,107 +3982,11 @@ function renderDigitalGrid(s: DrawState) {
   ctx.restore();
 }
 
-// 1D. Perspective 3D Source-Code Depth Layers & Telemetry Data Matrix
+// 1D. Telemetry Data Matrix
 function renderDataMatrix(s: DrawState) {
-  const { ctx, w, h, minDim, rng, palette, density, glow, lineScale, geoScale, comp } = s;
+  const { ctx, w, h, minDim, rng, palette, density, glow, lineScale, geoScale } = s;
 
-  // Perspective 3D Depth-Focused Source-Code Layers (Dark & Light) with Clear Copy Space
-  if (comp.styleId === 'source-code-depth-layer' || comp.variantFloat < 0.56) {
-    const codeSnippets = [
-      'class PhysicsEngine : public TelemetryNode {',
-      '  float m_velocity, m_angularRate, m_targetFlux;',
-      '  void resolveVectorField(const Matrix4& proj, float dt) {',
-      '    if (m_activeChannel == Channel::SYNTH_HIGH) {',
-      '      float kGain = clamp(m_oldDx / dt + kP * err, -1.0f, 1.0f);',
-      '      emitDepthSample(m_coordU, m_coordV, kGain);',
-      '    }',
-      '  }',
-      'public:',
-      '  async dispatchShaderPacket(buffer: Float32Array) {',
-      '    const { resolution, seedHash } = ctx.cameraConfig;',
-      '    return { status: "READY", checksum: seedHash.toString(16) };',
-      '  }',
-      '}',
-    ];
-
-    ctx.save();
-    if (!s.transparent) {
-      ctx.fillStyle = palette.isLight ? rgb01ToCss(palette.base, 1) : rgb01ToCss(lerpRgb(palette.base, [0.02, 0.03, 0.06], 0.55), 1);
-      ctx.fillRect(0, 0, w, h);
-    }
-
-    const inkCol = getContrastInk(palette);
-    const heroOnRight = comp.focalPoint[0] >= 0.45;
-    const panes = heroOnRight
-      ? [
-          { x: w * 0.34, y: h * 0.1, skewY: 0.12, scaleX: 0.72, fScale: 0.66, blur: 2.2, alpha: 0.18, rows: 20 },
-          { x: w * 0.46, y: h * 0.05, skewY: 0.18, scaleX: 0.85, fScale: 0.9, blur: 0.9, alpha: 0.4, rows: 17 },
-          { x: w * 0.58, y: -h * 0.01, skewY: 0.24, scaleX: 0.96, fScale: 1.2, blur: 0, alpha: 0.9, rows: 15 },
-        ]
-      : [
-          { x: w * 0.02, y: h * 0.1, skewY: -0.12, scaleX: 0.72, fScale: 0.66, blur: 2.2, alpha: 0.18, rows: 20 },
-          { x: w * 0.12, y: h * 0.05, skewY: -0.18, scaleX: 0.85, fScale: 0.9, blur: 0.9, alpha: 0.4, rows: 17 },
-          { x: w * 0.2, y: -h * 0.01, skewY: -0.24, scaleX: 0.96, fScale: 1.2, blur: 0, alpha: 0.9, rows: 15 },
-        ];
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-
-    for (let pi = 0; pi < panes.length; pi++) {
-      const p = panes[pi];
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.transform(p.scaleX, p.skewY, 0, 1, 0, 0);
-
-      const fSize = Math.max(11, Math.round(s.scale * 16.0 * p.fScale * geoScale * clamp(lineScale, 0.85, 1.3)));
-      const rowH = fSize * 1.62;
-      ctx.font = `500 ${fSize}px "JetBrains Mono", ui-monospace, monospace`;
-      if (p.blur > 0 && w <= 4200) {
-        ctx.filter = `blur(${(p.blur * s.scale).toFixed(1)}px)`;
-      } else {
-        ctx.filter = 'none';
-      }
-
-      const total = Math.round(p.rows * (0.7 + density * 0.35));
-      for (let r = 0; r < total; r++) {
-        const line = codeSnippets[(r + Math.floor(rng() * 3) + pi * 4) % codeSnippets.length];
-        const isHero = pi === 2 && (r % 3 === 0 || line.includes('void') || line.includes('if'));
-        const col = palette.isLight
-          ? isHero
-            ? palette.accent
-            : pi === 2
-              ? palette.primary
-              : palette.secondary
-          : isHero
-            ? inkCol
-            : pi === 2
-              ? palette.accent
-              : palette.secondary;
-        ctx.fillStyle = rgb01ToCss(col, clamp(p.alpha * (0.62 + glow * 0.38), 0.08, 0.94));
-        ctx.fillText(line, 0, r * rowH);
-      }
-      ctx.restore();
-    }
-    ctx.filter = 'none';
-
-    // Clean copy-space directional soft edge mask on opposite side of code stack
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-out';
-    const maskG = heroOnRight
-      ? ctx.createLinearGradient(0, 0, w * 0.44, 0)
-      : ctx.createLinearGradient(w, 0, w * 0.56, 0);
-    maskG.addColorStop(0, 'rgba(0,0,0,0.96)');
-    maskG.addColorStop(0.55, 'rgba(0,0,0,0.82)');
-    maskG.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = maskG;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-
-    ctx.restore();
-    return;
-  }
-
-  // Variant B: Clean Telemetry Matrix Data Beams
+  // Clean Telemetry Matrix Data Beams (tilted floating 3D source-code text layer removed)
   const fontSize = Math.max(10, (minDim / Math.round(32 + density * 22)) * geoScale * clamp(lineScale, 0.75, 1.35));
   const colW = fontSize * 1.85;
   const rowH = fontSize * 1.45;
@@ -3947,6 +4050,8 @@ function renderTriangulatedMesh(s: DrawState, withWhiteWireframe: boolean) {
     if (isSwiss && comp.variantFloat < 0.65) {
       // Variant 1: White / Light-Grey Canvas with crisp Flowing Triangle Gradient Band & Open Copy Space
       ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
       const useMonoGrey = comp.variantFloat >= 0.34;
       if (!s.transparent) {
         ctx.fillStyle = palette.isLight ? rgb01ToCss(palette.base, 1) : '#F4F5F7';
@@ -4220,6 +4325,8 @@ function renderTriangulatedMesh(s: DrawState, withWhiteWireframe: boolean) {
     }
 
     ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const p00 = pts[r][c];
@@ -4305,6 +4412,8 @@ function renderTriangulatedMesh(s: DrawState, withWhiteWireframe: boolean) {
     const rows = Math.ceil(h / triH) + 2;
 
     ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     for (let r = 0; r < rows; r++) {
       for (let c = -1; c < cols; c++) {
         const cx = c * (triW * 0.5);
@@ -4359,6 +4468,8 @@ function renderTriangulatedMesh(s: DrawState, withWhiteWireframe: boolean) {
   }
 
   ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const p00 = pts[r][c];
@@ -5531,82 +5642,9 @@ function renderLightRays(s: DrawState) {
   ctx.restore();
 }
 
-// 5A. Retro Groovy Multi-Color Organic Blobs, Parallel U-Bend Neon Ribbons & Silk Waves
+// 5A. Parallel U-Bend Neon Ribbons & Silk Waves
 function renderFlowWaves(s: DrawState) {
   const { ctx, w, h, minDim, rng, palette, density, glow, depth, warp, compMult, lineScale, geoScale, comp } = s;
-
-  // Special Mode A: Retro Groovy Organic Multi-Color Blobs & Stripes + Polka Accents
-  if (comp.styleId === 'retro-groovy-swirls') {
-    const groovyCols = ['#FF5A4E', '#F8A92C', '#4ECDC4', '#3D4872', '#FFB5A7', rgb01ToHex(palette.accent)];
-    ctx.save();
-    if (!s.transparent) {
-      ctx.fillStyle = palette.isLight ? rgb01ToCss(palette.base, 1) : '#FAF2E3';
-      ctx.fillRect(0, 0, w, h);
-    }
-
-    // Flat crisp organic multi-lobe clouds / lava blobs framing edges and corners
-    const blobCount = Math.round((8 + density * 6) * compMult);
-    for (let i = 0; i < blobCount; i++) {
-      const col = groovyCols[i % groovyCols.length];
-      const cx = rng() < 0.5 ? w * (0.04 + rng() * 0.36) : w * (0.62 + rng() * 0.34);
-      const cy = rng() * h;
-      const rx = minDim * (0.14 + rng() * 0.16) * geoScale;
-      const ry = minDim * (0.1 + rng() * 0.14) * geoScale;
-      const lobes = 5 + Math.floor(rng() * 3);
-      const phase = rng() * Math.PI * 2;
-      const pts: Array<[number, number]> = [];
-      for (let k = 0; k < 28; k++) {
-        const a = (k / 28) * Math.PI * 2;
-        const rMod = 1 + 0.24 * Math.sin(a * lobes + phase) + 0.12 * Math.cos(a * 3 - phase);
-        pts.push([cx + Math.cos(a) * rx * rMod, cy + Math.sin(a) * ry * rMod]);
-      }
-
-      ctx.beginPath();
-      for (let k = 0; k < pts.length; k++) {
-        const p0 = pts[k];
-        const p1 = pts[(k + 1) % pts.length];
-        const mx = (p0[0] + p1[0]) * 0.5;
-        const my = (p0[1] + p1[1]) * 0.5;
-        if (k === 0) ctx.moveTo(mx, my);
-        ctx.quadraticCurveTo(p1[0], p1[1], (p1[0] + pts[(k + 2) % pts.length][0]) * 0.5, (p1[1] + pts[(k + 2) % pts.length][1]) * 0.5);
-      }
-      ctx.closePath();
-      ctx.fillStyle = col;
-      ctx.fill();
-
-      // Add parallel curved groovy stripe accent on every 3rd blob
-      if (i % 3 === 0) {
-        ctx.save();
-        ctx.clip();
-        ctx.strokeStyle = i % 2 === 0 ? '#FAF2E3' : '#263056';
-        ctx.lineWidth = Math.max(3, minDim * 0.012);
-        for (let sOff = -ry; sOff <= ry; sOff += minDim * 0.028) {
-          ctx.beginPath();
-          ctx.arc(cx - rx * 0.4, cy + sOff, rx * 1.4, -0.5, 0.5);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-    }
-
-    // Crisp retro polka dot clusters in open corners
-    const dotGroups = 3;
-    for (let g = 0; g < dotGroups; g++) {
-      const gx = w * (0.15 + rng() * 0.7);
-      const gy = h * (0.15 + rng() * 0.7);
-      const sp = minDim * 0.022;
-      ctx.fillStyle = groovyCols[(g + 2) % groovyCols.length];
-      for (let r = 0; r < 4; r++) {
-        for (let c = 0; c < 4; c++) {
-          ctx.beginPath();
-          ctx.arc(gx + c * sp, gy + r * sp, Math.max(2, s.scale * 3.5), 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-    ctx.restore();
-    return;
-  }
 
   // Special Mode B: Sleek Parallel Multi-Line U-Bend Neon Tube Ribbon sweeping asymmetrically
   if (comp.styleId === 'abstract-ribbons-swirls' && comp.variantFloat < 0.55) {
@@ -6831,38 +6869,7 @@ function renderQuantumFerrofluid(s: DrawState) {
     return;
   }
 
-  // Magnetic dipole field lines
-  const lines = Math.round(28 + density * 42);
-  const sep = minDim * 0.18 * geoScale;
-  const p1 = [fx - Math.cos(comp.lightAngle) * sep, fy - Math.sin(comp.lightAngle) * sep];
-  const p2 = [fx + Math.cos(comp.lightAngle) * sep, fy + Math.sin(comp.lightAngle) * sep];
-
-  for (let i = 0; i < lines; i++) {
-    const startAngle = (i / lines) * Math.PI * 2;
-    let x = p1[0] + Math.cos(startAngle) * minDim * 0.025;
-    let y = p1[1] + Math.sin(startAngle) * minDim * 0.025;
-
-    ctx.strokeStyle = rgb01ToCss(i % 3 === 0 ? inkCol : palette.accent, (0.24 + (i % 4) * 0.14) * (0.55 + glow * 0.45));
-    ctx.lineWidth = Math.max(0.75, s.scale * 1.2 * lineScale);
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    for (let step = 0; step < 90; step++) {
-      const dx1 = x - p1[0];
-      const dy1 = y - p1[1];
-      const d1 = Math.pow(dx1 * dx1 + dy1 * dy1 + 100, 1.5);
-      const dx2 = x - p2[0];
-      const dy2 = y - p2[1];
-      const d2 = Math.pow(dx2 * dx2 + dy2 * dy2 + 100, 1.5);
-      const vx = dx1 / d1 - dx2 / d2;
-      const vy = dy1 / d1 - dy2 / d2;
-      const vLen = Math.hypot(vx, vy) || 1;
-      x += (vx / vLen) * minDim * 0.012;
-      y += (vy / vLen) * minDim * 0.012;
-      ctx.lineTo(x, y);
-      if (Math.hypot(x - p2[0], y - p2[1]) < minDim * 0.025) break;
-    }
-    ctx.stroke();
-  }
+  // Dipole magnetic field flux lines removed
   ctx.restore();
 }
 
@@ -7554,7 +7561,7 @@ function dispatchProceduralAlgorithm(algo: BgAlgorithmId, state: DrawState) {
     case 'noise-patterns':
       break;
     case 'parametric-curves':
-      renderParametricCurves(state);
+      renderFlowWaves(state);
       break;
     case 'moire-patterns':
       renderMoirePatterns(state);
@@ -7590,25 +7597,23 @@ function dispatchProceduralAlgorithm(algo: BgAlgorithmId, state: DrawState) {
       renderSacredIslamicPattern(state);
       break;
     case 'space-cosmos':
-      renderSpaceCosmos(state);
+    case 'synthwave-outrun':
+      renderDigitalGrid(state);
       break;
     case 'memphis-pop':
-      renderMemphisPop(state);
+      renderTriangulatedMesh(state, false);
       break;
     case 'terrazzo-stone':
       renderTerrazzoStone(state);
       break;
     case 'bento-glass':
-      renderBentoGlassUI(state);
+      renderFlowWaves(state);
       break;
     case 'origami-relief':
       renderOrigamiPaperRelief(state);
       break;
     case 'quantum-ferrofluid':
-      renderQuantumFerrofluid(state);
-      break;
-    case 'synthwave-outrun':
-      renderSynthwaveOutrun(state);
+      renderNetworkNodes(state);
       break;
     case 'badge-shape-patterns':
       renderBadgeShapePatterns(state);
@@ -7678,7 +7683,7 @@ export async function renderBackgroundToCanvas(
 
   const { seedInt, intent } = getEffectiveSeedInt(params);
   const rng = mulberry32(seedInt);
-  const seedFloat = (seedInt % 10000) / 100;
+  const seedFloat = ((seedInt >>> 0) % 100000) / 100;
 
   const comp = resolveComposition(params, rng, intent);
   const palette = resolvePalette(params, rng, intent, comp.styleId);
@@ -7688,6 +7693,10 @@ export async function renderBackgroundToCanvas(
   canvas.height = renderH;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Unable to acquire 2D canvas context');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
 
   const density = clamp((params.density / 100) + intent.densityBias, 0.08, 1);
   const glow = clamp((params.glowIntensity / 100) + intent.glowBias, 0.05, 1);
@@ -7740,7 +7749,15 @@ export async function renderBackgroundToCanvas(
   }
   const sCtx = shaderCanvas.getContext('2d') || ctx;
 
-  if (atmOpacity > 0.01 || comp.shaderOnly) {
+  const skipHiddenWebglBase =
+    !comp.shaderOnly &&
+    !useTransparent &&
+    (SELF_OPAQUE_PROCEDURAL_ALGOS.has(comp.algorithmId) ||
+      isSignaturePatternStyle(comp.styleId) ||
+      isSignatureMosaicStyle(comp.styleId) ||
+      isSignatureBauhausStyle(comp.styleId));
+
+  if (!skipHiddenWebglBase && (atmOpacity > 0.01 || comp.shaderOnly)) {
     await renderWebGLFieldToCanvas(
       sCtx,
       renderW,
@@ -7839,6 +7856,8 @@ export async function renderBackgroundToCanvas(
     !isSignatureMosaicStyle(comp.styleId) &&
     !isSignatureBauhausStyle(comp.styleId) &&
     !isSignatureCyberStyle(comp.styleId);
+  // Render procedural vector geometry directly at full native 1:1 target resolution
+  // (never post-slice or raster-upscale finished bitmaps, which causes tearing and blur).
   if (!comp.shaderOnly && structOpacity > 0.01) {
     if (needsNegMask || needsForegroundLayerSplit) {
       const overlayCanvas = document.createElement('canvas');
@@ -7846,6 +7865,10 @@ export async function renderBackgroundToCanvas(
       overlayCanvas.height = renderH;
       const octx = overlayCanvas.getContext('2d');
       if (octx) {
+        octx.imageSmoothingEnabled = true;
+        octx.imageSmoothingQuality = 'high';
+        octx.lineJoin = 'round';
+        octx.lineCap = 'round';
         const overlayState: DrawState = { ...baseState, ctx: octx, transparent: true };
         dispatchProceduralAlgorithm(comp.algorithmId, overlayState);
         if (needsNegMask) {
@@ -7953,11 +7976,11 @@ const RECENT_STYLE_RING: string[] = [];
 const RECENT_SHADER_RING: string[] = [];
 const RECENT_COMP_RING: string[] = [];
 const RECENT_CATEGORY_RING: string[] = [];
-const MAX_RECENT_SIGNATURES = 48;
-const MAX_RECENT_STYLES = 28;
-const MAX_RECENT_SHADERS = 10;
-const MAX_RECENT_COMPS = 4;
-const MAX_RECENT_CATEGORIES = 6;
+const MAX_RECENT_SIGNATURES = 140;
+const MAX_RECENT_STYLES = 64;
+const MAX_RECENT_SHADERS = 24;
+const MAX_RECENT_COMPS = 5;
+const MAX_RECENT_CATEGORIES = 12;
 
 function pushRing(ring: string[], value: string, maxLen: number) {
   ring.push(value);
@@ -7968,7 +7991,7 @@ function getSeedDetails(params: TechBgParams) {
   const { seedInt, intent } = getEffectiveSeedInt(params);
   const rng = mulberry32(seedInt);
   const comp = resolveComposition(params, rng, intent);
-  const variantBucket = Math.floor(comp.variantFloat * 4);
+  const variantBucket = Math.floor(comp.variantFloat * 6);
   const shaderKey = `${comp.shaderStyle}:${variantBucket}`;
   const sig = `${comp.compositionMode}|${comp.resolvedCategory}|${comp.styleId}|${shaderKey}|${comp.algorithmId}`;
   return {
@@ -7995,16 +8018,16 @@ export function generateUniqueNonRepeatingSeed(baseParams: TechBgParams): string
   let bestCandidate = generateRandomSeed();
   let bestDetails = getSeedDetails({ ...baseParams, seed: bestCandidate });
 
-  for (let attempt = 0; attempt < 56; attempt++) {
+  for (let attempt = 0; attempt < 72; attempt++) {
     const candidate = attempt === 0 ? bestCandidate : generateRandomSeed();
     const d = attempt === 0 ? bestDetails : getSeedDetails({ ...baseParams, seed: candidate });
 
     const exactRepeat = RECENT_SIGNATURE_RING.includes(d.sig);
-    const shaderRepeat = RECENT_SHADER_RING.slice(-4).includes(d.shaderKey);
-    const styleRepeat = isAutoStyle && RECENT_STYLE_RING.includes(d.styleId);
+    const shaderRepeat = isAutoStyle && attempt < 44 && RECENT_SHADER_RING.slice(-6).includes(d.shaderKey);
+    const styleRepeat = isAutoStyle && attempt < 56 && RECENT_STYLE_RING.includes(d.styleId);
     const categoryRepeat =
-      isAutoCategory && isAutoStyle && attempt < 36 && RECENT_CATEGORY_RING.includes(d.category);
-    const compRepeat = isAutoComp && RECENT_COMP_RING.includes(d.compMode);
+      isAutoCategory && isAutoStyle && attempt < 42 && RECENT_CATEGORY_RING.includes(d.category);
+    const compRepeat = isAutoComp && attempt < 48 && RECENT_COMP_RING.includes(d.compMode);
 
     if (!exactRepeat && !shaderRepeat && !styleRepeat && !categoryRepeat && !compRepeat) {
       pushRing(RECENT_SIGNATURE_RING, d.sig, MAX_RECENT_SIGNATURES);
@@ -8029,16 +8052,27 @@ export function generateUniqueNonRepeatingSeed(baseParams: TechBgParams): string
   return bestCandidate;
 }
 
+function deterministicShuffle<T>(items: T[], seedInt: number): T[] {
+  const arr = items.slice();
+  const r = mulberry32(seedInt);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
 /**
- * Creates a genuinely distinct batch variation that rotates categories, styles,
- * camera compositions, color harmonies, warp dynamics, and lighting angles.
+ * Creates a genuinely distinct batch variation using shuffled non-repeating decks across
+ * categories, styles, camera compositions, color harmonies, warp dynamics, and lighting angles.
  */
 export function createBatchItemVariation(
   baseParams: TechBgParams,
   index: number
 ): TechBgParams {
   const colorChoices: ColorStyleOption[] = [
-    'Random / Procedural',
     'Random / Procedural',
     'Blue & Cyan',
     'Midnight Navy & Electric Blue',
@@ -8065,7 +8099,7 @@ export function createBatchItemVariation(
     'Light',
   ];
 
-  const baseSeedHash = hashSeed(baseParams.seed || 'BG-STUDIO');
+  const baseSeedHash = hashSeed(`${baseParams.seed || 'BG-STUDIO'}|batch|${baseParams.category}|${baseParams.styleSelection}`);
   const isAutoCategory =
     !baseParams.category ||
     baseParams.category.startsWith('Auto') ||
@@ -8079,30 +8113,46 @@ export function createBatchItemVariation(
   let nextStyleSelection = baseParams.styleSelection;
 
   if (isAutoCategory && isAutoStyle && !baseParams.customPrompt.trim()) {
-    const catIdx = ((baseSeedHash % BG_TAXONOMY.length) + index * 5) % BG_TAXONOMY.length;
-    const chosenCat = BG_TAXONOMY[catIdx];
-    const styleCycle = Math.floor(index / BG_TAXONOMY.length);
-    const styleIdx = ((baseSeedHash >>> 4) + index + styleCycle * 3) % chosenCat.styles.length;
+    // Shuffle categories once per cycle so consecutive batch items visit EVERY category once
+    // before any category ever repeats, and shuffle each category's styles independently.
+    const catCycle = Math.floor(index / BG_TAXONOMY.length);
+    const shuffledCats = deterministicShuffle(BG_TAXONOMY, (baseSeedHash ^ (catCycle * 0x9e3779b1)) >>> 0);
+    const chosenCat = shuffledCats[index % shuffledCats.length];
+    const shuffledStyles = deterministicShuffle(
+      chosenCat.styles,
+      (hashSeed(chosenCat.name) ^ baseSeedHash) >>> 0
+    );
     nextCategory = chosenCat.name;
-    nextStyleSelection = chosenCat.styles[styleIdx].id;
+    nextStyleSelection = shuffledStyles[catCycle % shuffledStyles.length].id;
   } else if (!isAutoCategory && isAutoStyle && !baseParams.customPrompt.trim()) {
     const chosenCat = BG_TAXONOMY.find((c) => c.name === baseParams.category);
     if (chosenCat && chosenCat.styles.length > 0) {
-      const styleIdx = ((baseSeedHash % chosenCat.styles.length) + index) % chosenCat.styles.length;
-      nextStyleSelection = chosenCat.styles[styleIdx].id;
+      const styleCycle = Math.floor(index / chosenCat.styles.length);
+      const shuffledStyles = deterministicShuffle(
+        chosenCat.styles,
+        (baseSeedHash ^ (styleCycle * 0x85ebca6b)) >>> 0
+      );
+      nextStyleSelection = shuffledStyles[index % shuffledStyles.length].id;
     }
   }
 
   // Respect user's explicit color choice unless Random/Procedural is active
   const nextColor: ColorStyleOption =
     baseParams.colorStyle === 'Random / Procedural'
-      ? colorChoices[(index + (baseSeedHash % colorChoices.length)) % colorChoices.length]
+      ? deterministicShuffle(
+          colorChoices,
+          (baseSeedHash ^ (Math.floor(index / colorChoices.length) * 0xc2b2ae35)) >>> 0
+        )[index % colorChoices.length]
       : baseParams.colorStyle;
 
+  const compCycle = Math.floor(index / ALL_COMPOSITION_MODES.length);
   const nextCompMode: CompositionMode =
     baseParams.compositionMode && baseParams.compositionMode !== 'auto'
       ? baseParams.compositionMode
-      : ALL_COMPOSITION_MODES[(index + (baseSeedHash % ALL_COMPOSITION_MODES.length)) % ALL_COMPOSITION_MODES.length];
+      : deterministicShuffle(
+          ALL_COMPOSITION_MODES,
+          (baseSeedHash ^ (compCycle * 0x27d4eb2f)) >>> 0
+        )[index % ALL_COMPOSITION_MODES.length];
 
   const variationBase: TechBgParams = {
     ...baseParams,
@@ -8116,26 +8166,31 @@ export function createBatchItemVariation(
     ? baseParams.seed
     : generateUniqueNonRepeatingSeed(variationBase);
 
-  // Spread structural geometry, perspective offsets, warp, and lighting cleanly across batch items
+  // Spread structural geometry, perspective offsets, warp, lighting, and subtle hue cleanly
+  const itemRng = mulberry32(hashSeed(`${seed}|var|${index}`));
   const goldenOffset = ((index * 137.508) % 360) | 0;
   return {
     ...variationBase,
     seed,
-    density: Math.round(clamp(28 + ((index * 23 + secureRandomUnit() * 25) % 68), 20, 94)),
-    scale: Math.round(clamp(70 + ((index * 31 + secureRandomUnit() * 26) % 75), 62, 155)),
-    rotation: (baseParams.rotation + goldenOffset + Math.round(secureRandomUnit() * 40)) % 360,
-    offsetX: Math.round(Math.sin(index * 1.7 + secureRandomUnit()) * 55),
-    offsetY: Math.round(Math.cos(index * 2.1 + secureRandomUnit()) * 45),
-    warp: Math.round(clamp(18 + ((index * 29 + secureRandomUnit() * 30) % 74), 14, 92)),
-    lineWeight: Math.round(clamp(72 + ((index * 19 + secureRandomUnit() * 25) % 65), 65, 145)),
-    glowIntensity: Math.round(clamp(32 + ((index * 17 + secureRandomUnit() * 35) % 58), 26, 90)),
-    depth: Math.round(clamp(44 + ((index * 21 + secureRandomUnit() * 25) % 50), 38, 96)),
-    saturation: 100,
-    contrast: 100,
-    brightness: 100,
-    warmth: 0,
+    density: Math.round(clamp(22 + itemRng() * 72, 20, 94)),
+    scale: Math.round(clamp(64 + itemRng() * 92, 62, 158)),
+    rotation: (baseParams.rotation + goldenOffset + Math.round(itemRng() * 54)) % 360,
+    offsetX: Math.round((itemRng() - 0.5) * 140),
+    offsetY: Math.round((itemRng() - 0.5) * 110),
+    warp: Math.round(clamp(16 + itemRng() * 78, 14, 92)),
+    lineWeight: Math.round(clamp(66 + itemRng() * 76, 65, 145)),
+    glowIntensity: Math.round(clamp(28 + itemRng() * 62, 26, 90)),
+    depth: Math.round(clamp(40 + itemRng() * 56, 38, 96)),
+    saturation: Math.round(96 + itemRng() * 14),
+    hueShift:
+      baseParams.colorStyle === 'Random / Procedural'
+        ? Math.round((itemRng() - 0.5) * 24)
+        : Math.round((itemRng() - 0.5) * 8),
+    contrast: Math.round(98 + itemRng() * 10),
+    brightness: Math.round(98 + itemRng() * 6),
+    warmth: Math.round((itemRng() - 0.5) * 10),
     invertColors: false,
-    grain: Math.round(6 + (index % 3) * 2),
+    grain: Math.round(4 + itemRng() * 8),
   };
 }
 

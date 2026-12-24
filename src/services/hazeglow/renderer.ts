@@ -1,5 +1,5 @@
 import { cellGrid } from "./cells";
-import { EFFECTS, MAX_MESH_POINTS, MAX_STOPS, MOTIONS, SHAPES, type GradientConfig } from "./config";
+import { EFFECTS, MAX_MESH_POINTS, MAX_STOPS, MOTIONS, SHAPES, type Effect, type GradientConfig, type Motion } from "./config";
 import { IDLE_POINTER, type PointerState } from "./pointer";
 import { mulberry32 } from "./random";
 import { VERTEX_SHADER, cellShader, compositeShader, fragmentShader } from "./shader";
@@ -9,13 +9,16 @@ export interface RendererOptions {
   preserveDrawingBuffer?: boolean;
   powerPreference?: WebGLPowerPreference;
   failIfMajorPerformanceCaveat?: boolean;
+  initialConfig?: GradientConfig;
 }
 
 export interface Renderer {
   readonly maxSize: number;
+  readonly isSoftware: boolean;
   readonly ready: Promise<boolean>;
   render(config: GradientConfig, time: number, pointer?: PointerState): void;
   flush(): void;
+  waitFrameDone(signal?: AbortSignal): Promise<void>;
   resize(width: number, height: number): void;
   dispose(): void;
 }
@@ -52,7 +55,8 @@ const UNIFORMS = [
 ] as const;
 
 export const MAX_RESTORES = 1;
-const MAIN_POLL_MS = 16;
+const MAX_MAIN_CACHE = 16;
+const MAX_CELL_CACHE = 8;
 const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|lavapipe|basic render|software/i;
 const GENERIC_RENDERER = "WebKit WebGL";
 
@@ -64,33 +68,23 @@ interface Pass {
   uniforms: Uniforms;
 }
 
-interface PendingCells {
-  pending: true;
-  cell: WebGLProgram;
-  composite: WebGLProgram;
-}
-
-interface Parallel {
-  COMPLETION_STATUS_KHR: number;
-}
-
-interface Cells {
-  cell: Pass;
+interface CellTarget {
   composite: Pass;
   texture: WebGLTexture;
   framebuffer: WebGLFramebuffer;
   limit: number;
   width: number;
   height: number;
+  passes: Map<Motion, Pass>;
 }
 
-function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader | null {
+function compile(gl: WebGL2RenderingContext, type: number, source: string, label: string): WebGLShader | null {
   const shader = gl.createShader(type);
   if (!shader) return null;
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) {
-    console.error("[hazeglow] shader compile failed:", gl.getShaderInfoLog(shader));
+    console.error(`[hazeglow] ${label} shader compile failed:`, gl.getShaderInfoLog(shader));
     gl.deleteShader(shader);
     return null;
   }
@@ -103,94 +97,44 @@ function uniformsOf(gl: WebGL2RenderingContext, program: WebGLProgram): Uniforms
   return uniforms;
 }
 
-function startLink(gl: WebGL2RenderingContext, source: string): WebGLProgram | null {
-  const vertex = gl.createShader(gl.VERTEX_SHADER);
-  const fragment = gl.createShader(gl.FRAGMENT_SHADER);
-  const program = gl.createProgram();
-  if (!vertex || !fragment || !program) {
-    if (vertex) gl.deleteShader(vertex);
-    if (fragment) gl.deleteShader(fragment);
-    if (program) gl.deleteProgram(program);
-    return null;
-  }
-  gl.shaderSource(vertex, VERTEX_SHADER);
-  gl.compileShader(vertex);
-  gl.shaderSource(fragment, source);
-  gl.compileShader(fragment);
-  gl.attachShader(program, vertex);
-  gl.attachShader(program, fragment);
-  gl.linkProgram(program);
-  gl.deleteShader(vertex);
-  gl.deleteShader(fragment);
-  return program;
-}
-
-function finishLink(gl: WebGL2RenderingContext, program: WebGLProgram): Pass | null {
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
-    console.error("[hazeglow] program link failed:", gl.getProgramInfoLog(program));
-    gl.deleteProgram(program);
-    return null;
-  }
-  return { program, uniforms: uniformsOf(gl, program) };
-}
-
-function link(gl: WebGL2RenderingContext, source: string): Pass | null {
-  const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
-  const fragment = compile(gl, gl.FRAGMENT_SHADER, source);
+function link(gl: WebGL2RenderingContext, source: string, label: string): Pass | null {
+  const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER, "vertex");
+  const fragment = compile(gl, gl.FRAGMENT_SHADER, source, label);
   if (!vertex || !fragment) {
     if (vertex) gl.deleteShader(vertex);
     if (fragment) gl.deleteShader(fragment);
     return null;
   }
   const program = gl.createProgram();
+  if (!program) {
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    return null;
+  }
   gl.attachShader(program, vertex);
   gl.attachShader(program, fragment);
   gl.linkProgram(program);
   gl.deleteShader(vertex);
   gl.deleteShader(fragment);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
-    console.error("[hazeglow] program link failed:", gl.getProgramInfoLog(program));
+    console.error(`[hazeglow] ${label} program link failed:`, gl.getProgramInfoLog(program));
     gl.deleteProgram(program);
     return null;
   }
   return { program, uniforms: uniformsOf(gl, program) };
 }
 
-function createCells(gl: WebGL2RenderingContext): Cells | null {
-  const cell = link(gl, cellShader());
-  if (!cell) return null;
-  const composite = link(gl, compositeShader());
-  if (!composite) {
-    gl.deleteProgram(cell.program);
-    return null;
-  }
-  return attachTargets(gl, cell, composite);
-}
-
-function startCells(gl: WebGL2RenderingContext, parallel: Parallel | null): Cells | PendingCells | null {
-  if (!parallel) return createCells(gl);
-  const cell = startLink(gl, cellShader());
-  const composite = startLink(gl, compositeShader());
-  if (cell && composite) return { pending: true, cell, composite };
-  if (cell) gl.deleteProgram(cell);
-  if (composite) gl.deleteProgram(composite);
-  return null;
-}
-
-function settleCells(gl: WebGL2RenderingContext, pending: PendingCells, parallel: Parallel): Cells | PendingCells | null {
-  const done = (program: WebGLProgram) => gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR) !== false;
-  if (!done(pending.cell) || !done(pending.composite)) return pending;
-  const cell = finishLink(gl, pending.cell);
-  const composite = finishLink(gl, pending.composite);
-  if (cell && composite) return attachTargets(gl, cell, composite);
-  if (cell) gl.deleteProgram(cell.program);
-  if (composite) gl.deleteProgram(composite.program);
-  return null;
-}
-
-function attachTargets(gl: WebGL2RenderingContext, cell: Pass, composite: Pass): Cells | null {
+function createCellTarget(gl: WebGL2RenderingContext): CellTarget | null {
+  const composite = link(gl, compositeShader(), "composite");
+  if (!composite) return null;
   const texture = gl.createTexture();
   const framebuffer = gl.createFramebuffer();
+  if (!texture || !framebuffer) {
+    gl.deleteProgram(composite.program);
+    if (texture) gl.deleteTexture(texture);
+    if (framebuffer) gl.deleteFramebuffer(framebuffer);
+    return null;
+  }
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -200,99 +144,184 @@ function attachTargets(gl: WebGL2RenderingContext, cell: Pass, composite: Pass):
   const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   if (complete) {
-    return { cell, composite, texture, framebuffer, limit: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number, width: 1, height: 1 };
+    const rawLimit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    const limit = typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 2048;
+    return { composite, texture, framebuffer, limit, width: 1, height: 1, passes: new Map() };
   }
-  gl.deleteProgram(cell.program);
   gl.deleteProgram(composite.program);
   gl.deleteTexture(texture);
   gl.deleteFramebuffer(framebuffer);
   return null;
 }
 
-function deleteCells(gl: WebGL2RenderingContext, cells: Cells): void {
-  gl.deleteProgram(cells.cell.program);
-  gl.deleteProgram(cells.composite.program);
-  gl.deleteTexture(cells.texture);
-  gl.deleteFramebuffer(cells.framebuffer);
+function deleteCellTarget(gl: WebGL2RenderingContext, target: CellTarget): void {
+  if (!gl.isContextLost()) {
+    gl.deleteProgram(target.composite.program);
+    for (const pass of target.passes.values()) gl.deleteProgram(pass.program);
+    gl.deleteTexture(target.texture);
+    gl.deleteFramebuffer(target.framebuffer);
+  }
+  target.passes.clear();
 }
 
 function rendererName(gl: WebGL2RenderingContext): string {
-  const reported: unknown = gl.getParameter(gl.RENDERER);
-  if (typeof reported === "string" && reported !== GENERIC_RENDERER) return reported;
-  const info = gl.getExtension("WEBGL_debug_renderer_info");
-  const unmasked: unknown = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null;
-  return typeof unmasked === "string" ? unmasked : "";
+  try {
+    const reported: unknown = gl.getParameter(gl.RENDERER);
+    if (typeof reported === "string" && reported !== GENERIC_RENDERER) return reported;
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const unmasked: unknown = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null;
+    return typeof unmasked === "string" ? unmasked : "";
+  } catch {
+    return "";
+  }
 }
 
 export function createRenderer(
   canvas: HTMLCanvasElement | OffscreenCanvas,
   options?: RendererOptions,
 ): Renderer | null {
-  const acquired = canvas.getContext("webgl2", {
+  const baseAttrs: WebGLContextAttributes = {
     alpha: false,
     antialias: false,
     depth: false,
     stencil: false,
     preserveDrawingBuffer: options?.preserveDrawingBuffer ?? false,
     powerPreference: options?.powerPreference ?? "low-power",
-    failIfMajorPerformanceCaveat: options?.failIfMajorPerformanceCaveat ?? true,
-  }) as WebGL2RenderingContext | null;
-  if (!acquired) return null;
-  const gl: WebGL2RenderingContext = acquired;
-  if (SOFTWARE_RENDERER.test(rendererName(gl))) {
-    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  };
+  let acquired: WebGL2RenderingContext | null = null;
+  try {
+    acquired = canvas.getContext("webgl2", {
+      ...baseAttrs,
+      failIfMajorPerformanceCaveat: options?.failIfMajorPerformanceCaveat ?? false,
+    }) as WebGL2RenderingContext | null;
+    if (!acquired) {
+      acquired = canvas.getContext("webgl2", {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: options?.preserveDrawingBuffer ?? false,
+        failIfMajorPerformanceCaveat: false,
+      }) as WebGL2RenderingContext | null;
+    }
+    if (!acquired) {
+      acquired = canvas.getContext("webgl2") as WebGL2RenderingContext | null;
+    }
+  } catch (err) {
+    console.warn("[hazeglow] getContext('webgl2') threw:", err);
+    acquired = null;
+  }
+  if (!acquired) {
+    console.warn("[hazeglow] WebGL2 context unavailable in this browser/environment.");
     return null;
   }
+  const gl: WebGL2RenderingContext = acquired;
+  if (gl.isContextLost()) {
+    console.warn("[hazeglow] WebGL2 context was already lost.");
+    return null;
+  }
+  const isSoftware = SOFTWARE_RENDERER.test(rendererName(gl));
 
-  const parallel = gl.getExtension("KHR_parallel_shader_compile") as Parallel | null;
-  let main: Pass | null = null;
-  let pendingMain: WebGLProgram | null = null;
-  if (parallel) pendingMain = startLink(gl, fragmentShader());
-  else main = link(gl, fragmentShader());
-  if (!main && !pendingMain) return null;
-  let settle: (ok: boolean) => void = () => {};
-  const ready = new Promise<boolean>((resolve) => {
-    settle = resolve;
-  });
-  if (main) settle(true);
-  let poll: ReturnType<typeof setTimeout> | null = null;
+  const mainCache = new Map<string, Pass>();
+  const failedKeys = new Set<string>();
+  let fallbackPass: Pass | null = null;
+  let cellTarget: CellTarget | null | undefined;
   let disposed = false;
-  let cells: Cells | PendingCells | null | undefined;
   let losses = 0;
   let last: { config: GradientConfig; time: number; pointer: PointerState } | null = null;
   const palette = new Float32Array(MAX_STOPS * 3);
   const meshPoints = new Float32Array(MAX_MESH_POINTS * 2);
   const meshColors = new Float32Array(MAX_MESH_POINTS * 3);
-  const colors = createColors("ownerDocument" in canvas ? canvas : null, () => {
-    if (last) render(last.config, last.time, last.pointer);
-  });
 
-  function mainReady(): boolean {
-    if (main) return true;
-    if (!pendingMain || !parallel || gl.isContextLost()) return false;
-    if (gl.getProgramParameter(pendingMain, parallel.COMPLETION_STATUS_KHR) === false) return false;
-    const program = pendingMain;
-    pendingMain = null;
-    main = finishLink(gl, program);
-    settle(main !== null);
-    return main !== null;
+  function keyOf(motion: Motion, effect: Effect): string {
+    return `${motion}:${effect}`;
   }
 
-  function watchMain(): void {
-    poll = null;
-    if (disposed) return;
-    if (mainReady()) {
-      if (last) render(last.config, last.time, last.pointer);
-      return;
+  function evictOldestMain(keepKey: string): void {
+    while (mainCache.size > MAX_MAIN_CACHE) {
+      const oldestKey = mainCache.keys().next().value;
+      if (!oldestKey || oldestKey === keepKey) break;
+      const oldest = mainCache.get(oldestKey);
+      mainCache.delete(oldestKey);
+      if (oldest && !gl.isContextLost() && oldest !== fallbackPass) {
+        gl.deleteProgram(oldest.program);
+      }
     }
-    if (pendingMain) poll = setTimeout(watchMain, MAIN_POLL_MS);
   }
+
+  function getOrCompileMain(motion: Motion, effect: Effect): Pass | null {
+    const key = keyOf(motion, effect);
+    const cached = mainCache.get(key);
+    if (cached) {
+      // Refresh LRU order
+      mainCache.delete(key);
+      mainCache.set(key, cached);
+      return cached;
+    }
+    if (!failedKeys.has(key)) {
+      const pass = link(gl, fragmentShader(motion, effect), key);
+      if (pass) {
+        mainCache.set(key, pass);
+        evictOldestMain(key);
+        return pass;
+      }
+      failedKeys.add(key);
+    }
+    // Graceful fallback: drop effect first, then motion, then baseline uber/none
+    if (effect !== "none") {
+      const noFx = getOrCompileMain(motion, "none");
+      if (noFx) return noFx;
+    }
+    if (motion !== "none") {
+      const bare = getOrCompileMain("none", "none");
+      if (bare) return bare;
+    }
+    if (!fallbackPass && !failedKeys.has("uber")) {
+      fallbackPass = link(gl, fragmentShader(), "uber");
+      if (!fallbackPass) failedKeys.add("uber");
+    }
+    return fallbackPass;
+  }
+
+  function getOrCompileCell(target: CellTarget, motion: Motion): Pass | null {
+    const cached = target.passes.get(motion);
+    if (cached) {
+      target.passes.delete(motion);
+      target.passes.set(motion, cached);
+      return cached;
+    }
+    const pass = link(gl, cellShader(motion), `cell:${motion}`);
+    if (!pass) return null;
+    target.passes.set(motion, pass);
+    while (target.passes.size > MAX_CELL_CACHE) {
+      const oldestKey = target.passes.keys().next().value;
+      if (!oldestKey || oldestKey === motion) break;
+      const oldest = target.passes.get(oldestKey);
+      target.passes.delete(oldestKey);
+      if (oldest && !gl.isContextLost()) gl.deleteProgram(oldest.program);
+    }
+    return pass;
+  }
+
+  const initMotion: Motion = options?.initialConfig?.motion ?? "drift";
+  const initEffect: Effect = options?.initialConfig?.effect ?? "none";
+  const initialPass = getOrCompileMain(initMotion, initEffect);
+  if (!initialPass) {
+    console.warn("[hazeglow] Initial WebGL2 shader failed to compile.");
+    return null;
+  }
+  const ready = Promise.resolve(true);
+
+  const colors = createColors("ownerDocument" in canvas ? canvas : null, () => {
+    if (last && !disposed) render(last.config, last.time, last.pointer);
+  });
 
   function render(config: GradientConfig, time: number, pointer: PointerState = IDLE_POINTER): void {
     last = { config, time, pointer };
-    if (gl.isContextLost() || !mainReady()) return;
-    const single = main;
+    if (disposed || gl.isContextLost()) return;
+    const single = getOrCompileMain(config.motion, config.effect);
     if (!single) return;
+
     const stops = config.palette.slice(0, MAX_STOPS);
     stops.forEach((stop, index) => palette.set(colors.get(stop), index * 3));
     const mesh = config.mesh.slice(0, MAX_MESH_POINTS);
@@ -305,10 +334,9 @@ export function createRenderer(
     const width = gl.drawingBufferWidth;
     const height = gl.drawingBufferHeight;
     const grid = cellGrid(config.effect, config.effectSize, width, height);
-    if (grid && cells === undefined) cells = startCells(gl, parallel);
-    if (grid && cells && "pending" in cells && parallel) cells = settleCells(gl, cells, parallel);
-    const ready = cells && !("pending" in cells) ? cells : null;
-    let active: Cells | null = grid && ready && grid.width <= ready.limit && grid.height <= ready.limit ? ready : null;
+    if (grid && cellTarget === undefined) cellTarget = createCellTarget(gl);
+    let active: CellTarget | null =
+      grid && cellTarget && grid.width <= cellTarget.limit && grid.height <= cellTarget.limit ? cellTarget : null;
     if (grid && active) {
       gl.bindTexture(gl.TEXTURE_2D, active.texture);
       if (grid.width > active.width || grid.height > active.height) {
@@ -319,18 +347,21 @@ export function createRenderer(
           active.width = nextWidth;
           active.height = nextHeight;
         } else {
-          deleteCells(gl, active);
-          cells = null;
+          deleteCellTarget(gl, active);
+          cellTarget = null;
           active = null;
         }
       }
     }
     if (grid && active) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, active.framebuffer);
-      draw(active.cell, grid.width, grid.height, config, time, pointer, stops.length, mesh.length);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      draw(active.composite, width, height, config, time, pointer, stops.length, mesh.length);
-      return;
+      const cellPass = getOrCompileCell(active, config.motion);
+      if (cellPass) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, active.framebuffer);
+        draw(cellPass, grid.width, grid.height, config, time, pointer, stops.length, mesh.length);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        draw(active.composite, width, height, config, time, pointer, stops.length, mesh.length);
+        return;
+      }
     }
     draw(single, width, height, config, time, pointer, stops.length, mesh.length);
   }
@@ -354,8 +385,8 @@ export function createRenderer(
     const offset = mulberry32(config.seed);
     gl.uniform2f(uniforms.u_seed, offset() * 100, offset() * 100);
     gl.uniform1ui(uniforms.u_grainSeed, config.seed >>> 0);
-    gl.uniform1i(uniforms.u_shape, SHAPES.indexOf(config.shape));
-    gl.uniform1i(uniforms.u_motion, MOTIONS.indexOf(config.motion));
+    gl.uniform1i(uniforms.u_shape, Math.max(0, SHAPES.indexOf(config.shape)));
+    gl.uniform1i(uniforms.u_motion, Math.max(0, MOTIONS.indexOf(config.motion)));
     gl.uniform2f(uniforms.u_center, config.center[0], config.center[1]);
     gl.uniform2f(uniforms.u_size, config.size[0], config.size[1]);
     gl.uniform1f(uniforms.u_roundness, config.roundness);
@@ -372,7 +403,7 @@ export function createRenderer(
     gl.uniform2fv(uniforms.u_meshPoints, meshPoints);
     gl.uniform3fv(uniforms.u_meshColors, meshColors);
     gl.uniform1i(uniforms.u_meshCount, meshCount);
-    gl.uniform1i(uniforms.u_effect, EFFECTS.indexOf(config.effect));
+    gl.uniform1i(uniforms.u_effect, Math.max(0, EFFECTS.indexOf(config.effect)));
     gl.uniform1f(uniforms.u_effectSize, config.effectSize);
     gl.uniform1f(uniforms.u_effectAmount, config.effectAmount);
     gl.uniform2f(uniforms.u_pointer, pointer.x, pointer.y);
@@ -381,37 +412,71 @@ export function createRenderer(
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
+  function clearPrograms(): void {
+    mainCache.clear();
+    failedKeys.clear();
+    fallbackPass = null;
+    cellTarget = undefined;
+  }
+
   function onContextLost(event: Event): void {
     losses += 1;
     if (losses <= MAX_RESTORES) event.preventDefault();
-    main = null;
-    pendingMain = null;
-    cells = undefined;
+    clearPrograms();
   }
 
   function onContextRestored(): void {
-    if (parallel) {
-      pendingMain = startLink(gl, fragmentShader());
-      if (pendingMain && poll === null) poll = setTimeout(watchMain, MAIN_POLL_MS);
-      return;
-    }
-    main = link(gl, fragmentShader());
-    if (main && last) render(last.config, last.time, last.pointer);
+    if (disposed) return;
+    if (last) render(last.config, last.time, last.pointer);
   }
 
   canvas.addEventListener("webglcontextlost", onContextLost);
   canvas.addEventListener("webglcontextrestored", onContextRestored);
-  if (pendingMain) poll = setTimeout(watchMain, MAIN_POLL_MS);
+
+  const rawMaxRb = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
+  const rawMaxVp = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array | null;
+  const maxRb = typeof rawMaxRb === "number" && Number.isFinite(rawMaxRb) && rawMaxRb > 0 ? rawMaxRb : 4096;
+  const maxVp = rawMaxVp && rawMaxVp.length >= 2 ? [rawMaxVp[0]!, rawMaxVp[1]!] : [maxRb, maxRb];
 
   return {
-    maxSize: Math.min(
-      gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number,
-      ...(gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array),
-    ),
+    maxSize: Math.min(maxRb, ...maxVp),
+    isSoftware,
     ready,
     render,
     flush() {
-      if (!gl.isContextLost()) gl.finish();
+      if (!gl.isContextLost()) gl.flush();
+    },
+    async waitFrameDone(signal?: AbortSignal) {
+      if (gl.isContextLost() || disposed) return;
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (!sync) {
+        gl.flush();
+        await new Promise((r) => setTimeout(r, 16));
+        return;
+      }
+      gl.flush();
+      const startedAt = performance.now();
+      try {
+        while (!gl.isContextLost() && !disposed) {
+          if (signal?.aborted) return;
+          const status = gl.clientWaitSync(sync, 0, 0);
+          if (
+            status === gl.ALREADY_SIGNALED ||
+            status === gl.CONDITION_SATISFIED ||
+            status === gl.WAIT_FAILED
+          ) {
+            return;
+          }
+          if (performance.now() - startedAt > 2000) {
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 12));
+        }
+      } finally {
+        if (!gl.isContextLost()) {
+          gl.deleteSync(sync);
+        }
+      }
     },
     resize(width, height) {
       const nextWidth = Math.max(1, Math.round(width));
@@ -421,23 +486,17 @@ export function createRenderer(
     },
     dispose() {
       disposed = true;
-      if (poll !== null) clearTimeout(poll);
-      poll = null;
-      if (pendingMain) gl.deleteProgram(pendingMain);
-      pendingMain = null;
-      settle(false);
       colors.dispose();
       canvas.removeEventListener("webglcontextlost", onContextLost);
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
-      if (main) gl.deleteProgram(main.program);
-      if (cells && "pending" in cells) {
-        gl.deleteProgram(cells.cell);
-        gl.deleteProgram(cells.composite);
-      } else if (cells && !("pending" in cells)) {
-        deleteCells(gl, cells);
+      if (!gl.isContextLost()) {
+        for (const pass of mainCache.values()) {
+          if (pass !== fallbackPass) gl.deleteProgram(pass.program);
+        }
+        if (fallbackPass) gl.deleteProgram(fallbackPass.program);
       }
-      main = null;
-      cells = undefined;
+      if (cellTarget) deleteCellTarget(gl, cellTarget);
+      clearPrograms();
     },
   };
 }

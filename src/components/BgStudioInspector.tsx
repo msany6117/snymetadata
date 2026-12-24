@@ -126,6 +126,7 @@ interface BgStudioInspectorProps {
   onRunBatch: (qty: number) => void;
   exportActive: boolean;
   onExportFullRes: () => void;
+  theme?: 'dark' | 'light';
 }
 
 const LAYER_LABELS: Array<{
@@ -250,6 +251,7 @@ export default function BgStudioInspector({
   onRunBatch,
   exportActive,
   onExportFullRes,
+  theme = 'dark',
 }: BgStudioInspectorProps) {
   const [showShapeDrawer, setShowShapeDrawer] = useState(false);
   const [shapeFilter, setShapeFilter] = useState<ShapeFilterGroup>('all');
@@ -490,66 +492,89 @@ export default function BgStudioInspector({
   ];
 
   return (
-    <aside className="bg-white border border-slate-200/90 rounded-2xl flex flex-col lg:sticky lg:top-2 lg:h-[calc(100dvh-100px)] lg:max-h-[820px] min-h-[460px] overflow-hidden shadow-xs">
-      {/* Studio Software Inspector Top Bar */}
-      <div className="border-b border-slate-200/90 bg-slate-50/75 px-3 pt-2.5 pb-2 space-y-2 shrink-0">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-6 h-6 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0 shadow-2xs">
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-            </span>
-            <div className="min-w-0">
-              <h3 className="text-xs font-semibold text-slate-900 tracking-tight truncate leading-tight">
-                Studio Inspector
-              </h3>
-              <p className="text-[10px] font-mono tabular-nums text-slate-500 truncate leading-tight">
-                {targetDims.width}×{targetDims.height} · {targetDims.aspectLabel}
-              </p>
-            </div>
+    <aside className="hg-panel rounded-2xl flex flex-col lg:sticky lg:top-4 lg:h-[calc(100dvh-100px)] lg:max-h-[820px] min-h-[460px] overflow-hidden">
+      {/* Hazeglow-style Hardware Inspector Header */}
+      <div
+        className="border-b px-3.5 pt-3 pb-2.5 flex items-center justify-between gap-2 shrink-0"
+        style={{ borderColor: 'var(--hg-line)' }}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="hg-switch-led shrink-0" data-on="true" aria-hidden="true" />
+          <div className="min-w-0">
+            <h3
+              className="text-xs font-semibold tracking-tight truncate leading-tight"
+              style={{ color: 'var(--hg-fg)' }}
+            >
+              Studio Inspector
+            </h3>
+            <p
+              className="text-[10px] font-mono tabular-nums truncate leading-tight mt-0.5"
+              style={{ color: 'var(--hg-muted-fg)' }}
+            >
+              {targetDims.width}×{targetDims.height} · {targetDims.aspectLabel}
+            </p>
           </div>
-
-          <button
-            type="button"
-            onClick={onResetDefaults}
-            title="Reset all adjustments, masks, layers, and elements"
-            className="h-7 px-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-[10px] font-medium text-slate-600 hover:text-slate-900 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
-          >
-            <RotateCcw className="w-3 h-3" />
-            Reset
-          </button>
         </div>
 
-        {/* Software 5-Tab Segmented Rail */}
-        <div className="grid grid-cols-5 gap-0.5 bg-slate-200/70 p-0.5 rounded-xl">
-          {tabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => onTabChange(tab.id)}
-                className={cn(
-                  'py-1.5 px-1 rounded-[9px] text-[10.5px] font-semibold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap',
-                  active
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                )}
-              >
-                {tab.icon}
-                <span>{tab.label}</span>
-                {tab.badge ? (
-                  <span className="text-[9px] font-mono tabular-nums px-1 py-0 rounded bg-slate-900 text-white font-semibold leading-tight">
-                    {tab.badge}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
+        <button
+          type="button"
+          onClick={onResetDefaults}
+          title="Reset all adjustments, masks, layers, and elements"
+          className="hg-bevel-raised h-7 px-2.5 rounded-lg text-[10.5px] font-semibold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap shrink-0 border hover:brightness-110"
+          style={{
+            backgroundColor: 'var(--hg-surface-2)',
+            borderColor: 'var(--hg-line)',
+            color: 'var(--hg-fg)',
+          }}
+        >
+          <RotateCcw className="w-3 h-3" style={{ color: 'var(--hg-muted-fg)' }} />
+          Reset
+        </button>
+      </div>
+
+      {/* Hazeglow-style 5-Tab Underline Rail with Glowing LED Bar */}
+      <div
+        className="grid grid-cols-5 shrink-0 border-b px-1"
+        style={{ borderColor: 'var(--hg-line)' }}
+      >
+        {tabs.map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onTabChange(tab.id)}
+              className="py-2.5 px-1 text-[11px] font-semibold relative flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              style={{ color: active ? 'var(--hg-fg)' : 'var(--hg-muted-fg)' }}
+            >
+              <span className="truncate">{tab.label}</span>
+              {tab.badge ? (
+                <span
+                  className="text-[9px] font-mono tabular-nums font-semibold leading-none"
+                  style={{ color: 'var(--hg-accent)' }}
+                >
+                  {tab.badge}
+                </span>
+              ) : null}
+              {active && (
+                <span
+                  className="absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+                  style={{
+                    backgroundColor: 'var(--hg-accent)',
+                    boxShadow: '0 0 8px var(--hg-led-glow)',
+                  }}
+                />
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* Scrollable Inspector Body */}
-      <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+      <div
+        className="hg-scrollbar flex-1 min-h-0 overflow-y-auto divide-y"
+        style={{ borderColor: 'var(--hg-line-soft)' }}
+      >
         {activeTab === 'design' && (
           <>
             <InspectorSection
@@ -560,22 +585,23 @@ export default function BgStudioInspector({
               rightLabel={`${totalStylesCount} styles`}
             >
               <div className="space-y-1.5">
-                <label className="text-[11px] font-medium text-slate-600 flex items-center justify-between">
+                <label className="text-[11px] font-medium flex items-center justify-between" style={{ color: 'var(--hg-muted-fg)' }}>
                   <span>Category</span>
-                  <span className="text-[10px] font-mono text-slate-400">
+                  <span className="text-[10px] font-mono tabular-nums">
                     {BG_TAXONOMY.length} groups
                   </span>
                 </label>
                 <SearchableCategoryPicker
                   value={params.category}
                   onChange={(val) => updateParam('category', val)}
+                  theme={theme}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-medium text-slate-600 flex items-center justify-between">
+                <label className="text-[11px] font-medium flex items-center justify-between" style={{ color: 'var(--hg-muted-fg)' }}>
                   <span>Pattern / Style</span>
-                  <span className="text-[10px] font-mono text-slate-400">
+                  <span className="text-[10px] font-mono tabular-nums">
                     {totalStylesCount} presets
                   </span>
                 </label>
@@ -583,14 +609,18 @@ export default function BgStudioInspector({
                   category={params.category}
                   value={params.styleSelection}
                   onChange={(val) => updateParam('styleSelection', val)}
+                  theme={theme}
                 />
               </div>
 
               {params.styleSelection === 'badge-burst-shape-patterns' && (
-                <div className="p-2.5 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-2">
+                <div
+                  className="hg-bevel p-2.5 rounded-xl border space-y-2"
+                  style={{ borderColor: 'var(--hg-line)', backgroundColor: 'var(--hg-surface-2)' }}
+                >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
-                      <Shapes className="w-3.5 h-3.5 text-slate-500" />
+                    <span className="text-[11px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--hg-fg)' }}>
+                      <Shapes className="w-3.5 h-3.5" style={{ color: 'var(--hg-muted-fg)' }} />
                       Shape Motif ({BADGE_SHAPES.length})
                     </span>
                     <button
@@ -598,10 +628,22 @@ export default function BgStudioInspector({
                       onClick={() => updateParam('badgeShapeId', 'auto')}
                       className={cn(
                         'px-2 py-0.5 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors',
-                        !params.badgeShapeId || params.badgeShapeId === 'auto'
-                          ? 'bg-slate-900 border-slate-900 text-white'
-                          : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                        (!params.badgeShapeId || params.badgeShapeId === 'auto') && 'hg-bevel-raised'
                       )}
+                      style={{
+                        backgroundColor:
+                          !params.badgeShapeId || params.badgeShapeId === 'auto'
+                            ? 'var(--hg-accent)'
+                            : 'var(--hg-surface)',
+                        borderColor:
+                          !params.badgeShapeId || params.badgeShapeId === 'auto'
+                            ? 'transparent'
+                            : 'var(--hg-line)',
+                        color:
+                          !params.badgeShapeId || params.badgeShapeId === 'auto'
+                            ? 'var(--hg-accent-ink)'
+                            : 'var(--hg-muted-fg)',
+                      }}
                     >
                       Auto Cycle
                     </button>
@@ -621,18 +663,22 @@ export default function BgStudioInspector({
                       ))}
                     </InspectorSelect>
                     <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--hg-muted-fg)' }} />
                       <input
                         type="text"
                         value={shapeSearch}
                         onChange={(e) => setShapeSearch(e.target.value)}
                         placeholder="Find shape..."
-                        className="w-full h-9 pl-8 pr-2.5 bg-white border border-slate-200/90 rounded-xl text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 shadow-2xs"
+                        className="hg-bevel-well w-full h-9 pl-8 pr-2.5 border rounded-lg text-[11px] focus:outline-none"
+                        style={{ borderColor: 'var(--hg-line)', color: 'var(--hg-fg)' }}
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-6 gap-1 max-h-40 overflow-y-auto p-1 bg-white border border-slate-200/80 rounded-xl">
+                  <div
+                    className="hg-scrollbar grid grid-cols-6 gap-1 max-h-40 overflow-y-auto p-1 border rounded-xl"
+                    style={{ borderColor: 'var(--hg-line)', backgroundColor: 'var(--hg-surface)' }}
+                  >
                     {filteredBadgeShapes.map((shape) => {
                       const active = params.badgeShapeId === shape.id;
                       return (
@@ -644,10 +690,13 @@ export default function BgStudioInspector({
                           aria-label={shape.label}
                           className={cn(
                             'aspect-square p-1.5 rounded-lg border flex items-center justify-center cursor-pointer transition-colors',
-                            active
-                              ? 'bg-slate-900 border-slate-900 text-white shadow-2xs'
-                              : 'bg-slate-50/70 hover:bg-slate-100 border-slate-200/80 text-slate-800'
+                            active && 'hg-bevel-raised'
                           )}
+                          style={{
+                            backgroundColor: active ? 'var(--hg-accent)' : 'var(--hg-surface-2)',
+                            borderColor: active ? 'transparent' : 'var(--hg-line-soft)',
+                            color: active ? 'var(--hg-accent-ink)' : 'var(--hg-fg)',
+                          }}
                         >
                           <svg viewBox="-50 -50 100 100" className="w-full h-full fill-current">
                             <path d={getBadgeShapeSvgPath(shape.id)} fillRule="evenodd" />
@@ -656,7 +705,7 @@ export default function BgStudioInspector({
                       );
                     })}
                     {filteredBadgeShapes.length === 0 && (
-                      <div className="col-span-6 py-4 text-center text-[11px] text-slate-400">
+                      <div className="col-span-6 py-4 text-center text-[11px]" style={{ color: 'var(--hg-muted-fg)' }}>
                         No shapes matching &ldquo;{shapeSearch}&rdquo;
                       </div>
                     )}
@@ -665,18 +714,22 @@ export default function BgStudioInspector({
               )}
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-medium text-slate-600 flex items-center justify-between">
+                <label className="text-[11px] font-medium flex items-center justify-between" style={{ color: 'var(--hg-muted-fg)' }}>
                   <span>Color Direction</span>
-                  <span className="text-[10px] font-mono text-slate-400">25 palettes</span>
+                  <span className="text-[10px] font-mono tabular-nums">25 palettes</span>
                 </label>
                 <SearchableColorPicker
                   value={params.colorStyle}
                   onChange={(val) => updateParam('colorStyle', val as ColorStyleOption)}
+                  theme={theme}
                 />
               </div>
 
               {params.colorStyle === 'Custom Palette' && (
-                <div className="grid grid-cols-4 gap-1.5 p-2 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div
+                  className="hg-bevel-well grid grid-cols-4 gap-1.5 p-2 rounded-xl border"
+                  style={{ borderColor: 'var(--hg-line)' }}
+                >
                   {(['primary', 'secondary', 'accent', 'highlight'] as const).map((slot) => (
                     <label
                       key={slot}
@@ -694,9 +747,10 @@ export default function BgStudioInspector({
                             },
                           }))
                         }
-                        className="w-full h-6 rounded-md border border-slate-200 cursor-pointer bg-transparent p-0"
+                        className="w-full h-6 rounded-md border cursor-pointer bg-transparent p-0"
+                        style={{ borderColor: 'var(--hg-line)' }}
                       />
-                      <span className="text-[9.5px] font-medium text-slate-600 capitalize">
+                      <span className="text-[9.5px] font-medium capitalize" style={{ color: 'var(--hg-muted-fg)' }}>
                         {slot}
                       </span>
                     </label>
@@ -714,7 +768,7 @@ export default function BgStudioInspector({
             >
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600 block">
+                  <label className="text-[11px] font-medium block" style={{ color: 'var(--hg-muted-fg)' }}>
                     Complexity
                   </label>
                   <InspectorSelect
@@ -734,7 +788,7 @@ export default function BgStudioInspector({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600 block">
+                  <label className="text-[11px] font-medium block" style={{ color: 'var(--hg-muted-fg)' }}>
                     Aspect Ratio
                   </label>
                   <InspectorSelect
@@ -756,8 +810,13 @@ export default function BgStudioInspector({
               </div>
 
               {params.aspectRatio === 'Custom' && (
-                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200/80">
-                  <span className="text-[11px] font-medium text-slate-600">Custom Ratio</span>
+                <div
+                  className="hg-bevel flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border"
+                  style={{ borderColor: 'var(--hg-line)', backgroundColor: 'var(--hg-surface-2)' }}
+                >
+                  <span className="text-[11px] font-medium" style={{ color: 'var(--hg-muted-fg)' }}>
+                    Custom Ratio
+                  </span>
                   <div className="flex items-center gap-1.5">
                     <input
                       type="number"
@@ -770,9 +829,10 @@ export default function BgStudioInspector({
                           Math.min(100, Math.max(1, Number(e.target.value) || 1))
                         )
                       }
-                      className="w-14 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums focus:outline-none focus:border-slate-900"
+                      className="hg-bevel-well w-14 px-2 py-1 border rounded-lg text-xs font-mono tabular-nums focus:outline-none"
+                      style={{ borderColor: 'var(--hg-line)', color: 'var(--hg-fg)' }}
                     />
-                    <span className="text-xs text-slate-400">:</span>
+                    <span className="text-xs" style={{ color: 'var(--hg-muted-fg)' }}>:</span>
                     <input
                       type="number"
                       min={1}
@@ -784,14 +844,15 @@ export default function BgStudioInspector({
                           Math.min(100, Math.max(1, Number(e.target.value) || 1))
                         )
                       }
-                      className="w-14 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums focus:outline-none focus:border-slate-900"
+                      className="hg-bevel-well w-14 px-2 py-1 border rounded-lg text-xs font-mono tabular-nums focus:outline-none"
+                      style={{ borderColor: 'var(--hg-line)', color: 'var(--hg-fg)' }}
                     />
                   </div>
                 </div>
               )}
 
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600 block">
+                <label className="text-[11px] font-medium block" style={{ color: 'var(--hg-muted-fg)' }}>
                   Output Resolution
                 </label>
                 <InspectorSelect
@@ -807,8 +868,13 @@ export default function BgStudioInspector({
               </div>
 
               {params.resolutionPreset === 'Custom' && (
-                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200/80">
-                  <span className="text-[11px] font-medium text-slate-600">Pixels (W × H)</span>
+                <div
+                  className="hg-bevel flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border"
+                  style={{ borderColor: 'var(--hg-line)', backgroundColor: 'var(--hg-surface-2)' }}
+                >
+                  <span className="text-[11px] font-medium" style={{ color: 'var(--hg-muted-fg)' }}>
+                    Pixels (W × H)
+                  </span>
                   <div className="flex items-center gap-1.5">
                     <input
                       type="number"
@@ -821,9 +887,10 @@ export default function BgStudioInspector({
                           Math.max(320, Math.min(12000, Number(e.target.value) || 3840))
                         )
                       }
-                      className="w-20 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums focus:outline-none focus:border-slate-900"
+                      className="hg-bevel-well w-20 px-2 py-1 border rounded-lg text-xs font-mono tabular-nums focus:outline-none"
+                      style={{ borderColor: 'var(--hg-line)', color: 'var(--hg-fg)' }}
                     />
-                    <span className="text-xs text-slate-400">×</span>
+                    <span className="text-xs" style={{ color: 'var(--hg-muted-fg)' }}>×</span>
                     <input
                       type="number"
                       min={320}
@@ -835,7 +902,8 @@ export default function BgStudioInspector({
                           Math.max(320, Math.min(12000, Number(e.target.value) || 2160))
                         )
                       }
-                      className="w-20 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums focus:outline-none focus:border-slate-900"
+                      className="hg-bevel-well w-20 px-2 py-1 border rounded-lg text-xs font-mono tabular-nums focus:outline-none"
+                      style={{ borderColor: 'var(--hg-line)', color: 'var(--hg-fg)' }}
                     />
                   </div>
                 </div>
@@ -854,7 +922,7 @@ export default function BgStudioInspector({
             >
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600 block">
+                  <label className="text-[11px] font-medium block" style={{ color: 'var(--hg-muted-fg)' }}>
                     Camera Framing
                   </label>
                   <InspectorSelect
@@ -874,7 +942,7 @@ export default function BgStudioInspector({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600 block">
+                  <label className="text-[11px] font-medium block" style={{ color: 'var(--hg-muted-fg)' }}>
                     Symmetry Mirror
                   </label>
                   <InspectorSelect
@@ -1014,7 +1082,8 @@ export default function BgStudioInspector({
                       layerConfig: { ...DEFAULT_LAYER_CONFIG },
                     }));
                   }}
-                  className="text-[10px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                  className="text-[10px] font-medium cursor-pointer hover:opacity-100 opacity-80 transition-opacity"
+                  style={{ color: 'var(--hg-accent)' }}
                 >
                   Reset 100%
                 </button>
@@ -1027,7 +1096,11 @@ export default function BgStudioInspector({
                   return (
                     <div
                       key={item.key}
-                      className="px-2.5 py-2 rounded-xl border border-slate-200/80 bg-slate-50/50 space-y-1.5"
+                      className="hg-bevel px-2.5 py-2 rounded-lg border space-y-1.5"
+                      style={{
+                        borderColor: 'var(--hg-line)',
+                        backgroundColor: 'var(--hg-surface)',
+                      }}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -1037,10 +1110,12 @@ export default function BgStudioInspector({
                             title={visible ? 'Hide layer' : 'Show layer'}
                             className={cn(
                               'p-1 rounded-md border cursor-pointer transition-colors shrink-0',
-                              visible
-                                ? 'bg-white border-slate-200 text-slate-700'
-                                : 'bg-slate-200/80 border-slate-300 text-slate-400'
+                              visible ? 'hg-bevel-raised' : 'hg-bevel-well opacity-60'
                             )}
+                            style={{
+                              borderColor: 'var(--hg-line)',
+                              color: visible ? 'var(--hg-fg)' : 'var(--hg-muted-fg)',
+                            }}
                           >
                             {visible ? (
                               <Eye className="w-3 h-3" />
@@ -1048,12 +1123,23 @@ export default function BgStudioInspector({
                               <EyeOff className="w-3 h-3" />
                             )}
                           </button>
-                          <span className="text-slate-400 shrink-0">{item.icon}</span>
-                          <span className="text-[11px] font-medium text-slate-800 truncate">
+                          <span
+                            className="shrink-0"
+                            style={{ color: visible ? 'var(--hg-accent)' : 'var(--hg-muted-fg)' }}
+                          >
+                            {item.icon}
+                          </span>
+                          <span
+                            className="text-[11px] font-medium truncate"
+                            style={{ color: visible ? 'var(--hg-fg)' : 'var(--hg-muted-fg)' }}
+                          >
                             {item.label}
                           </span>
                         </div>
-                        <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-700 shrink-0">
+                        <span
+                          className="text-[11px] font-mono tabular-nums font-semibold shrink-0"
+                          style={{ color: 'var(--hg-fg)' }}
+                        >
                           {val}%
                         </span>
                       </div>
@@ -1063,7 +1149,7 @@ export default function BgStudioInspector({
                         max={100}
                         value={val}
                         onChange={(e) => updateLayer(item.key, Number(e.target.value))}
-                        className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-900"
+                        className="hg-slider w-full"
                       />
                     </div>
                   );
@@ -1084,7 +1170,8 @@ export default function BgStudioInspector({
                       e.stopPropagation();
                       updateClearZone({ preset: 'none' });
                     }}
-                    className="text-[10px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                    className="text-[10px] font-semibold cursor-pointer hover:opacity-100 opacity-80 transition-opacity"
+                    style={{ color: 'var(--hg-accent)' }}
                   >
                     Clear
                   </button>
@@ -1092,7 +1179,10 @@ export default function BgStudioInspector({
               }
             >
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600 block">
+                <label
+                  className="text-[11px] font-medium block"
+                  style={{ color: 'var(--hg-muted-fg)' }}
+                >
                   Copy-Space Zone Position
                 </label>
                 <InspectorSelect
@@ -1146,7 +1236,7 @@ export default function BgStudioInspector({
                       e.stopPropagation();
                       clearAllMasks();
                     }}
-                    className="text-[10px] font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
+                    className="text-[10px] font-semibold text-rose-400 hover:text-rose-300 cursor-pointer transition-colors"
                   >
                     Clear ({eraseMasks.length})
                   </button>
@@ -1154,7 +1244,10 @@ export default function BgStudioInspector({
               }
             >
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600 block">
+                <label
+                  className="text-[11px] font-medium block"
+                  style={{ color: 'var(--hg-muted-fg)' }}
+                >
                   Mask Action Mode
                 </label>
                 <InspectorSelect
@@ -1174,13 +1267,27 @@ export default function BgStudioInspector({
                   type="button"
                   onClick={() => onToolChange(activeTool === 'brush' ? 'focal' : 'brush')}
                   className={cn(
-                    'h-8 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap',
+                    'h-8 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap',
                     activeTool === 'brush'
                       ? maskMode === 'erase'
-                        ? 'bg-rose-600 border-rose-600 text-white'
-                        : 'bg-slate-900 border-slate-900 text-white'
-                      : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                        ? 'bg-rose-600 border-rose-500 text-white'
+                        : ''
+                      : 'hg-bevel-raised hover:brightness-110'
                   )}
+                  style={
+                    activeTool === 'brush'
+                      ? maskMode === 'erase'
+                        ? undefined
+                        : {
+                            backgroundColor: 'var(--hg-accent)',
+                            borderColor: 'var(--hg-accent)',
+                            color: 'var(--hg-accent-ink)',
+                          }
+                      : {
+                          borderColor: 'var(--hg-line)',
+                          color: 'var(--hg-fg)',
+                        }
+                  }
                 >
                   <Eraser className="w-3.5 h-3.5" />
                   {maskMode === 'erase' ? 'Erase Brush' : 'Patch Brush'}
@@ -1189,13 +1296,27 @@ export default function BgStudioInspector({
                   type="button"
                   onClick={() => onToolChange(activeTool === 'box' ? 'focal' : 'box')}
                   className={cn(
-                    'h-8 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap',
+                    'h-8 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap',
                     activeTool === 'box'
                       ? maskMode === 'erase'
-                        ? 'bg-rose-600 border-rose-600 text-white'
-                        : 'bg-slate-900 border-slate-900 text-white'
-                      : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                        ? 'bg-rose-600 border-rose-500 text-white'
+                        : ''
+                      : 'hg-bevel-raised hover:brightness-110'
                   )}
+                  style={
+                    activeTool === 'box'
+                      ? maskMode === 'erase'
+                        ? undefined
+                        : {
+                            backgroundColor: 'var(--hg-accent)',
+                            borderColor: 'var(--hg-accent)',
+                            color: 'var(--hg-accent-ink)',
+                          }
+                      : {
+                          borderColor: 'var(--hg-line)',
+                          color: 'var(--hg-fg)',
+                        }
+                  }
                 >
                   <SquareDashedMousePointer className="w-3.5 h-3.5" />
                   {maskMode === 'erase' ? 'Box Remove' : 'Box Patch'}
@@ -1205,11 +1326,17 @@ export default function BgStudioInspector({
               {(activeTool === 'brush' || activeTool === 'box') && (
                 <div
                   className={cn(
-                    'p-2.5 rounded-xl border space-y-2',
-                    maskMode === 'erase'
-                      ? 'bg-rose-50/60 border-rose-200/80'
-                      : 'bg-slate-50 border-slate-200/90'
+                    'p-2.5 rounded-lg border space-y-2',
+                    maskMode === 'erase' ? 'bg-rose-500/10 border-rose-500/35' : 'hg-bevel-well'
                   )}
+                  style={
+                    maskMode === 'erase'
+                      ? undefined
+                      : {
+                          borderColor: 'var(--hg-accent)',
+                          backgroundColor: 'var(--hg-surface)',
+                        }
+                  }
                 >
                   {activeTool === 'brush' && (
                     <InspectorSlider
@@ -1232,7 +1359,10 @@ export default function BgStudioInspector({
                     onChange={onBrushFeatherChange}
                   />
                   {maskMode !== 'erase' && (
-                    <div className="space-y-2 pt-1.5 border-t border-slate-200/80">
+                    <div
+                      className="space-y-2 pt-1.5 border-t"
+                      style={{ borderColor: 'var(--hg-line-soft)' }}
+                    >
                       <InspectorSlider
                         label="Patch Strength"
                         value={maskPatchOpacity}
@@ -1243,17 +1373,24 @@ export default function BgStudioInspector({
                         onChange={onMaskPatchOpacityChange}
                       />
                       {maskMode === 'patch-color' && (
-                        <label className="flex items-center justify-between text-[11px] font-medium text-slate-700 cursor-pointer">
+                        <label
+                          className="flex items-center justify-between text-[11px] font-medium cursor-pointer"
+                          style={{ color: 'var(--hg-fg)' }}
+                        >
                           <span>Fill / Replace Color</span>
                           <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-[10px] uppercase text-slate-500">
+                            <span
+                              className="font-mono text-[10px] uppercase"
+                              style={{ color: 'var(--hg-muted-fg)' }}
+                            >
                               {maskPatchColor}
                             </span>
                             <input
                               type="color"
                               value={maskPatchColor}
                               onChange={(e) => onMaskPatchColorChange(e.target.value)}
-                              className="w-6 h-5 rounded border border-slate-300 cursor-pointer bg-transparent p-0"
+                              className="w-6 h-5 rounded border cursor-pointer bg-transparent p-0"
+                              style={{ borderColor: 'var(--hg-line)' }}
                             />
                           </div>
                         </label>
@@ -1264,32 +1401,38 @@ export default function BgStudioInspector({
               )}
 
               {eraseMasks.length > 0 && (
-                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                <div className="hg-scrollbar space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
                   {eraseMasks.map((mask: EraseMaskRegion, idx: number) => {
                     const effectiveMode = mask.mode || 'erase';
                     return (
                       <div
                         key={mask.id}
-                        className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-1.5 text-[11px]"
+                        className="hg-bevel px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-1.5 text-[11px]"
+                        style={{
+                          borderColor: 'var(--hg-line)',
+                          backgroundColor: 'var(--hg-surface)',
+                        }}
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
                           <button
                             type="button"
                             onClick={() => toggleMask(mask.id)}
-                            className="text-slate-500 hover:text-slate-900 cursor-pointer shrink-0"
+                            className="cursor-pointer shrink-0 hover:opacity-100 opacity-80"
+                            style={{ color: mask.enabled ? 'var(--hg-accent)' : 'var(--hg-muted-fg)' }}
                             title={mask.enabled ? 'Disable mask' : 'Enable mask'}
                           >
                             {mask.enabled ? (
-                              <Eye className="w-3.5 h-3.5 text-slate-900" />
+                              <Eye className="w-3.5 h-3.5" />
                             ) : (
-                              <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+                              <EyeOff className="w-3.5 h-3.5" />
                             )}
                           </button>
                           <span
                             className={cn(
                               'font-medium truncate',
-                              mask.enabled ? 'text-slate-800' : 'text-slate-400 line-through'
+                              !mask.enabled && 'opacity-45 line-through'
                             )}
+                            style={{ color: 'var(--hg-fg)' }}
                           >
                             {mask.kind === 'brush' ? 'Brush' : 'Box'} #{idx + 1}
                           </span>
@@ -1306,7 +1449,12 @@ export default function BgStudioInspector({
                               })
                             }
                             aria-label="Mask action mode"
-                            className="px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded-md text-[10px] font-medium text-slate-700 focus:outline-none focus:border-slate-900"
+                            className="hg-bevel-well px-1.5 py-0.5 border rounded-md text-[10px] font-medium focus:outline-none"
+                            style={{
+                              borderColor: 'var(--hg-line)',
+                              backgroundColor: 'var(--hg-surface-2)',
+                              color: 'var(--hg-fg)',
+                            }}
                           >
                             <option value="erase">Erase</option>
                             <option value="patch-color">Color</option>
@@ -1317,7 +1465,8 @@ export default function BgStudioInspector({
                               type="button"
                               onClick={() => onConvertMaskToElement(mask.id, 'glass-panel')}
                               title="Replace box area with editable element"
-                              className="p-1 rounded-md hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer"
+                              className="p-1 rounded-md cursor-pointer hover:opacity-100 opacity-75 transition-opacity"
+                              style={{ color: 'var(--hg-accent)' }}
                             >
                               <Replace className="w-3 h-3" />
                             </button>
@@ -1325,7 +1474,8 @@ export default function BgStudioInspector({
                           <button
                             type="button"
                             onClick={() => deleteMask(mask.id)}
-                            className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                            className="p-1 hover:text-rose-400 cursor-pointer transition-colors"
+                            style={{ color: 'var(--hg-muted-fg)' }}
                             title="Remove mask"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1352,9 +1502,15 @@ export default function BgStudioInspector({
                     type="button"
                     onClick={() => addCustomElement(tpl)}
                     title={`Add ${tpl.label}`}
-                    className="py-2 px-1 rounded-xl border border-slate-200/90 bg-slate-50/70 hover:bg-slate-900 hover:border-slate-900 hover:text-white text-[10px] font-medium text-slate-700 flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
+                    className="hg-bevel-raised py-2 px-1 rounded-lg border text-[10px] font-medium flex flex-col items-center justify-center gap-1 cursor-pointer transition-all hover:brightness-110"
+                    style={{
+                      borderColor: 'var(--hg-line)',
+                      color: 'var(--hg-fg)',
+                    }}
                   >
-                    <span className="opacity-80">{tpl.icon}</span>
+                    <span className="opacity-85" style={{ color: 'var(--hg-accent)' }}>
+                      {tpl.icon}
+                    </span>
                     <span className="truncate w-full text-center px-0.5">{tpl.label}</span>
                   </button>
                 ))}
@@ -1364,22 +1520,33 @@ export default function BgStudioInspector({
                 <button
                   type="button"
                   onClick={() => setShowShapeDrawer((v) => !v)}
-                  className="w-full h-9 px-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-between text-[11px] font-semibold text-slate-800 cursor-pointer transition-colors shadow-2xs"
+                  className="hg-bevel-raised w-full h-9 px-3 rounded-lg border flex items-center justify-between text-[11px] font-semibold cursor-pointer transition-all hover:brightness-110"
+                  style={{
+                    borderColor: 'var(--hg-line)',
+                    color: 'var(--hg-fg)',
+                  }}
                 >
                   <span className="flex items-center gap-2">
-                    <Shapes className="w-3.5 h-3.5 text-slate-500" />
+                    <Shapes className="w-3.5 h-3.5" style={{ color: 'var(--hg-accent)' }} />
                     Icon &amp; Geo Shapes Library ({BADGE_SHAPES.length})
                   </span>
                   <ChevronDown
                     className={cn(
-                      'w-3.5 h-3.5 text-slate-400 transition-transform',
+                      'w-3.5 h-3.5 transition-transform',
                       showShapeDrawer && 'rotate-180'
                     )}
+                    style={{ color: 'var(--hg-muted-fg)' }}
                   />
                 </button>
 
                 {showShapeDrawer && (
-                  <div className="p-2 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-2">
+                  <div
+                    className="hg-bevel-well p-2 rounded-lg border space-y-2"
+                    style={{
+                      borderColor: 'var(--hg-line)',
+                      backgroundColor: 'var(--hg-surface)',
+                    }}
+                  >
                     <div className="grid grid-cols-[1fr_1fr] gap-1.5">
                       <InspectorSelect
                         icon={<Shapes className="w-3.5 h-3.5" />}
@@ -1394,18 +1561,32 @@ export default function BgStudioInspector({
                         ))}
                       </InspectorSelect>
                       <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Search
+                          className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                          style={{ color: 'var(--hg-muted-fg)' }}
+                        />
                         <input
                           type="text"
                           value={shapeSearch}
                           onChange={(e) => setShapeSearch(e.target.value)}
                           placeholder="Search shapes..."
-                          className="w-full h-9 pl-8 pr-2.5 bg-white border border-slate-200/90 rounded-xl text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 shadow-2xs"
+                          className="hg-bevel-well w-full h-9 pl-8 pr-2.5 border rounded-lg text-[11px] focus:outline-none"
+                          style={{
+                            borderColor: 'var(--hg-line)',
+                            backgroundColor: 'var(--hg-surface-2)',
+                            color: 'var(--hg-fg)',
+                          }}
                         />
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-6 gap-1 max-h-44 overflow-y-auto p-1 bg-white border border-slate-200/80 rounded-xl">
+                    <div
+                      className="hg-scrollbar grid grid-cols-6 gap-1 max-h-44 overflow-y-auto p-1 border rounded-lg"
+                      style={{
+                        borderColor: 'var(--hg-line)',
+                        backgroundColor: 'var(--hg-surface-2)',
+                      }}
+                    >
                       {filteredBadgeShapes.map((shape) => (
                         <button
                           key={shape.id}
@@ -1413,7 +1594,11 @@ export default function BgStudioInspector({
                           onClick={() => addBadgeShapeElement(shape)}
                           title={`Add ${shape.label}`}
                           aria-label={`Add ${shape.label}`}
-                          className="aspect-square p-1.5 rounded-lg border border-slate-200/80 bg-slate-50/70 hover:bg-slate-900 hover:border-slate-900 hover:text-white text-slate-800 flex items-center justify-center cursor-pointer transition-colors"
+                          className="hg-bevel-raised aspect-square p-1.5 rounded-md border flex items-center justify-center cursor-pointer transition-all hover:brightness-125"
+                          style={{
+                            borderColor: 'var(--hg-line)',
+                            color: 'var(--hg-fg)',
+                          }}
                         >
                           <svg viewBox="-50 -50 100 100" className="w-full h-full fill-current">
                             <path d={getBadgeShapeSvgPath(shape.id)} fillRule="evenodd" />
@@ -1421,7 +1606,10 @@ export default function BgStudioInspector({
                         </button>
                       ))}
                       {filteredBadgeShapes.length === 0 && (
-                        <div className="col-span-6 py-4 text-center text-[11px] text-slate-400">
+                        <div
+                          className="col-span-6 py-4 text-center text-[11px]"
+                          style={{ color: 'var(--hg-muted-fg)' }}
+                        >
                           No shapes matching &ldquo;{shapeSearch}&rdquo;
                         </div>
                       )}
@@ -1432,7 +1620,7 @@ export default function BgStudioInspector({
 
               {customElements.length > 0 && (
                 <div className="space-y-2 pt-1">
-                  <div className="space-y-1 max-h-36 overflow-y-auto">
+                  <div className="hg-scrollbar space-y-1 max-h-36 overflow-y-auto pr-0.5">
                     {customElements.map((el, idx) => {
                       const isSel = activeElement?.id === el.id;
                       return (
@@ -1443,16 +1631,22 @@ export default function BgStudioInspector({
                             onToolChange('element');
                           }}
                           className={cn(
-                            'px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-1.5 text-[11px] cursor-pointer transition-colors',
-                            isSel
-                              ? 'bg-slate-900 border-slate-900 text-white'
-                              : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-800'
+                            'px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-1.5 text-[11px] cursor-pointer transition-colors',
+                            isSel ? 'hg-bevel-raised' : 'hg-bevel hover:brightness-105'
                           )}
+                          style={{
+                            borderColor: isSel ? 'var(--hg-accent)' : 'var(--hg-line)',
+                            backgroundColor: isSel ? 'var(--hg-surface-2)' : 'var(--hg-surface)',
+                            color: 'var(--hg-fg)',
+                          }}
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <span
-                              className="w-3 h-3 rounded-full border border-white/40 shrink-0"
-                              style={{ backgroundColor: el.color }}
+                              className="w-3 h-3 rounded-full border shrink-0"
+                              style={{
+                                backgroundColor: el.color,
+                                borderColor: 'var(--hg-line)',
+                              }}
                             />
                             <span
                               className={cn(
@@ -1471,12 +1665,8 @@ export default function BgStudioInspector({
                               type="button"
                               disabled={idx === 0}
                               onClick={() => moveElementOrder(el.id, -1)}
-                              className={cn(
-                                'p-1 disabled:opacity-25 cursor-pointer',
-                                isSel
-                                  ? 'text-slate-300 hover:text-white'
-                                  : 'text-slate-400 hover:text-slate-900'
-                              )}
+                              className="p-1 disabled:opacity-25 cursor-pointer hover:opacity-100 opacity-75"
+                              style={{ color: 'var(--hg-muted-fg)' }}
                               title="Send backward"
                             >
                               <ArrowDown className="w-3 h-3" />
@@ -1485,12 +1675,8 @@ export default function BgStudioInspector({
                               type="button"
                               disabled={idx === customElements.length - 1}
                               onClick={() => moveElementOrder(el.id, 1)}
-                              className={cn(
-                                'p-1 disabled:opacity-25 cursor-pointer',
-                                isSel
-                                  ? 'text-slate-300 hover:text-white'
-                                  : 'text-slate-400 hover:text-slate-900'
-                              )}
+                              className="p-1 disabled:opacity-25 cursor-pointer hover:opacity-100 opacity-75"
+                              style={{ color: 'var(--hg-muted-fg)' }}
                               title="Bring forward"
                             >
                               <ArrowUp className="w-3 h-3" />
@@ -1498,12 +1684,8 @@ export default function BgStudioInspector({
                             <button
                               type="button"
                               onClick={() => updateElement(el.id, { enabled: !el.enabled })}
-                              className={cn(
-                                'p-1 cursor-pointer',
-                                isSel
-                                  ? 'text-slate-300 hover:text-white'
-                                  : 'text-slate-500 hover:text-slate-900'
-                              )}
+                              className="p-1 cursor-pointer hover:opacity-100 opacity-75"
+                              style={{ color: el.enabled ? 'var(--hg-accent)' : 'var(--hg-muted-fg)' }}
                               title={el.enabled ? 'Hide element' : 'Show element'}
                             >
                               {el.enabled ? (
@@ -1515,12 +1697,8 @@ export default function BgStudioInspector({
                             <button
                               type="button"
                               onClick={() => duplicateElement(el)}
-                              className={cn(
-                                'p-1 cursor-pointer',
-                                isSel
-                                  ? 'text-slate-300 hover:text-white'
-                                  : 'text-slate-500 hover:text-slate-900'
-                              )}
+                              className="p-1 cursor-pointer hover:opacity-100 opacity-75"
+                              style={{ color: 'var(--hg-muted-fg)' }}
                               title="Duplicate element"
                             >
                               <Copy className="w-3 h-3" />
@@ -1528,12 +1706,8 @@ export default function BgStudioInspector({
                             <button
                               type="button"
                               onClick={() => removeElement(el.id)}
-                              className={cn(
-                                'p-1 cursor-pointer',
-                                isSel
-                                  ? 'text-slate-300 hover:text-rose-300'
-                                  : 'text-slate-400 hover:text-rose-600'
-                              )}
+                              className="p-1 cursor-pointer hover:text-rose-400 transition-colors"
+                              style={{ color: 'var(--hg-muted-fg)' }}
                               title="Delete element"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -1545,7 +1719,13 @@ export default function BgStudioInspector({
                   </div>
 
                   {activeElement && (
-                    <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/75 space-y-2.5">
+                    <div
+                      className="hg-bevel-well p-2.5 rounded-lg border space-y-2.5"
+                      style={{
+                        borderColor: 'var(--hg-line)',
+                        backgroundColor: 'var(--hg-surface)',
+                      }}
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <div className="relative flex-1">
                           <select
@@ -1575,7 +1755,12 @@ export default function BgStudioInspector({
                               });
                             }}
                             aria-label="Change element shape"
-                            className="w-full h-8 pl-2.5 pr-7 bg-white border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 appearance-none focus:outline-none focus:border-slate-900"
+                            className="hg-bevel-well w-full h-8 pl-2.5 pr-7 border rounded-md text-[11px] font-medium appearance-none focus:outline-none"
+                            style={{
+                              borderColor: 'var(--hg-line)',
+                              backgroundColor: 'var(--hg-surface-2)',
+                              color: 'var(--hg-fg)',
+                            }}
                           >
                             <optgroup label="Studio Elements">
                               {ELEMENT_TEMPLATES.map((t) => (
@@ -1592,7 +1777,10 @@ export default function BgStudioInspector({
                               ))}
                             </optgroup>
                           </select>
-                          <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <ChevronDown
+                            className="w-3.5 h-3.5 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"
+                            style={{ color: 'var(--hg-muted-fg)' }}
+                          />
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
@@ -1604,11 +1792,21 @@ export default function BgStudioInspector({
                             aria-pressed={Boolean(activeElement.flipX)}
                             title="Flip element horizontally"
                             className={cn(
-                              'p-1.5 border rounded-lg cursor-pointer transition-colors',
-                              activeElement.flipX
-                                ? 'bg-slate-900 border-slate-900 text-white'
-                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                              'p-1.5 border rounded-md cursor-pointer transition-colors',
+                              activeElement.flipX ? '' : 'hg-bevel-raised hover:brightness-110'
                             )}
+                            style={
+                              activeElement.flipX
+                                ? {
+                                    backgroundColor: 'var(--hg-accent)',
+                                    borderColor: 'var(--hg-accent)',
+                                    color: 'var(--hg-accent-ink)',
+                                  }
+                                : {
+                                    borderColor: 'var(--hg-line)',
+                                    color: 'var(--hg-fg)',
+                                  }
+                            }
                           >
                             <FlipHorizontal className="w-3 h-3" />
                           </button>
@@ -1620,11 +1818,21 @@ export default function BgStudioInspector({
                             aria-pressed={Boolean(activeElement.flipY)}
                             title="Flip element vertically"
                             className={cn(
-                              'p-1.5 border rounded-lg cursor-pointer transition-colors',
-                              activeElement.flipY
-                                ? 'bg-slate-900 border-slate-900 text-white'
-                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                              'p-1.5 border rounded-md cursor-pointer transition-colors',
+                              activeElement.flipY ? '' : 'hg-bevel-raised hover:brightness-110'
                             )}
+                            style={
+                              activeElement.flipY
+                                ? {
+                                    backgroundColor: 'var(--hg-accent)',
+                                    borderColor: 'var(--hg-accent)',
+                                    color: 'var(--hg-accent-ink)',
+                                  }
+                                : {
+                                    borderColor: 'var(--hg-line)',
+                                    color: 'var(--hg-fg)',
+                                  }
+                            }
                           >
                             <FlipVertical className="w-3 h-3" />
                           </button>
@@ -1635,7 +1843,8 @@ export default function BgStudioInspector({
                               updateElement(activeElement.id, { color: e.target.value })
                             }
                             title="Element color"
-                            className="w-7 h-7 rounded-lg border border-slate-300 cursor-pointer bg-transparent p-0"
+                            className="w-7 h-7 rounded-md border cursor-pointer bg-transparent p-0"
+                            style={{ borderColor: 'var(--hg-line)' }}
                           />
                         </div>
                       </div>
@@ -1735,7 +1944,8 @@ export default function BgStudioInspector({
                         useCustomBaseColor: false,
                       }));
                     }}
-                    className="text-[10px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                    className="text-[10px] font-semibold cursor-pointer hover:opacity-100 opacity-80 transition-opacity"
+                    style={{ color: 'var(--hg-accent)' }}
                   >
                     Restore Auto
                   </button>
@@ -1754,17 +1964,27 @@ export default function BgStudioInspector({
                 ).map(([slot, label]) => (
                   <label
                     key={slot}
-                    className="flex flex-col items-center gap-1 p-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 hover:bg-white hover:border-slate-300 cursor-pointer transition-colors"
+                    className="hg-bevel flex flex-col items-center gap-1 p-1.5 rounded-lg border cursor-pointer transition-all hover:brightness-110"
+                    style={{
+                      borderColor: 'var(--hg-line)',
+                      backgroundColor: 'var(--hg-surface)',
+                    }}
                     title={`Customize ${label} (${livePalette[slot]})`}
                   >
                     <input
                       type="color"
                       value={livePalette[slot]}
                       onChange={(e) => onSwatchChange(slot, e.target.value)}
-                      className="w-8 h-7 rounded-md border border-slate-200 cursor-pointer bg-transparent p-0"
+                      className="w-8 h-7 rounded-md border cursor-pointer bg-transparent p-0"
+                      style={{ borderColor: 'var(--hg-line)' }}
                     />
-                    <span className="text-[10px] font-medium text-slate-700">{label}</span>
-                    <span className="text-[9px] font-mono uppercase text-slate-400">
+                    <span className="text-[10px] font-medium" style={{ color: 'var(--hg-fg)' }}>
+                      {label}
+                    </span>
+                    <span
+                      className="text-[9px] font-mono uppercase tabular-nums"
+                      style={{ color: 'var(--hg-muted-fg)' }}
+                    >
                       {livePalette[slot].slice(1)}
                     </span>
                   </label>
@@ -1772,33 +1992,51 @@ export default function BgStudioInspector({
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-1">
-                <label
-                  className="h-9 flex items-center gap-2 px-2.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 cursor-pointer transition-colors"
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={params.transparentBackground}
+                  onClick={() => updateParam('transparentBackground', !params.transparentBackground)}
+                  className="hg-bevel-raised h-9 flex items-center justify-between gap-2 px-2.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-all hover:brightness-110"
+                  style={{
+                    borderColor: params.transparentBackground
+                      ? 'var(--hg-accent)'
+                      : 'var(--hg-line)',
+                    color: 'var(--hg-fg)',
+                  }}
                   title={
                     supportsTransparency
                       ? 'Active style supports transparent PNG/WebP output.'
                       : 'Opaque surface style fills the full frame.'
                   }
                 >
-                  <input
-                    type="checkbox"
-                    checked={params.transparentBackground}
-                    onChange={(e) => updateParam('transparentBackground', e.target.checked)}
-                    className="rounded border-slate-300 text-slate-900 focus:ring-slate-900"
-                  />
                   <span className="truncate">Transparent BG</span>
-                </label>
+                  <span
+                    className="hg-switch-led"
+                    data-on={params.transparentBackground ? 'true' : 'false'}
+                  />
+                </button>
 
                 <button
                   type="button"
                   onClick={() => updateParam('invertColors', !params.invertColors)}
                   aria-pressed={Boolean(params.invertColors)}
                   className={cn(
-                    'h-9 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors',
-                    params.invertColors
-                      ? 'bg-slate-900 border-slate-900 text-white'
-                      : 'bg-white hover:bg-slate-50 border-slate-200/90 text-slate-700'
+                    'h-9 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-all',
+                    params.invertColors ? '' : 'hg-bevel-raised hover:brightness-110'
                   )}
+                  style={
+                    params.invertColors
+                      ? {
+                          backgroundColor: 'var(--hg-accent)',
+                          borderColor: 'var(--hg-accent)',
+                          color: 'var(--hg-accent-ink)',
+                        }
+                      : {
+                          borderColor: 'var(--hg-line)',
+                          color: 'var(--hg-fg)',
+                        }
+                  }
                 >
                   <Contrast className="w-3.5 h-3.5" />
                   <span>{params.invertColors ? 'Inverted' : 'Invert Polarity'}</span>
@@ -1901,7 +2139,11 @@ export default function BgStudioInspector({
                     type="button"
                     disabled={batchActive}
                     onClick={() => onRunBatch(qty)}
-                    className="h-9 rounded-xl bg-slate-50 hover:bg-slate-900 hover:text-white border border-slate-200/90 text-xs font-semibold font-mono tabular-nums text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                    className="hg-bevel-raised h-9 rounded-lg border text-xs font-semibold font-mono tabular-nums transition-all cursor-pointer disabled:opacity-50 hover:brightness-115"
+                    style={{
+                      borderColor: 'var(--hg-line)',
+                      color: 'var(--hg-fg)',
+                    }}
                   >
                     +{qty}
                   </button>
@@ -1910,7 +2152,10 @@ export default function BgStudioInspector({
 
               <div className="flex items-center gap-2">
                 <div className="relative w-24 shrink-0">
-                  <Hash className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Hash
+                    className="w-3 h-3 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    style={{ color: 'var(--hg-muted-fg)' }}
+                  />
                   <input
                     type="number"
                     min={1}
@@ -1922,14 +2167,23 @@ export default function BgStudioInspector({
                       )
                     }
                     aria-label="Custom batch count"
-                    className="w-full h-9 pl-7 pr-2 bg-white border border-slate-200/90 rounded-xl text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:border-slate-900"
+                    className="hg-bevel-well w-full h-9 pl-7 pr-2 border rounded-lg text-xs font-mono tabular-nums focus:outline-none"
+                    style={{
+                      borderColor: 'var(--hg-line)',
+                      backgroundColor: 'var(--hg-surface-2)',
+                      color: 'var(--hg-fg)',
+                    }}
                   />
                 </div>
                 <button
                   type="button"
                   disabled={batchActive}
                   onClick={() => onRunBatch(customBatchQty)}
-                  className="flex-1 h-9 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shadow-2xs"
+                  className="flex-1 h-9 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--hg-fg)',
+                    color: 'var(--hg-bg)',
+                  }}
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Generate Batch ({customBatchQty})
@@ -1944,7 +2198,10 @@ export default function BgStudioInspector({
               onToggle={() => toggleSection('export')}
             >
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600 block">
+                <label
+                  className="text-[11px] font-medium block"
+                  style={{ color: 'var(--hg-muted-fg)' }}
+                >
                   File Format
                 </label>
                 <InspectorSelect
@@ -1974,7 +2231,10 @@ export default function BgStudioInspector({
               )}
 
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-600 block">
+                <label
+                  className="text-[11px] font-medium block"
+                  style={{ color: 'var(--hg-muted-fg)' }}
+                >
                   Filename Prefix
                 </label>
                 <input
@@ -1984,7 +2244,12 @@ export default function BgStudioInspector({
                     onExportSettingsChange((s) => ({ ...s, filenamePrefix: e.target.value }))
                   }
                   placeholder="bg-studio"
-                  className="w-full h-9 px-3 bg-white border border-slate-200/90 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:border-slate-900 shadow-2xs"
+                  className="hg-bevel-well w-full h-9 px-3 border rounded-lg text-xs font-mono focus:outline-none"
+                  style={{
+                    borderColor: 'var(--hg-line)',
+                    backgroundColor: 'var(--hg-surface-2)',
+                    color: 'var(--hg-fg)',
+                  }}
                 />
               </div>
 
@@ -1992,7 +2257,11 @@ export default function BgStudioInspector({
                 type="button"
                 disabled={exportActive}
                 onClick={onExportFullRes}
-                className="w-full h-10 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors shadow-xs"
+                className="w-full h-10 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--hg-accent)',
+                  color: 'var(--hg-accent-ink)',
+                }}
               >
                 <Download className="w-3.5 h-3.5" />
                 Export {exportSettings.format.toUpperCase()} ({targetDims.width}×{targetDims.height})
@@ -2023,21 +2292,30 @@ function InspectorSection({
   children: React.ReactNode;
 }) {
   return (
-    <div className="px-3.5 py-3">
+    <div className="px-4 py-3.5" style={{ borderColor: 'var(--hg-line-soft)' }}>
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onToggle}
           className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer group"
         >
-          <span className="text-slate-500 group-hover:text-slate-900 transition-colors shrink-0">
+          <span
+            className="transition-colors shrink-0"
+            style={{ color: 'var(--hg-muted-fg)' }}
+          >
             {icon}
           </span>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 group-hover:text-slate-900 truncate transition-colors">
+          <span
+            className="text-[11px] font-semibold tracking-tight truncate transition-colors"
+            style={{ color: 'var(--hg-fg)' }}
+          >
             {title}
           </span>
           {rightLabel && (
-            <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
+            <span
+              className="text-[10px] font-mono tabular-nums shrink-0"
+              style={{ color: 'var(--hg-muted-fg)' }}
+            >
               {rightLabel}
             </span>
           )}
@@ -2049,7 +2327,8 @@ function InspectorSection({
             type="button"
             onClick={onToggle}
             aria-label={isOpen ? `Collapse ${title}` : `Expand ${title}`}
-            className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+            className="p-0.5 cursor-pointer hover:opacity-80"
+            style={{ color: 'var(--hg-muted-fg)' }}
           >
             <ChevronDown
               className={cn(
@@ -2061,7 +2340,7 @@ function InspectorSection({
         </div>
       </div>
 
-      {isOpen && <div className="pt-2.5 space-y-2.5">{children}</div>}
+      {isOpen && <div className="pt-3 space-y-2.5">{children}</div>}
     </div>
   );
 }
@@ -2083,7 +2362,10 @@ function InspectorSelect({
 }) {
   return (
     <div className="relative">
-      <span className="text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center">
+      <span
+        className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center"
+        style={{ color: 'var(--hg-muted-fg)' }}
+      >
         {icon}
       </span>
       <select
@@ -2091,13 +2373,21 @@ function InspectorSelect({
         onChange={(e) => onChange(e.target.value)}
         aria-label={ariaLabel}
         className={cn(
-          'w-full h-9 pl-8 pr-7 bg-white hover:border-slate-300 border border-slate-200/90 rounded-xl text-[11.5px] font-medium text-slate-800 appearance-none cursor-pointer transition-colors focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 shadow-2xs truncate',
+          'hg-bevel-well w-full h-9 pl-8 pr-7 border rounded-lg text-[11.5px] font-medium appearance-none cursor-pointer transition-colors focus:outline-none truncate',
           mono && 'font-mono'
         )}
+        style={{
+          borderColor: 'var(--hg-line)',
+          color: 'var(--hg-fg)',
+          backgroundColor: 'var(--hg-surface-2)',
+        }}
       >
         {children}
       </select>
-      <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <ChevronDown
+        className="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+        style={{ color: 'var(--hg-muted-fg)' }}
+      />
     </div>
   );
 }
@@ -2123,23 +2413,33 @@ function InspectorSlider({
 }) {
   const isModified = value !== defaultValue;
   return (
-    <div className="space-y-1 min-w-0">
+    <div className="space-y-1.5 min-w-0">
       <div className="flex items-center justify-between gap-1 text-[11px]">
         <div className="flex items-center gap-1.5 min-w-0">
-          {icon && <span className="text-slate-400 shrink-0">{icon}</span>}
-          <span className="font-medium text-slate-600 truncate">{label}</span>
+          {icon && (
+            <span className="shrink-0" style={{ color: 'var(--hg-muted-fg)' }}>
+              {icon}
+            </span>
+          )}
+          <span className="font-medium truncate" style={{ color: 'var(--hg-muted-fg)' }}>
+            {label}
+          </span>
           {isModified && (
             <button
               type="button"
               onClick={() => onChange(defaultValue)}
               title={`Reset ${label} to ${defaultValue}${unit}`}
-              className="p-0.5 text-slate-400 hover:text-slate-900 cursor-pointer shrink-0 transition-colors"
+              className="p-0.5 cursor-pointer shrink-0 hover:opacity-100 opacity-75 transition-opacity"
+              style={{ color: 'var(--hg-accent)' }}
             >
               <RotateCcw className="w-2.5 h-2.5" />
             </button>
           )}
         </div>
-        <span className="font-mono tabular-nums text-slate-900 font-semibold shrink-0">
+        <span
+          className="font-mono tabular-nums font-semibold shrink-0"
+          style={{ color: 'var(--hg-fg)' }}
+        >
           {value}
           {unit}
         </span>
@@ -2150,7 +2450,7 @@ function InspectorSlider({
         max={max}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full h-1.5 bg-slate-200/90 rounded-lg appearance-none cursor-pointer accent-slate-900"
+        className="hg-slider w-full"
       />
     </div>
   );

@@ -102,9 +102,10 @@ function useDismissOnOutside(
 interface CategoryPickerProps {
   value: string;
   onChange: (value: string) => void;
+  theme?: 'dark' | 'light';
 }
 
-export function SearchableCategoryPicker({ value, onChange }: CategoryPickerProps) {
+export function SearchableCategoryPicker({ value, onChange, theme = 'dark' }: CategoryPickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -153,18 +154,21 @@ export function SearchableCategoryPicker({ value, onChange }: CategoryPickerProp
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className={cn(
-          'w-full h-9 px-2.5 bg-white hover:border-slate-300 border rounded-lg text-[11px] font-medium text-slate-800 flex items-center justify-between gap-2 transition-all cursor-pointer text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)]',
-          open ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200/90'
-        )}
+        className="hg-bevel-well w-full h-9 px-2.5 border rounded-lg text-[11px] font-medium flex items-center justify-between gap-2 transition-all cursor-pointer text-left hover:brightness-110"
+        style={{
+          borderColor: open ? 'var(--hg-accent)' : 'var(--hg-line)',
+          color: 'var(--hg-fg)',
+          backgroundColor: 'var(--hg-surface-2)',
+        }}
         title={value}
       >
         <span className="flex items-center gap-2 min-w-0">
-          <FolderKanban className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <FolderKanban className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hg-muted-fg)' }} />
           <span className="truncate">{value}</span>
         </span>
         <ChevronDown
-          className={cn('w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform', open && 'rotate-180')}
+          className={cn('w-3.5 h-3.5 shrink-0 transition-transform', open && 'rotate-180')}
+          style={{ color: 'var(--hg-muted-fg)' }}
         />
       </button>
 
@@ -174,6 +178,7 @@ export function SearchableCategoryPicker({ value, onChange }: CategoryPickerProp
         createPortal(
           <div
             ref={menuRef}
+            data-hazeglow-theme={theme}
             style={{
               position: 'fixed',
               top: coords.top,
@@ -181,24 +186,30 @@ export function SearchableCategoryPicker({ value, onChange }: CategoryPickerProp
               left: coords.left,
               width: coords.width,
               zIndex: 90,
+              color: 'var(--hg-fg)',
             }}
-            className="bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden"
+            className="hg-panel rounded-xl overflow-hidden"
           >
-            <div className="p-2 border-b border-slate-100 flex items-center gap-1.5 bg-slate-50/70">
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <div
+              className="p-2 border-b flex items-center gap-1.5"
+              style={{ borderColor: 'var(--hg-line)', backgroundColor: 'var(--hg-surface-2)' }}
+            >
+              <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hg-muted-fg)' }} />
               <input
                 ref={inputRef}
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={`Search ${BG_TAXONOMY.length} categories...`}
-                className="flex-1 min-w-0 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
+                className="flex-1 min-w-0 bg-transparent text-xs focus:outline-none"
+                style={{ color: 'var(--hg-fg)' }}
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery('')}
-                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="cursor-pointer hover:opacity-80"
+                  style={{ color: 'var(--hg-muted-fg)' }}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -206,11 +217,11 @@ export function SearchableCategoryPicker({ value, onChange }: CategoryPickerProp
             </div>
 
             <div
-              className="overflow-y-auto p-1.5 space-y-0.5"
+              className="hg-scrollbar overflow-y-auto p-1.5 space-y-0.5"
               style={{ maxHeight: coords.maxBodyHeight }}
             >
               {filtered.length === 0 ? (
-                <div className="px-3 py-6 text-center text-xs text-slate-400">
+                <div className="px-3 py-6 text-center text-xs" style={{ color: 'var(--hg-muted-fg)' }}>
                   No matching categories
                 </div>
               ) : (
@@ -226,23 +237,31 @@ export function SearchableCategoryPicker({ value, onChange }: CategoryPickerProp
                       }}
                       className={cn(
                         'w-full px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer flex items-start justify-between gap-2',
-                        active
-                          ? 'bg-indigo-50 text-indigo-950'
-                          : 'hover:bg-slate-50 text-slate-800'
+                        active ? 'hg-bevel-raised' : 'hover:bg-white/5'
                       )}
+                      style={{
+                        backgroundColor: active ? 'var(--hg-surface-2)' : 'transparent',
+                        color: 'var(--hg-fg)',
+                      }}
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          {item.isAuto && <Sparkles className="w-3 h-3 text-indigo-600 shrink-0" />}
+                          {item.isAuto && (
+                            <Sparkles className="w-3 h-3 shrink-0" style={{ color: 'var(--hg-accent)' }} />
+                          )}
                           <span className="text-xs font-semibold truncate">{item.name}</span>
                         </div>
-                        <p className="text-[10px] text-slate-500 truncate mt-0.5">{item.focus}</p>
+                        <p className="text-[10px] truncate mt-0.5" style={{ color: 'var(--hg-muted-fg)' }}>
+                          {item.focus}
+                        </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
-                        <span className="text-[10px] font-mono tabular-nums text-slate-400">
+                        <span className="text-[10px] font-mono tabular-nums" style={{ color: 'var(--hg-muted-fg)' }}>
                           {item.count}
                         </span>
-                        {active && <Check className="w-3.5 h-3.5 text-indigo-600" />}
+                        {active && (
+                          <Check className="w-3.5 h-3.5" style={{ color: 'var(--hg-accent)' }} />
+                        )}
                       </div>
                     </button>
                   );
@@ -260,9 +279,10 @@ interface StylePickerProps {
   category: string;
   value: string;
   onChange: (styleId: string) => void;
+  theme?: 'dark' | 'light';
 }
 
-export function SearchableStylePicker({ category, value, onChange }: StylePickerProps) {
+export function SearchableStylePicker({ category, value, onChange, theme = 'dark' }: StylePickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -317,18 +337,21 @@ export function SearchableStylePicker({ category, value, onChange }: StylePicker
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className={cn(
-          'w-full h-9 px-2.5 bg-white hover:border-slate-300 border rounded-lg text-[11px] font-medium text-slate-800 flex items-center justify-between gap-2 transition-all cursor-pointer text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)]',
-          open ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200/90'
-        )}
+        className="hg-bevel-well w-full h-9 px-2.5 border rounded-lg text-[11px] font-medium flex items-center justify-between gap-2 transition-all cursor-pointer text-left hover:brightness-110"
+        style={{
+          borderColor: open ? 'var(--hg-accent)' : 'var(--hg-line)',
+          color: 'var(--hg-fg)',
+          backgroundColor: 'var(--hg-surface-2)',
+        }}
         title={activeLabel}
       >
         <span className="flex items-center gap-2 min-w-0">
-          <Shapes className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <Shapes className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hg-muted-fg)' }} />
           <span className="truncate">{activeLabel}</span>
         </span>
         <ChevronDown
-          className={cn('w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform', open && 'rotate-180')}
+          className={cn('w-3.5 h-3.5 shrink-0 transition-transform', open && 'rotate-180')}
+          style={{ color: 'var(--hg-muted-fg)' }}
         />
       </button>
 
@@ -338,6 +361,7 @@ export function SearchableStylePicker({ category, value, onChange }: StylePicker
         createPortal(
           <div
             ref={menuRef}
+            data-hazeglow-theme={theme}
             style={{
               position: 'fixed',
               top: coords.top,
@@ -345,24 +369,30 @@ export function SearchableStylePicker({ category, value, onChange }: StylePicker
               left: coords.left,
               width: coords.width,
               zIndex: 90,
+              color: 'var(--hg-fg)',
             }}
-            className="bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden"
+            className="hg-panel rounded-xl overflow-hidden"
           >
-            <div className="p-2 border-b border-slate-100 flex items-center gap-1.5 bg-slate-50/70">
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <div
+              className="p-2 border-b flex items-center gap-1.5"
+              style={{ borderColor: 'var(--hg-line)', backgroundColor: 'var(--hg-surface-2)' }}
+            >
+              <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hg-muted-fg)' }} />
               <input
                 ref={inputRef}
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={`Search ${totalCount} pattern & style engines...`}
-                className="flex-1 min-w-0 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
+                className="flex-1 min-w-0 bg-transparent text-xs focus:outline-none"
+                style={{ color: 'var(--hg-fg)' }}
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery('')}
-                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="cursor-pointer hover:opacity-80"
+                  style={{ color: 'var(--hg-muted-fg)' }}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -370,7 +400,7 @@ export function SearchableStylePicker({ category, value, onChange }: StylePicker
             </div>
 
             <div
-              className="overflow-y-auto p-1.5 space-y-2"
+              className="hg-scrollbar overflow-y-auto p-1.5 space-y-2"
               style={{ maxHeight: coords.maxBodyHeight }}
             >
               {!query.trim() && (
@@ -382,34 +412,40 @@ export function SearchableStylePicker({ category, value, onChange }: StylePicker
                   }}
                   className={cn(
                     'w-full px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer flex items-center justify-between gap-2',
-                    value === 'procedural-auto'
-                      ? 'bg-indigo-50 text-indigo-950'
-                      : 'hover:bg-slate-50 text-slate-800'
+                    value === 'procedural-auto' ? 'hg-bevel-raised' : 'hover:bg-white/5'
                   )}
+                  style={{
+                    backgroundColor:
+                      value === 'procedural-auto' ? 'var(--hg-surface-2)' : 'transparent',
+                    color: 'var(--hg-fg)',
+                  }}
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-xs font-semibold">
-                      <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hg-accent)' }} />
                       Procedural Auto (Unique)
                     </div>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
+                    <p className="text-[10px] mt-0.5" style={{ color: 'var(--hg-muted-fg)' }}>
                       Selects distinct geometry &amp; shaders per seed
                     </p>
                   </div>
                   {value === 'procedural-auto' && (
-                    <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <Check className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hg-accent)' }} />
                   )}
                 </button>
               )}
 
               {groups.length === 0 ? (
-                <div className="px-3 py-6 text-center text-xs text-slate-400">
+                <div className="px-3 py-6 text-center text-xs" style={{ color: 'var(--hg-muted-fg)' }}>
                   No matching patterns or styles
                 </div>
               ) : (
                 groups.map((group) => (
                   <div key={group.id} className="space-y-0.5">
-                    <div className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+                    <div
+                      className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-semibold flex items-center justify-between"
+                      style={{ color: 'var(--hg-muted-fg)' }}
+                    >
                       <span className="truncate">{group.name}</span>
                       <span className="font-mono tabular-nums">{group.styles.length}</span>
                     </div>
@@ -425,22 +461,32 @@ export function SearchableStylePicker({ category, value, onChange }: StylePicker
                           }}
                           className={cn(
                             'w-full px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer flex items-start justify-between gap-2',
-                            active
-                              ? 'bg-indigo-50 text-indigo-950'
-                              : 'hover:bg-slate-50 text-slate-800'
+                            active ? 'hg-bevel-raised' : 'hover:bg-white/5'
                           )}
+                          style={{
+                            backgroundColor: active ? 'var(--hg-surface-2)' : 'transparent',
+                            color: 'var(--hg-fg)',
+                          }}
                         >
                           <div className="min-w-0">
                             <div className="text-xs font-semibold truncate">{st.name}</div>
-                            <p className="text-[10px] text-slate-500 line-clamp-1 mt-0.5">
+                            <p
+                              className="text-[10px] line-clamp-1 mt-0.5"
+                              style={{ color: 'var(--hg-muted-fg)' }}
+                            >
                               {st.description}
                             </p>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
-                            <span className="text-[9px] font-mono uppercase text-slate-400">
+                            <span
+                              className="text-[9px] font-mono"
+                              style={{ color: 'var(--hg-muted-fg)' }}
+                            >
                               {st.supportsTransparency ? 'α' : ''}
                             </span>
-                            {active && <Check className="w-3.5 h-3.5 text-indigo-600" />}
+                            {active && (
+                              <Check className="w-3.5 h-3.5" style={{ color: 'var(--hg-accent)' }} />
+                            )}
                           </div>
                         </button>
                       );
@@ -459,9 +505,10 @@ export function SearchableStylePicker({ category, value, onChange }: StylePicker
 interface ColorDirectionPickerProps {
   value: ColorStyleOption;
   onChange: (value: ColorStyleOption) => void;
+  theme?: 'dark' | 'light';
 }
 
-export function SearchableColorPicker({ value, onChange }: ColorDirectionPickerProps) {
+export function SearchableColorPicker({ value, onChange, theme = 'dark' }: ColorDirectionPickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -492,10 +539,12 @@ export function SearchableColorPicker({ value, onChange }: ColorDirectionPickerP
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className={cn(
-          'w-full h-9 px-2.5 bg-white hover:border-slate-300 border rounded-lg text-[11px] font-medium text-slate-800 flex items-center justify-between gap-1.5 transition-all cursor-pointer text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)]',
-          open ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200/90'
-        )}
+        className="hg-bevel-well w-full h-9 px-2.5 border rounded-lg text-[11px] font-medium flex items-center justify-between gap-1.5 transition-all cursor-pointer text-left hover:brightness-110"
+        style={{
+          borderColor: open ? 'var(--hg-accent)' : 'var(--hg-line)',
+          color: 'var(--hg-fg)',
+          backgroundColor: 'var(--hg-surface-2)',
+        }}
         title={value}
       >
         <div className="flex items-center gap-1.5 min-w-0">
@@ -503,15 +552,16 @@ export function SearchableColorPicker({ value, onChange }: ColorDirectionPickerP
             {activeSwatches.map((hex, idx) => (
               <span
                 key={idx}
-                className="w-2.5 h-2.5 rounded-full border border-white/90 shadow-xs"
-                style={{ backgroundColor: hex }}
+                className="w-2.5 h-2.5 rounded-full border shadow-xs"
+                style={{ backgroundColor: hex, borderColor: 'var(--hg-surface)' }}
               />
             ))}
           </span>
           <span className="truncate">{value}</span>
         </div>
         <ChevronDown
-          className={cn('w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform', open && 'rotate-180')}
+          className={cn('w-3.5 h-3.5 shrink-0 transition-transform', open && 'rotate-180')}
+          style={{ color: 'var(--hg-muted-fg)' }}
         />
       </button>
 
@@ -521,6 +571,7 @@ export function SearchableColorPicker({ value, onChange }: ColorDirectionPickerP
         createPortal(
           <div
             ref={menuRef}
+            data-hazeglow-theme={theme}
             style={{
               position: 'fixed',
               top: coords.top,
@@ -528,24 +579,30 @@ export function SearchableColorPicker({ value, onChange }: ColorDirectionPickerP
               left: coords.left,
               width: coords.width,
               zIndex: 90,
+              color: 'var(--hg-fg)',
             }}
-            className="bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden"
+            className="hg-panel rounded-xl overflow-hidden"
           >
-            <div className="p-2 border-b border-slate-100 flex items-center gap-1.5 bg-slate-50/70">
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <div
+              className="p-2 border-b flex items-center gap-1.5"
+              style={{ borderColor: 'var(--hg-line)', backgroundColor: 'var(--hg-surface-2)' }}
+            >
+              <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hg-muted-fg)' }} />
               <input
                 ref={inputRef}
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search 25 color palettes..."
-                className="flex-1 min-w-0 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
+                className="flex-1 min-w-0 bg-transparent text-xs focus:outline-none"
+                style={{ color: 'var(--hg-fg)' }}
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery('')}
-                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="cursor-pointer hover:opacity-80"
+                  style={{ color: 'var(--hg-muted-fg)' }}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -553,11 +610,11 @@ export function SearchableColorPicker({ value, onChange }: ColorDirectionPickerP
             </div>
 
             <div
-              className="overflow-y-auto p-1.5 space-y-0.5"
+              className="hg-scrollbar overflow-y-auto p-1.5 space-y-0.5"
               style={{ maxHeight: coords.maxBodyHeight }}
             >
               {filtered.length === 0 ? (
-                <div className="px-3 py-6 text-center text-xs text-slate-400">
+                <div className="px-3 py-6 text-center text-xs" style={{ color: 'var(--hg-muted-fg)' }}>
                   No matching palettes
                 </div>
               ) : (
@@ -574,24 +631,28 @@ export function SearchableColorPicker({ value, onChange }: ColorDirectionPickerP
                       }}
                       className={cn(
                         'w-full px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer flex items-center justify-between gap-2',
-                        active
-                          ? 'bg-indigo-50 text-indigo-950'
-                          : 'hover:bg-slate-50 text-slate-800'
+                        active ? 'hg-bevel-raised' : 'hover:bg-white/5'
                       )}
+                      style={{
+                        backgroundColor: active ? 'var(--hg-surface-2)' : 'transparent',
+                        color: 'var(--hg-fg)',
+                      }}
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="flex items-center -space-x-1 shrink-0">
                           {swatches.map((hex, i) => (
                             <span
                               key={i}
-                              className="w-3 h-3 rounded-full border border-white shadow-xs"
-                              style={{ backgroundColor: hex }}
+                              className="w-3 h-3 rounded-full border shadow-xs"
+                              style={{ backgroundColor: hex, borderColor: 'var(--hg-surface)' }}
                             />
                           ))}
                         </span>
                         <span className="text-xs font-medium truncate">{cs}</span>
                       </div>
-                      {active && <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
+                      {active && (
+                        <Check className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hg-accent)' }} />
+                      )}
                     </button>
                   );
                 })

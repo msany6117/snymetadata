@@ -81,16 +81,47 @@ let database: DbSchema = { users: [], assets: [] };
 // Keep signing key in environment or ephemeral memory — never write secrets to database.json
 let tokenSigningSecret = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString("hex");
 
+const DUMMY_PASSWORD_HASH = hashPassword(crypto.randomBytes(24).toString("hex"));
+
+function sanitizeStoredUserSettings(settings: any): { clean: any; changed: boolean } {
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+    return { clean: settings ?? null, changed: false };
+  }
+  if (!("apiKeys" in settings)) {
+    return { clean: settings, changed: false };
+  }
+  const copy = { ...settings };
+  const rawKeys = Array.isArray(copy.apiKeys) ? copy.apiKeys : [];
+  const nonEmptyCount = rawKeys.filter((k: any) => typeof k?.key === "string" && k.key.trim().length > 0).length;
+  const existingCount = typeof copy.apiKeyCount === "number" && Number.isFinite(copy.apiKeyCount)
+    ? Math.max(0, Math.min(100, Math.floor(copy.apiKeyCount)))
+    : 0;
+  copy.apiKeyCount = Math.max(nonEmptyCount, existingCount);
+  delete copy.apiKeys;
+  return { clean: copy, changed: true };
+}
+
 function loadDb() {
   try {
     if (fs.existsSync(DB_PATH)) {
       const data = fs.readFileSync(DB_PATH, "utf8");
       const parsed = JSON.parse(data);
+      let migrated = Boolean(parsed && typeof parsed === "object" && "sessionSecret" in parsed);
+      const users = Array.isArray(parsed?.users)
+        ? parsed.users.map((u: any) => {
+            if (!u || typeof u !== "object") return u;
+            const { clean, changed } = sanitizeStoredUserSettings(u.savedSettings);
+            if (changed) migrated = true;
+            return changed ? { ...u, savedSettings: clean } : u;
+          })
+        : [];
       database = {
-        users: Array.isArray(parsed?.users) ? parsed.users : [],
-        assets: Array.isArray(parsed?.assets) ? parsed.assets : [],
+        users: users.filter((u: any) => u && typeof u === "object" && typeof u.uid === "string"),
+        assets: Array.isArray(parsed?.assets)
+          ? parsed.assets.filter((a: any) => a && typeof a === "object" && typeof a.id === "string")
+          : [],
       };
-      if (parsed && typeof parsed === "object" && "sessionSecret" in parsed) {
+      if (migrated) {
         saveDb();
       }
     } else {
@@ -143,7 +174,7 @@ let saveQueued = false;
 
 function writeDbAtomicSync() {
   const tmpPath = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(database, null, 2), "utf8");
+  fs.writeFileSync(tmpPath, JSON.stringify(database, null, 2), { encoding: "utf8", mode: 0o600 });
   fs.renameSync(tmpPath, DB_PATH);
 }
 
@@ -158,7 +189,7 @@ async function writeDbAtomicAsync() {
       saveQueued = false;
       const snapshot = JSON.stringify(database, null, 2);
       const tmpPath = `${DB_PATH}.tmp`;
-      await fs.promises.writeFile(tmpPath, snapshot, "utf8");
+      await fs.promises.writeFile(tmpPath, snapshot, { encoding: "utf8", mode: 0o600 });
       await fs.promises.rename(tmpPath, DB_PATH);
     } while (saveQueued);
   } catch (err) {
@@ -215,6 +246,8 @@ async function startServer() {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    res.setHeader("X-DNS-Prefetch-Control", "off");
     next();
   });
 
@@ -380,11 +413,45 @@ async function startServer() {
     return null;
   };
 
+  // Lightweight bounded in-memory rate limiter for auth endpoints
+  const authRateBuckets = new Map<string, { count: number; resetAt: number }>();
+  const checkAuthRateLimit = (req: express.Request, scope: string, maxRequests: number, windowMs: number): boolean => {
+    const now = Date.now();
+    if (authRateBuckets.size > 1000) {
+      for (const [key, entry] of authRateBuckets) {
+        if (now > entry.resetAt) authRateBuckets.delete(key);
+      }
+      if (authRateBuckets.size > 2000) authRateBuckets.clear();
+    }
+    const clientIp = String(req.ip || req.socket?.remoteAddress || "unknown").slice(0, 64);
+    const bucketKey = `${scope}:${clientIp}`;
+    const existing = authRateBuckets.get(bucketKey);
+    if (!existing || now > existing.resetAt) {
+      authRateBuckets.set(bucketKey, { count: 1, resetAt: now + windowMs });
+      return true;
+    }
+    if (existing.count >= maxRequests) {
+      return false;
+    }
+    existing.count += 1;
+    return true;
+  };
+
+  const redactSensitiveText = (input: string): string => {
+    return input
+      .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[redacted]")
+      .replace(/gsk_[0-9A-Za-z_-]{16,}/g, "[redacted]")
+      .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted]");
+  };
+
   // --- AUTHENTICATION ENDPOINTS ---
 
   // Register Endpoint
   app.post("/api/auth/register", (req, res) => {
     try {
+      if (!checkAuthRateLimit(req, "register", 15, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: "Too many attempts. Please try again later." });
+      }
       const { email, password } = req.body || {};
       if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
         return res.status(400).json({ error: "Email and password are required." });
@@ -431,6 +498,9 @@ async function startServer() {
   // Login Endpoint
   app.post("/api/auth/login", (req, res) => {
     try {
+      if (!checkAuthRateLimit(req, "login", 25, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: "Too many login attempts. Please try again later." });
+      }
       const { email, password } = req.body || {};
       if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
         return res.status(400).json({ error: "Email and password are required." });
@@ -443,6 +513,8 @@ async function startServer() {
       const user = database.users.find(u => u.email.toLowerCase() === normalizedEmail);
 
       if (!user) {
+        // Equalize verification latency for non-existent accounts
+        verifyPassword(password, DUMMY_PASSWORD_HASH);
         return res.status(401).json({ error: "Account not found with this email." });
       }
 
@@ -463,6 +535,9 @@ async function startServer() {
   // Guest Session Endpoint
   app.post("/api/auth/guest", (req, res) => {
     try {
+      if (!checkAuthRateLimit(req, "guest", 30, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: "Too many guest session requests. Please try again later." });
+      }
       const existingSession = extractBearerUser(req);
       const candidateUid =
         typeof req.body?.uid === "string" && /^guest_[a-z0-9_-]{4,32}$/i.test(req.body.uid)
@@ -476,6 +551,18 @@ async function startServer() {
       }
 
       if (!user) {
+        // Safely prune stale empty guest records only if total users exceed 5000
+        if (database.users.length > 5000) {
+          const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+          const activeUserIds = new Set(database.assets.map(a => a.userId));
+          database.users = database.users.filter(u => {
+            if (!u.uid.startsWith("guest_") || u.email !== "guest@lenslogic.ai") return true;
+            if (activeUserIds.has(u.uid)) return true;
+            const createdMs = Date.parse(u.createdAt || "");
+            return Number.isNaN(createdMs) || createdMs > cutoffMs;
+          });
+        }
+
         const safeUid =
           candidateUid && !database.users.some(u => u.uid === candidateUid)
             ? candidateUid
@@ -542,11 +629,12 @@ async function startServer() {
           return res.status(400).json({ error: "Invalid settings payload." });
         }
         const sanitized = sanitizeJsonSafe(savedSettings);
-        const serialized = JSON.stringify(sanitized);
+        const { clean: strippedSettings } = sanitizeStoredUserSettings(sanitized);
+        const serialized = JSON.stringify(strippedSettings);
         if (serialized.length > 128 * 1024) {
           return res.status(413).json({ error: "Settings payload exceeds maximum allowed size." });
         }
-        cleanSettings = sanitized;
+        cleanSettings = strippedSettings;
       }
 
       const userIndex = database.users.findIndex(u => u.uid === targetUid);
@@ -722,14 +810,18 @@ async function startServer() {
     try {
       // Map out sensitive info like passwords and raw API keys
       const safeUsers = database.users.map(({ passwordHash, ...u }) => {
-        const apiKeyCount = Array.isArray(u.savedSettings?.apiKeys)
+        const rawKeyCount = Array.isArray(u.savedSettings?.apiKeys)
           ? u.savedSettings.apiKeys.filter((k: any) => typeof k?.key === "string" && k.key.trim().length > 0).length
           : 0;
+        const storedKeyCount = typeof u.savedSettings?.apiKeyCount === "number" && Number.isFinite(u.savedSettings.apiKeyCount)
+          ? Math.max(0, Math.floor(u.savedSettings.apiKeyCount))
+          : 0;
+        const apiKeyCount = Math.max(rawKeyCount, storedKeyCount);
         return {
           ...u,
           hasApiKeys: apiKeyCount > 0,
           apiKeyCount,
-          savedSettings: u.savedSettings ? { ...u.savedSettings, apiKeys: undefined } : null,
+          savedSettings: u.savedSettings ? { ...u.savedSettings, apiKeys: undefined, apiKeyCount } : null,
         };
       });
       res.json(safeUsers);
@@ -807,7 +899,8 @@ async function startServer() {
         });
       }
 
-      const safeSettings = settings && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
+      const rawSettings = settings && typeof settings === 'object' && !Array.isArray(settings) ? sanitizeJsonSafe(settings) : {};
+      const safeSettings = rawSettings && typeof rawSettings === 'object' ? (rawSettings as Record<string, any>) : {};
       const safeAssetType = typeof assetType === 'string' && ALLOWED_ASSET_TYPES_AI.has(assetType) ? assetType : 'Photo';
       const safeExt = typeof fileExtension === 'string' ? fileExtension.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) : undefined;
       const safeProvider = provider === 'Groq' ? 'Groq' : 'Gemini';
@@ -866,9 +959,11 @@ async function startServer() {
   app.post("/api/generate-metadata-stream", async (req, res) => {
     const streamAbortController = new AbortController();
     let clientClosed = false;
-    req.on("close", () => {
-      clientClosed = true;
-      streamAbortController.abort();
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+        streamAbortController.abort();
+      }
     });
 
     try {
@@ -888,7 +983,8 @@ async function startServer() {
       }
 
       const { mimeType, data } = parseImageDataPayload(base64Image);
-      const safeSettings = settings && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
+      const rawSettings = settings && typeof settings === 'object' && !Array.isArray(settings) ? sanitizeJsonSafe(settings) : {};
+      const safeSettings = rawSettings && typeof rawSettings === 'object' ? (rawSettings as Record<string, any>) : {};
       const safeAssetType = typeof assetType === 'string' && ALLOWED_ASSET_TYPES_AI.has(assetType) ? assetType : 'Photo';
       const safeExt = typeof fileExtension === 'string' ? fileExtension.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) : undefined;
 
@@ -987,9 +1083,11 @@ async function startServer() {
   app.post("/api/gemini/generate-stream", requireAuth, async (req, res) => {
     const streamAbortController = new AbortController();
     let clientClosed = false;
-    req.on("close", () => {
-      clientClosed = true;
-      streamAbortController.abort();
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+        streamAbortController.abort();
+      }
     });
 
     try {
@@ -1039,7 +1137,11 @@ async function startServer() {
       const cleanMsg = sharedExtractCleanUpstreamError(err, "Gemini streaming failed");
       console.error("Gemini stream proxy error:", cleanMsg);
       if (!res.headersSent) {
-        res.status(500).json({ error: cleanMsg });
+        const isQuota = isQuotaOrRateError(err);
+        const isBusy = isTransientBusyError(err);
+        const isAuth = isAuthOrAccessError(err);
+        const status = isQuota ? 429 : isBusy ? 503 : isAuth ? 401 : 500;
+        res.status(status).json({ error: cleanMsg });
       } else if (!res.writableEnded && !res.destroyed) {
         res.write(`data: ${JSON.stringify({ error: cleanMsg })}\n\n`);
         res.end();
@@ -1049,7 +1151,7 @@ async function startServer() {
 
   // Never allow unmatched /api/* routes to fall through to Vite/static index.html
   app.all("/api/*", (req, res) => {
-    res.status(404).json({ error: `API route not found: ${req.method} ${req.originalUrl}` });
+    res.status(404).json({ error: "API route not found." });
   });
 
   // Always return JSON for Express errors on /api/* (e.g. body-parser PayloadTooLargeError or SyntaxError)
@@ -1064,7 +1166,7 @@ async function startServer() {
           ? "Invalid JSON request body."
           : status >= 500
             ? "Unexpected server API error."
-            : String(err?.message || "Invalid API request.");
+            : redactSensitiveText(String(err?.message || "Invalid API request."));
     res.status(status).json({ error: message });
   });
 
@@ -1081,7 +1183,7 @@ async function startServer() {
 
     app.use(async (req, res, next) => {
       if (req.path.startsWith("/api/")) {
-        return res.status(404).json({ error: `API route not found: ${req.method} ${req.originalUrl}` });
+        return res.status(404).json({ error: "API route not found." });
       }
       try {
         const vite = await viteReadyPromise;
@@ -1095,15 +1197,26 @@ async function startServer() {
     app.use(express.static(distPath));
     app.get("*", (req, res) => {
       if (req.path.startsWith("/api/")) {
-        return res.status(404).json({ error: `API route not found: ${req.method} ${req.originalUrl}` });
+        return res.status(404).json({ error: "API route not found." });
       }
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
+
+  httpServer.on("error", (err) => {
+    console.error("HTTP server error:", err);
+  });
 
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on port ${PORT}`);
   });
 }
 
-startServer();
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled promise rejection:", reason);
+});
+
+startServer().catch((err) => {
+  console.error("Fatal server startup error:", err);
+  process.exit(1);
+});

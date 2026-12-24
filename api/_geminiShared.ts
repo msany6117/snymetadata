@@ -59,12 +59,13 @@ export function safeParseJsonObject(rawText: string): any {
 }
 
 export function parseMetadataJsonWithFallback(rawText: string): any {
+  const safeText = typeof rawText === "string" ? rawText.slice(0, 64_000) : "";
   try {
-    return safeParseJsonObject(rawText);
+    return safeParseJsonObject(safeText);
   } catch {
-    const titleMatch = rawText.match(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-    const descMatch = rawText.match(/"description"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-    const keywordsMatch = rawText.match(/"keywords"\s*:\s*\[([\s\S]*?)(?:\]|$)/);
+    const titleMatch = safeText.match(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    const descMatch = safeText.match(/"description"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    const keywordsMatch = safeText.match(/"keywords"\s*:\s*\[([\s\S]*?)(?:\]|$)/);
     if (!titleMatch && !keywordsMatch) {
       throw new Error("AI response did not contain valid JSON metadata.");
     }
@@ -944,7 +945,31 @@ export async function generateGroqMetadataServer(params: {
 }
 
 export function applyCors(req: any, res: any): boolean {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+  const originHeader = String(req?.headers?.origin || "").trim();
+  if (originHeader) {
+    const expectedHost = String(req?.headers?.["x-forwarded-host"] || req?.headers?.host || "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    let allowed = false;
+    try {
+      const parsedOrigin = new URL(originHeader);
+      if (expectedHost && parsedOrigin.host.toLowerCase() === expectedHost) {
+        allowed = true;
+      } else if (process.env.APP_URL) {
+        const configured = new URL(process.env.APP_URL);
+        if (parsedOrigin.origin.toLowerCase() === configured.origin.toLowerCase()) {
+          allowed = true;
+        }
+      }
+    } catch {
+      allowed = false;
+    }
+    if (allowed) {
+      res.setHeader("Access-Control-Allow-Origin", originHeader);
+      res.setHeader("Vary", "Origin");
+    }
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
   res.setHeader("X-Content-Type-Options", "nosniff");

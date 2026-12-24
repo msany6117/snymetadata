@@ -54,7 +54,8 @@ export class FileSizeWorkerPool {
       );
       const slot: WorkerSlot = { worker, busy: false, pending: new Map() };
       worker.onmessage = (event: MessageEvent<FileSizeWorkerResponse>) => {
-        const msg = event.data;
+        const msg = event?.data;
+        if (!msg || typeof msg !== 'object' || typeof msg.id !== 'number') return;
         const job = slot.pending.get(msg.id);
         if (!job) return;
         slot.pending.delete(msg.id);

@@ -14,6 +14,7 @@ import {
   Grid3X3,
   Heart,
   Lock,
+  Moon,
   MousePointer2,
   Move,
   Package,
@@ -28,6 +29,7 @@ import {
   Square,
   SquareDashed,
   SquareDashedMousePointer,
+  Sun,
   Trash2,
   Undo2,
   Unlock,
@@ -65,7 +67,7 @@ import { analyzeStockQuality } from '../services/techBgQuality';
 import { cn } from '../lib/utils';
 import BgStudioInspector, { CanvasEditTool, InspectorTab } from './BgStudioInspector';
 
-const PREVIEW_MAX_EDGE = 1100;
+const PREVIEW_MAX_EDGE = 1920;
 const MAX_HISTORY = 35;
 
 function cloneTechBgParams(p: TechBgParams): TechBgParams {
@@ -133,6 +135,23 @@ export default function BgStudio(_props: BgStudioProps) {
   const lastHistoryPushTimeRef = useRef<number>(0);
 
   // Workbench UI State
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      const saved = localStorage.getItem('bg_studio_theme_v1');
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'dark';
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('bg_studio_theme_v1', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('design');
   const [activeTool, setActiveTool] = useState<CanvasEditTool>('focal');
   const [showGridGuides, setShowGridGuides] = useState(false);
@@ -376,12 +395,11 @@ export default function BgStudio(_props: BgStudioProps) {
           supportsTransparency: res.supportsTransparency,
         });
 
-        const isStageAlpha = params.transparentBackground && res.supportsTransparency;
-        const blob = await canvasToBlobAsync(res.canvas, isStageAlpha ? 'png' : 'jpeg', 95);
-        if (controller.signal.aborted) return;
+        const blob = await canvasToBlobAsync(res.canvas, 'png', 100);
+        if (controller.signal.aborted || !mountedRef.current) return;
 
         const nextUrl = URL.createObjectURL(blob);
-        if (stageUrlRef.current.startsWith('blob:')) {
+        if (stageUrlRef.current?.startsWith('blob:')) {
           URL.revokeObjectURL(stageUrlRef.current);
         }
         stageUrlRef.current = nextUrl;
@@ -442,22 +460,41 @@ export default function BgStudio(_props: BgStudioProps) {
                 ? findStyleById(prev.styleSelection)
                 : null;
             const keepStyle =
-              prev.styleSelection === 'procedural-auto' ||
-              isAutoCat ||
-              currentStyleMatch?.category.name === nextCat;
-            return {
+              isAutoCat && prev.styleSelection !== 'procedural-auto'
+                ? false
+                : currentStyleMatch?.category.name === nextCat;
+            const nextBase: TechBgParams = {
               ...prev,
               category: nextCat,
               styleSelection: keepStyle ? prev.styleSelection : 'procedural-auto',
               algorithmOverride: 'auto',
             };
+            return {
+              ...nextBase,
+              seed: prev.seedLocked ? prev.seed : generateUniqueNonRepeatingSeed(nextBase),
+            };
           }
           if (key === 'styleSelection') {
             const nextStyle = value as string;
-            return {
+            const nextBase: TechBgParams = {
               ...prev,
               styleSelection: nextStyle,
               algorithmOverride: 'auto',
+            };
+            return {
+              ...nextBase,
+              seed: prev.seedLocked ? prev.seed : generateUniqueNonRepeatingSeed(nextBase),
+            };
+          }
+          if (key === 'compositionMode') {
+            const nextComp = value as TechBgParams['compositionMode'];
+            const nextBase: TechBgParams = {
+              ...prev,
+              compositionMode: nextComp,
+            };
+            return {
+              ...nextBase,
+              seed: prev.seedLocked ? prev.seed : generateUniqueNonRepeatingSeed(nextBase),
             };
           }
           return { ...prev, [key]: value };
@@ -586,10 +623,10 @@ export default function BgStudio(_props: BgStudioProps) {
 
   const renderThumbnailForGallery = useCallback(async (p: TechBgParams) => {
     const res = await renderBackgroundToCanvas(p, {
-      previewMaxEdge: 960,
+      previewMaxEdge: 1280,
     });
     const isAlpha = p.transparentBackground && res.supportsTransparency;
-    const blob = await canvasToBlobAsync(res.canvas, isAlpha ? 'png' : 'jpeg', 92);
+    const blob = await canvasToBlobAsync(res.canvas, isAlpha ? 'png' : 'jpeg', 96);
     res.canvas.width = 0;
     res.canvas.height = 0;
     const url = URL.createObjectURL(blob);
@@ -613,7 +650,7 @@ export default function BgStudio(_props: BgStudioProps) {
 
         if (stageCanvasRef.current && stageCanvasRef.current.width > 0) {
           const src = stageCanvasRef.current;
-          const maxEdge = 960;
+          const maxEdge = 1280;
           const factor = Math.min(1, maxEdge / Math.max(1, src.width, src.height));
           const tw = Math.max(120, Math.round(src.width * factor));
           const th = Math.max(120, Math.round(src.height * factor));
@@ -622,11 +659,13 @@ export default function BgStudio(_props: BgStudioProps) {
           thumbCanvas.height = th;
           const tctx = thumbCanvas.getContext('2d');
           if (tctx) {
+            tctx.imageSmoothingEnabled = true;
+            tctx.imageSmoothingQuality = 'high';
             tctx.drawImage(src, 0, 0, tw, th);
           }
         } else {
           const res = await renderBackgroundToCanvas(params, {
-            previewMaxEdge: 960,
+            previewMaxEdge: 1280,
           });
           thumbCanvas = res.canvas;
           width = res.width;
@@ -639,9 +678,13 @@ export default function BgStudio(_props: BgStudioProps) {
         }
 
         const isAlpha = params.transparentBackground && supportsTransparency;
-        const blob = await canvasToBlobAsync(thumbCanvas, isAlpha ? 'png' : 'jpeg', 92);
-        thumbCanvas.width = 0;
-        thumbCanvas.height = 0;
+        let blob: Blob;
+        try {
+          blob = await canvasToBlobAsync(thumbCanvas, isAlpha ? 'png' : 'jpeg', 96);
+        } finally {
+          thumbCanvas.width = 0;
+          thumbCanvas.height = 0;
+        }
         const url = URL.createObjectURL(blob);
 
         if (!mountedRef.current) {
@@ -747,13 +790,20 @@ export default function BgStudio(_props: BgStudioProps) {
             });
 
             const res = await renderBackgroundToCanvas(itemParams, {
-              previewMaxEdge: 880,
+              previewMaxEdge: 1280,
               signal: controller.signal,
             });
             if (controller.signal.aborted) break;
 
             const isAlpha = itemParams.transparentBackground && res.supportsTransparency;
-            const blob = await canvasToBlobAsync(res.canvas, isAlpha ? 'png' : 'jpeg', 92);
+            let blob: Blob;
+            try {
+              blob = await canvasToBlobAsync(res.canvas, isAlpha ? 'png' : 'jpeg', 96);
+            } finally {
+              res.canvas.width = 0;
+              res.canvas.height = 0;
+            }
+            if (controller.signal.aborted || !mountedRef.current) break;
             const url = URL.createObjectURL(blob);
 
             const item: GeneratedBackground = {
@@ -815,14 +865,18 @@ export default function BgStudio(_props: BgStudioProps) {
         const effectiveFormat: ExportFormat =
           isAlpha && exportSettings.format === 'jpeg' ? 'png' : exportSettings.format;
 
-        const blob = await canvasToBlobAsync(res.canvas, effectiveFormat, exportSettings.quality);
-        res.canvas.width = 0;
-        res.canvas.height = 0;
+        let blob: Blob;
+        try {
+          blob = await canvasToBlobAsync(res.canvas, effectiveFormat, exportSettings.quality);
+        } finally {
+          res.canvas.width = 0;
+          res.canvas.height = 0;
+        }
         const prefix = sanitizeFilenamePart(exportSettings.filenamePrefix || 'bg-studio') || 'bg-studio';
         const catSlug = sanitizeFilenamePart(res.resolvedCategory);
         const idTag = itemId ? `-${itemId.toLowerCase()}` : '';
         const ext = effectiveFormat === 'jpeg' ? 'jpg' : effectiveFormat;
-        const filename = `${prefix}-${catSlug}-${dims.width}x${dims.height}-${itemParams.seed.toLowerCase()}${idTag}.${ext}`;
+        const filename = `${prefix}-${catSlug}-${dims.width}x${dims.height}-${String(itemParams.seed || 'seed').toLowerCase()}${idTag}.${ext}`;
 
         triggerDownload(blob, filename);
       } catch (err: any) {
@@ -876,12 +930,16 @@ export default function BgStudio(_props: BgStudioProps) {
         const effectiveFormat: ExportFormat =
           isAlpha && exportSettings.format === 'jpeg' ? 'png' : exportSettings.format;
 
-        const blob = await canvasToBlobAsync(res.canvas, effectiveFormat, exportSettings.quality);
-        res.canvas.width = 0;
-        res.canvas.height = 0;
+        let blob: Blob;
+        try {
+          blob = await canvasToBlobAsync(res.canvas, effectiveFormat, exportSettings.quality);
+        } finally {
+          res.canvas.width = 0;
+          res.canvas.height = 0;
+        }
         const ext = effectiveFormat === 'jpeg' ? 'jpg' : effectiveFormat;
         const catSlug = sanitizeFilenamePart(res.resolvedCategory);
-        const fname = `${String(i + 1).padStart(2, '0')}-${prefix}-${catSlug}-${item.width}x${item.height}-${item.params.seed.toLowerCase()}.${ext}`;
+        const fname = `${String(i + 1).padStart(2, '0')}-${prefix}-${catSlug}-${item.width}x${item.height}-${String(item.params.seed || 'seed').toLowerCase()}.${ext}`;
         zip.file(fname, blob);
       }
 
@@ -919,11 +977,15 @@ export default function BgStudio(_props: BgStudioProps) {
         });
 
         const { res, url: nextUrl } = await renderThumbnailForGallery(nextParams);
+        if (!mountedRef.current) {
+          if (nextUrl.startsWith('blob:')) URL.revokeObjectURL(nextUrl);
+          return;
+        }
 
         setGallery((prev) =>
           prev.map((item) => {
             if (item.id !== id) return item;
-            if (item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
+            if (item.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
             return {
               ...item,
               previewUrl: nextUrl,
@@ -978,7 +1040,7 @@ export default function BgStudio(_props: BgStudioProps) {
     (id: string) => {
       setGallery((prev) => {
         const found = prev.find((g) => g.id === id);
-        if (found?.previewUrl.startsWith('blob:')) URL.revokeObjectURL(found.previewUrl);
+        if (found?.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(found.previewUrl);
         return prev.filter((g) => g.id !== id);
       });
       setSelectedIds((prev) => {
@@ -995,7 +1057,7 @@ export default function BgStudio(_props: BgStudioProps) {
 
   const handleClearGallery = useCallback(() => {
     for (const item of galleryRef.current) {
-      if (item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
+      if (item.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
     }
     setGallery([]);
     setSelectedIds(new Set());
@@ -1317,16 +1379,36 @@ export default function BgStudio(_props: BgStudioProps) {
         : 'cursor-grab active:cursor-grabbing';
 
   return (
-    <div className="space-y-3 pb-6 sm:pb-10">
+    <div
+      data-hazeglow-theme={theme}
+      className="hg-root min-h-full w-full p-3 sm:p-4 space-y-3.5 pb-8 sm:pb-12 transition-colors duration-200"
+    >
       {/* Sleek Desktop Software Command Bar */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl px-3.5 py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 shadow-2xs">
+      <div
+        className="hg-panel rounded-2xl px-3.5 py-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5"
+      >
         <div className="flex items-center gap-2.5 min-w-0">
+          <span
+            className="hg-switch-led shrink-0"
+            data-on={isRenderingStage ? 'false' : 'true'}
+            title={isRenderingStage ? 'Rendering' : 'Live'}
+          />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 leading-none">
+              <h2
+                className="text-sm sm:text-base font-bold tracking-tight leading-none"
+                style={{ color: 'var(--hg-fg)' }}
+              >
                 BG Studio
               </h2>
-              <span className="text-[10px] font-mono font-semibold text-slate-500 bg-slate-100 border border-slate-200/80 px-1.5 py-0.5 rounded-md">
+              <span
+                className="hg-bevel-well text-[10px] font-mono tabular-nums font-semibold px-1.5 py-0.5 rounded-md border"
+                style={{
+                  color: 'var(--hg-muted-fg)',
+                  borderColor: 'var(--hg-line)',
+                  backgroundColor: 'var(--hg-surface-2)',
+                }}
+              >
                 {targetDims.width}×{targetDims.height}
               </span>
             </div>
@@ -1334,7 +1416,8 @@ export default function BgStudio(_props: BgStudioProps) {
               type="button"
               onClick={() => setInspectorTab('design')}
               title="Open Design & Style presets"
-              className="text-[11px] text-slate-500 hover:text-slate-900 truncate block max-w-full text-left mt-0.5 cursor-pointer transition-colors"
+              className="text-[11px] truncate block max-w-full text-left mt-0.5 cursor-pointer transition-opacity hover:opacity-100 opacity-75"
+              style={{ color: 'var(--hg-muted-fg)' }}
             >
               {stageMeta.resolvedCategory} · {stageMeta.styleName}
             </button>
@@ -1343,8 +1426,17 @@ export default function BgStudio(_props: BgStudioProps) {
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           {/* Segmented Seed Control Group */}
-          <div className="flex items-center bg-slate-50 border border-slate-200/90 rounded-xl p-0.5 shadow-2xs">
-            <span className="pl-2 pr-1 text-[10px] font-mono font-semibold text-slate-400 select-none">
+          <div
+            className="hg-bevel-well flex items-center border rounded-xl p-0.5"
+            style={{
+              borderColor: 'var(--hg-line)',
+              backgroundColor: 'var(--hg-surface-2)',
+            }}
+          >
+            <span
+              className="pl-2 pr-1 text-[10px] font-mono font-semibold select-none"
+              style={{ color: 'var(--hg-muted-fg)' }}
+            >
               #
             </span>
             <input
@@ -1353,16 +1445,18 @@ export default function BgStudio(_props: BgStudioProps) {
               onChange={(e) => updateParam('seed', e.target.value)}
               aria-label="Seed"
               title="Seed"
-              className="w-24 px-1 py-1 bg-transparent text-[11px] font-mono font-medium text-slate-800 focus:outline-none"
+              className="w-24 px-1 py-1 bg-transparent text-[11px] font-mono font-medium focus:outline-none"
+              style={{ color: 'var(--hg-fg)' }}
             />
             <button
               type="button"
               onClick={handleCopySeed}
               title="Copy seed"
-              className="p-1.5 hover:bg-white rounded-lg text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg transition-all cursor-pointer hover:brightness-125"
+              style={{ color: copiedSeed ? 'var(--hg-accent)' : 'var(--hg-muted-fg)' }}
             >
               {copiedSeed ? (
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                <Check className="w-3.5 h-3.5" />
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
@@ -1373,11 +1467,12 @@ export default function BgStudio(_props: BgStudioProps) {
               aria-pressed={params.seedLocked}
               title={params.seedLocked ? 'Unlock seed' : 'Lock seed'}
               className={cn(
-                'p-1.5 rounded-lg transition-colors cursor-pointer',
-                params.seedLocked
-                  ? 'bg-slate-900 text-white'
-                  : 'hover:bg-white text-slate-500 hover:text-slate-900'
+                'p-1.5 rounded-lg transition-all cursor-pointer',
+                params.seedLocked ? 'hg-bevel-raised' : 'hover:brightness-125'
               )}
+              style={{
+                color: params.seedLocked ? 'var(--hg-accent)' : 'var(--hg-muted-fg)',
+              }}
             >
               {params.seedLocked ? (
                 <Lock className="w-3.5 h-3.5" />
@@ -1397,20 +1492,28 @@ export default function BgStudio(_props: BgStudioProps) {
                 )
               }
               title="Roll unique seed"
-              className="p-1.5 hover:bg-white rounded-lg text-indigo-600 hover:text-indigo-700 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg transition-all cursor-pointer hover:brightness-125"
+              style={{ color: 'var(--hg-accent)' }}
             >
               <Dices className="w-3.5 h-3.5" />
             </button>
           </div>
 
           {/* Segmented Undo / Redo Pair */}
-          <div className="flex items-center bg-slate-50 border border-slate-200/90 rounded-xl p-0.5 shadow-2xs">
+          <div
+            className="hg-bevel-well flex items-center border rounded-xl p-0.5"
+            style={{
+              borderColor: 'var(--hg-line)',
+              backgroundColor: 'var(--hg-surface-2)',
+            }}
+          >
             <button
               type="button"
               onClick={handleUndo}
               disabled={undoStack.length === 0}
               title="Undo (Ctrl+Z)"
-              className="p-1.5 hover:bg-white rounded-lg text-slate-700 disabled:opacity-35 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg disabled:opacity-30 transition-all cursor-pointer hover:brightness-125"
+              style={{ color: 'var(--hg-fg)' }}
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
@@ -1419,7 +1522,8 @@ export default function BgStudio(_props: BgStudioProps) {
               onClick={handleRedo}
               disabled={redoStack.length === 0}
               title="Redo (Ctrl+Y)"
-              className="p-1.5 hover:bg-white rounded-lg text-slate-700 disabled:opacity-35 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg disabled:opacity-30 transition-all cursor-pointer hover:brightness-125"
+              style={{ color: 'var(--hg-fg)' }}
             >
               <Redo2 className="w-3.5 h-3.5" />
             </button>
@@ -1428,16 +1532,24 @@ export default function BgStudio(_props: BgStudioProps) {
           <button
             type="button"
             onClick={handleRandomizeAll}
-            className="h-8 px-3 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-2xs"
+            className="hg-bevel-raised h-8 px-3 border rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap hover:brightness-115"
+            style={{
+              borderColor: 'var(--hg-line)',
+              color: 'var(--hg-fg)',
+            }}
           >
-            <Shuffle className="w-3.5 h-3.5 text-slate-500" />
+            <Shuffle className="w-3.5 h-3.5" style={{ color: 'var(--hg-muted-fg)' }} />
             Randomize
           </button>
 
           <button
             type="button"
             onClick={handleRegenerateProcedural}
-            className="h-8 px-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-2xs"
+            className="h-8 px-3.5 rounded-xl text-xs font-semibold transition-opacity hover:opacity-90 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            style={{
+              backgroundColor: 'var(--hg-fg)',
+              color: 'var(--hg-bg)',
+            }}
           >
             <RefreshCw className={cn('w-3.5 h-3.5', isRenderingStage && 'animate-spin')} />
             Regenerate
@@ -1449,7 +1561,7 @@ export default function BgStudio(_props: BgStudioProps) {
                 type="button"
                 disabled={isSavingToGallery}
                 onClick={() => handleSaveCurrentToGallery(editingGalleryId)}
-                className="h-8 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60 shadow-2xs"
+                className="h-8 px-3.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
               >
                 <Check className="w-3.5 h-3.5" />
                 {justSavedLabel === 'Updated!' ? 'Updated!' : 'Update Item'}
@@ -1458,7 +1570,11 @@ export default function BgStudio(_props: BgStudioProps) {
                 type="button"
                 disabled={isSavingToGallery}
                 onClick={() => handleSaveCurrentToGallery(null)}
-                className="h-8 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60 shadow-2xs"
+                className="hg-bevel-raised h-8 px-3 border rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60 hover:brightness-115"
+                style={{
+                  borderColor: 'var(--hg-line)',
+                  color: 'var(--hg-fg)',
+                }}
               >
                 <Plus className="w-3.5 h-3.5" />
                 Save Copy
@@ -1470,11 +1586,19 @@ export default function BgStudio(_props: BgStudioProps) {
               disabled={isSavingToGallery}
               onClick={() => handleSaveCurrentToGallery(null)}
               className={cn(
-                'h-8 px-3.5 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60 shadow-2xs',
+                'h-8 px-3.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60',
                 justSavedLabel
                   ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-900 hover:bg-slate-800 text-white'
+                  : 'hg-bevel-raised border hover:brightness-115'
               )}
+              style={
+                justSavedLabel
+                  ? undefined
+                  : {
+                      borderColor: 'var(--hg-line)',
+                      color: 'var(--hg-fg)',
+                    }
+              }
             >
               {justSavedLabel ? (
                 <Check className="w-3.5 h-3.5" />
@@ -1492,20 +1616,62 @@ export default function BgStudio(_props: BgStudioProps) {
             type="button"
             disabled={Boolean(exportProgress?.active)}
             onClick={() => exportSingleFullRes(params)}
-            className="h-8 px-3 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200/90 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shadow-2xs"
+            className="h-8 px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-opacity hover:opacity-90"
+            style={{
+              backgroundColor: 'var(--hg-accent)',
+              color: 'var(--hg-accent-ink)',
+            }}
           >
-            <Download className="w-3.5 h-3.5 text-slate-600" />
+            <Download className="w-3.5 h-3.5" />
             Export{' '}
             {params.resolutionPreset === 'Custom'
               ? `${targetDims.width}px`
               : params.resolutionPreset}
           </button>
+
+          {/* Scoped Light / Dark Theme Segmented Switch */}
+          <div
+            className="hg-chip h-8 p-0.5 rounded-xl flex items-center gap-0.5 shrink-0"
+            role="group"
+            aria-label="BG Studio theme"
+          >
+            <button
+              type="button"
+              onClick={() => setTheme('light')}
+              aria-pressed={theme === 'light'}
+              title="Light theme"
+              className={cn(
+                'h-6.5 w-6.5 rounded-lg flex items-center justify-center cursor-pointer transition-all',
+                theme === 'light' && 'hg-bevel-raised'
+              )}
+              style={{
+                color: theme === 'light' ? 'var(--hg-accent)' : 'var(--hg-muted-fg)',
+              }}
+            >
+              <Sun className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme('dark')}
+              aria-pressed={theme === 'dark'}
+              title="Dark theme"
+              className={cn(
+                'h-6.5 w-6.5 rounded-lg flex items-center justify-center cursor-pointer transition-all',
+                theme === 'dark' && 'hg-bevel-raised'
+              )}
+              style={{
+                color: theme === 'dark' ? 'var(--hg-accent)' : 'var(--hg-muted-fg)',
+              }}
+            >
+              <Moon className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Render Error Alert */}
       {errorMsg && (
-        <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-rose-500/12 border border-rose-500/35 rounded-xl text-xs text-rose-400">
           <span className="flex items-center gap-2 font-medium">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             {errorMsg}
@@ -1513,7 +1679,7 @@ export default function BgStudio(_props: BgStudioProps) {
           <button
             type="button"
             onClick={() => setErrorMsg(null)}
-            className="text-rose-500 hover:text-rose-700 cursor-pointer"
+            className="text-rose-400 hover:text-rose-300 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1522,17 +1688,28 @@ export default function BgStudio(_props: BgStudioProps) {
 
       {/* Editing Gallery Item Banner */}
       {editingGalleryId && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-indigo-50/90 border border-indigo-200 rounded-xl text-xs text-indigo-950">
+        <div
+          className="hg-panel flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs"
+          style={{
+            borderColor: 'var(--hg-accent)',
+            color: 'var(--hg-fg)',
+          }}
+        >
           <div className="flex items-center gap-2 font-medium">
-            <Pencil className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <Pencil className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hg-accent)' }} />
             <span>
-              Editing gallery item <span className="font-mono font-bold">{editingGalleryId}</span> — changes preview live and apply on Update Item or Export.
+              Editing gallery item{' '}
+              <span className="font-mono font-bold" style={{ color: 'var(--hg-accent)' }}>
+                {editingGalleryId}
+              </span>{' '}
+              — changes preview live and apply on Update Item or Export.
             </span>
           </div>
           <button
             type="button"
             onClick={() => setEditingGalleryId(null)}
-            className="text-[11px] font-semibold text-indigo-700 hover:text-indigo-950 cursor-pointer whitespace-nowrap"
+            className="text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:opacity-100 opacity-85"
+            style={{ color: 'var(--hg-accent)' }}
           >
             Exit Edit Mode
           </button>
@@ -1541,18 +1718,28 @@ export default function BgStudio(_props: BgStudioProps) {
 
       {/* Progress Banners */}
       {batchProgress?.active && (
-        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1 flex-1 min-w-0">
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
+        <div className="hg-panel rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1.5 flex-1 min-w-0">
+            <div
+              className="flex items-center justify-between text-xs font-semibold"
+              style={{ color: 'var(--hg-fg)' }}
+            >
               <span className="truncate">{batchProgress.label}</span>
-              <span className="font-mono tabular-nums ml-2 text-indigo-600">
+              <span
+                className="font-mono tabular-nums ml-2"
+                style={{ color: 'var(--hg-accent)' }}
+              >
                 {batchProgress.completed}/{batchProgress.total}
               </span>
             </div>
-            <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+            <div
+              className="hg-bevel-well w-full h-1.5 rounded-full overflow-hidden"
+              style={{ backgroundColor: 'var(--hg-surface-2)' }}
+            >
               <div
-                className="h-full bg-indigo-600 transition-all duration-150"
+                className="h-full transition-all duration-150"
                 style={{
+                  backgroundColor: 'var(--hg-accent)',
                   width: `${Math.max(4, Math.round((batchProgress.completed / Math.max(1, batchProgress.total)) * 100))}%`,
                 }}
               />
@@ -1561,7 +1748,7 @@ export default function BgStudio(_props: BgStudioProps) {
           <button
             type="button"
             onClick={() => batchAbortRef.current?.abort()}
-            className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 rounded-lg text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+            className="px-3 py-1.5 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-400 rounded-lg text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap transition-colors"
           >
             Cancel Batch
           </button>
@@ -1569,18 +1756,28 @@ export default function BgStudio(_props: BgStudioProps) {
       )}
 
       {exportProgress?.active && (
-        <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1 flex-1 min-w-0">
-            <div className="flex items-center justify-between text-xs font-semibold text-indigo-950">
+        <div className="hg-panel rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1.5 flex-1 min-w-0">
+            <div
+              className="flex items-center justify-between text-xs font-semibold"
+              style={{ color: 'var(--hg-fg)' }}
+            >
               <span className="truncate">{exportProgress.label}</span>
-              <span className="font-mono tabular-nums ml-2">
+              <span
+                className="font-mono tabular-nums ml-2"
+                style={{ color: 'var(--hg-accent)' }}
+              >
                 {exportProgress.completed}/{exportProgress.total}
               </span>
             </div>
-            <div className="w-full h-1.5 bg-indigo-200/60 rounded-full overflow-hidden">
+            <div
+              className="hg-bevel-well w-full h-1.5 rounded-full overflow-hidden"
+              style={{ backgroundColor: 'var(--hg-surface-2)' }}
+            >
               <div
-                className="h-full bg-indigo-600 transition-all duration-150"
+                className="h-full transition-all duration-150"
                 style={{
+                  backgroundColor: 'var(--hg-accent)',
                   width: `${Math.max(8, Math.round((exportProgress.completed / Math.max(1, exportProgress.total)) * 100))}%`,
                 }}
               />
@@ -1589,7 +1786,11 @@ export default function BgStudio(_props: BgStudioProps) {
           <button
             type="button"
             onClick={() => exportAbortRef.current?.abort()}
-            className="px-3 py-1.5 bg-white border border-indigo-200 text-indigo-700 rounded-lg text-xs font-semibold hover:bg-indigo-100 cursor-pointer shrink-0"
+            className="hg-bevel-raised px-3 py-1.5 border rounded-lg text-xs font-semibold cursor-pointer shrink-0 hover:brightness-115"
+            style={{
+              borderColor: 'var(--hg-line)',
+              color: 'var(--hg-fg)',
+            }}
           >
             Cancel Export
           </button>
@@ -1597,12 +1798,18 @@ export default function BgStudio(_props: BgStudioProps) {
       )}
 
       {/* MAIN SPLIT WORKBENCH: Large Interactive Preview Stage (Left) + Docked Side Editing Tools (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_390px] xl:grid-cols-[minmax(0,1fr)_420px] gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px] gap-3.5 items-start">
         {/* LEFT: Clean Studio Interactive Preview Stage */}
-        <section className="bg-white border border-slate-200/90 rounded-2xl overflow-hidden min-w-0 flex flex-col shadow-xs">
+        <section className="hg-panel rounded-2xl overflow-hidden min-w-0 flex flex-col">
           {/* Collapsible Interactive Canvas Editing Tools (shown on toggle or when Brush/Box/Element active) */}
           {(showCanvasTools || activeTool !== 'focal') && (
-            <div className="px-3 py-2 border-b border-slate-200 bg-slate-50/75 flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2"
+              style={{
+                borderColor: 'var(--hg-line)',
+                backgroundColor: 'var(--hg-surface)',
+              }}
+            >
               <div className="flex flex-wrap items-center gap-1">
                 {(
                   [
@@ -1633,13 +1840,27 @@ export default function BgStudio(_props: BgStudioProps) {
                         }
                       }}
                       className={cn(
-                        'px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
+                        'px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap',
                         active
                           ? isMaskTool && maskMode === 'erase'
-                            ? 'bg-rose-600 text-white'
-                            : 'bg-indigo-600 text-white'
-                          : 'bg-white hover:bg-slate-100 border border-slate-200 text-slate-700'
+                            ? 'bg-rose-600 border-rose-500 text-white'
+                            : ''
+                          : 'hg-bevel-raised hover:brightness-115'
                       )}
+                      style={
+                        active
+                          ? isMaskTool && maskMode === 'erase'
+                            ? undefined
+                            : {
+                                backgroundColor: 'var(--hg-accent)',
+                                borderColor: 'var(--hg-accent)',
+                                color: 'var(--hg-accent-ink)',
+                              }
+                          : {
+                              borderColor: 'var(--hg-line)',
+                              color: 'var(--hg-fg)',
+                            }
+                      }
                     >
                       {tool.icon}
                       <span>{tool.label}</span>
@@ -1648,12 +1869,20 @@ export default function BgStudio(_props: BgStudioProps) {
                 })}
 
                 {(activeTool === 'brush' || activeTool === 'box') && (
-                  <div className="flex flex-wrap items-center gap-2 ml-1 pl-2 border-l border-slate-200">
+                  <div
+                    className="flex flex-wrap items-center gap-2 ml-1 pl-2 border-l"
+                    style={{ borderColor: 'var(--hg-line)' }}
+                  >
                     <select
                       value={maskMode}
                       onChange={(e) => setMaskMode(e.target.value as MaskActionMode)}
                       aria-label="Mask tool action"
-                      className="px-2 py-1 bg-white border border-slate-200 rounded-md text-[10px] font-semibold text-slate-800 focus:outline-none"
+                      className="hg-bevel-well px-2 py-1 border rounded-md text-[10px] font-semibold focus:outline-none"
+                      style={{
+                        borderColor: 'var(--hg-line)',
+                        backgroundColor: 'var(--hg-surface-2)',
+                        color: 'var(--hg-fg)',
+                      }}
                     >
                       <option value="erase">Mode: Erase Base</option>
                       <option value="patch-color">Mode: Color Replace</option>
@@ -1665,11 +1894,15 @@ export default function BgStudio(_props: BgStudioProps) {
                         value={maskPatchColor}
                         onChange={(e) => setMaskPatchColor(e.target.value)}
                         title="Patch fill color"
-                        className="w-5 h-5 rounded border border-slate-300 cursor-pointer bg-transparent p-0"
+                        className="w-5 h-5 rounded border cursor-pointer bg-transparent p-0"
+                        style={{ borderColor: 'var(--hg-line)' }}
                       />
                     )}
                     {activeTool === 'brush' && (
-                      <label className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                      <label
+                        className="flex items-center gap-1.5 text-[10px] font-semibold"
+                        style={{ color: 'var(--hg-muted-fg)' }}
+                      >
                         <span>Size</span>
                         <input
                           type="range"
@@ -1677,14 +1910,20 @@ export default function BgStudio(_props: BgStudioProps) {
                           max={18}
                           value={Math.round(brushRadius * 100)}
                           onChange={(e) => setBrushRadius(Number(e.target.value) / 100)}
-                          className="w-14 h-1.5 accent-indigo-600 cursor-pointer"
+                          className="hg-slider w-14 cursor-pointer"
                         />
-                        <span className="font-mono tabular-nums w-6">
+                        <span
+                          className="font-mono tabular-nums w-6"
+                          style={{ color: 'var(--hg-fg)' }}
+                        >
                           {Math.round(brushRadius * 100)}%
                         </span>
                       </label>
                     )}
-                    <label className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                    <label
+                      className="flex items-center gap-1.5 text-[10px] font-semibold"
+                      style={{ color: 'var(--hg-muted-fg)' }}
+                    >
                       <span>Feather</span>
                       <input
                         type="range"
@@ -1692,7 +1931,7 @@ export default function BgStudio(_props: BgStudioProps) {
                         max={100}
                         value={brushFeather}
                         onChange={(e) => setBrushFeather(Number(e.target.value))}
-                        className="w-14 h-1.5 accent-indigo-600 cursor-pointer"
+                        className="hg-slider w-14 cursor-pointer"
                       />
                     </label>
                   </div>
@@ -1706,11 +1945,21 @@ export default function BgStudio(_props: BgStudioProps) {
                   aria-pressed={Boolean(params.flipX)}
                   title="Flip horizontally"
                   className={cn(
-                    'p-1.5 border rounded-lg cursor-pointer transition-colors',
-                    params.flipX
-                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
-                      : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                    'p-1.5 border rounded-lg cursor-pointer transition-all',
+                    params.flipX ? '' : 'hg-bevel-raised hover:brightness-115'
                   )}
+                  style={
+                    params.flipX
+                      ? {
+                          backgroundColor: 'var(--hg-accent)',
+                          borderColor: 'var(--hg-accent)',
+                          color: 'var(--hg-accent-ink)',
+                        }
+                      : {
+                          borderColor: 'var(--hg-line)',
+                          color: 'var(--hg-fg)',
+                        }
+                  }
                 >
                   <FlipHorizontal className="w-3.5 h-3.5" />
                 </button>
@@ -1720,20 +1969,34 @@ export default function BgStudio(_props: BgStudioProps) {
                   aria-pressed={Boolean(params.flipY)}
                   title="Flip vertically"
                   className={cn(
-                    'p-1.5 border rounded-lg cursor-pointer transition-colors',
-                    params.flipY
-                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
-                      : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                    'p-1.5 border rounded-lg cursor-pointer transition-all',
+                    params.flipY ? '' : 'hg-bevel-raised hover:brightness-115'
                   )}
+                  style={
+                    params.flipY
+                      ? {
+                          backgroundColor: 'var(--hg-accent)',
+                          borderColor: 'var(--hg-accent)',
+                          color: 'var(--hg-accent-ink)',
+                        }
+                      : {
+                          borderColor: 'var(--hg-line)',
+                          color: 'var(--hg-fg)',
+                        }
+                  }
                 >
                   <FlipVertical className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={handleRunStageQualityCheck}
-                  className="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="hg-bevel-raised px-2.5 py-1.5 border rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap hover:brightness-115"
+                  style={{
+                    borderColor: 'var(--hg-line)',
+                    color: 'var(--hg-fg)',
+                  }}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                   Quality
                 </button>
               </div>
@@ -1744,25 +2007,33 @@ export default function BgStudio(_props: BgStudioProps) {
           <div
             ref={stageViewportRef}
             className={cn(
-              'relative w-full h-[380px] sm:h-[520px] lg:h-[calc(100dvh-205px)] lg:min-h-[440px] lg:max-h-[710px] overflow-auto transition-colors',
+              'hg-scrollbar relative w-full h-[380px] sm:h-[520px] lg:h-[calc(100dvh-205px)] lg:min-h-[440px] lg:max-h-[710px] overflow-auto transition-colors',
               stageBackdrop === 'white'
                 ? 'bg-white'
                 : stageBackdrop === 'black'
-                  ? 'bg-[#0B0E14]'
-                  : stageBackdrop === 'alpha'
-                    ? 'bg-slate-100'
-                    : 'bg-[#EAECEF]'
+                  ? 'bg-[#040507]'
+                  : theme === 'dark'
+                    ? 'bg-[#050607]'
+                    : 'bg-[#e6ecee]'
             )}
             style={{
               containerType: 'size',
               ...(stageBackdrop === 'alpha' || (params.transparentBackground && stageMeta.supportsTransparency && stageBackdrop === 'art')
-                ? {
-                    backgroundColor: '#f1f5f9',
-                    backgroundImage:
-                      'linear-gradient(45deg, #dfe4ea 25%, transparent 25%), linear-gradient(-45deg, #dfe4ea 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #dfe4ea 75%), linear-gradient(-45deg, transparent 75%, #dfe4ea 75%)',
-                    backgroundSize: '20px 20px',
-                    backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
-                  }
+                ? theme === 'dark'
+                  ? {
+                      backgroundColor: '#12151a',
+                      backgroundImage:
+                        'linear-gradient(45deg, #1d222a 25%, transparent 25%), linear-gradient(-45deg, #1d222a 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1d222a 75%), linear-gradient(-45deg, transparent 75%, #1d222a 75%)',
+                      backgroundSize: '20px 20px',
+                      backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
+                    }
+                  : {
+                      backgroundColor: '#f1f5f9',
+                      backgroundImage:
+                        'linear-gradient(45deg, #dfe4ea 25%, transparent 25%), linear-gradient(-45deg, #dfe4ea 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #dfe4ea 75%), linear-gradient(-45deg, transparent 75%, #dfe4ea 75%)',
+                      backgroundSize: '20px 20px',
+                      backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
+                    }
                 : undefined),
             }}
           >
@@ -1776,21 +2047,29 @@ export default function BgStudio(_props: BgStudioProps) {
                   ...stageAspectStyle,
                   width: `calc(min(calc(100cqw - 56px), calc((100cqh - 56px) * ${stageAspectRatio.toFixed(4)})) * ${stageZoom.toFixed(3)})`,
                   ...(stageBackdrop === 'alpha'
-                    ? {
-                        backgroundColor: '#f8fafc',
-                        backgroundImage:
-                          'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
-                        backgroundSize: '18px 18px',
-                        backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0px',
-                      }
+                    ? theme === 'dark'
+                      ? {
+                          backgroundColor: '#12151a',
+                          backgroundImage:
+                            'linear-gradient(45deg, #1d222a 25%, transparent 25%), linear-gradient(-45deg, #1d222a 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1d222a 75%), linear-gradient(-45deg, transparent 75%, #1d222a 75%)',
+                          backgroundSize: '18px 18px',
+                          backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0px',
+                        }
+                      : {
+                          backgroundColor: '#f8fafc',
+                          backgroundImage:
+                            'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
+                          backgroundSize: '18px 18px',
+                          backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0px',
+                        }
                     : undefined),
                 }}
                 className={cn(
                 'relative shrink-0 overflow-hidden flex items-center justify-center touch-none select-none transition-shadow',
                 showCanvasFrame
-                  ? stageBackdrop === 'black'
-                    ? 'border border-white/15 shadow-[0_14px_36px_-8px_rgba(0,0,0,0.65)]'
-                    : 'border border-slate-200/80 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.14)]'
+                  ? theme === 'dark' || stageBackdrop === 'black'
+                    ? 'border border-white/15 shadow-[0_18px_46px_-10px_rgba(0,0,0,0.82)]'
+                    : 'border border-black/10 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.18)]'
                   : 'shadow-sm',
                 stageCursorClass
               )}
@@ -1803,7 +2082,10 @@ export default function BgStudio(_props: BgStudioProps) {
                   className="w-full h-full object-contain block pointer-events-none select-none"
                 />
               ) : (
-                <div className="w-full h-full min-h-[320px] bg-slate-200 animate-pulse" />
+                <div
+                  className="w-full h-full min-h-[320px] animate-pulse"
+                  style={{ backgroundColor: 'var(--hg-surface-2)' }}
+                />
               )}
 
               {/* Interactive SVG Overlay: Grid Guides, Safe Margin Guides, Brush Stroke Preview, Box Selection, Element Bounds + Resize Handles */}
@@ -1936,21 +2218,30 @@ export default function BgStudio(_props: BgStudioProps) {
           </div>
 
           {/* Sleek Studio Bottom Info & View Control Bar */}
-          <div className="px-4 py-2 border-t border-slate-200/90 bg-white flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <div
+            className="px-4 py-2 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
+            style={{
+              borderColor: 'var(--hg-line)',
+              backgroundColor: 'var(--hg-surface)',
+              color: 'var(--hg-muted-fg)',
+            }}
+          >
             <div
               title={`${stageMeta.resolvedCategory} · ${stageMeta.styleName} · ${stageMeta.conceptTitle} (${params.seed})`}
-              className="flex flex-wrap items-center gap-2 min-w-0 font-mono text-[11px] tabular-nums text-slate-500"
+              className="flex flex-wrap items-center gap-2 min-w-0 font-mono text-[11px] tabular-nums"
+              style={{ color: 'var(--hg-muted-fg)' }}
             >
-              <span className="text-slate-600 font-medium">
+              <span className="font-medium" style={{ color: 'var(--hg-fg)' }}>
                 {targetDims.width} × {targetDims.height} px
               </span>
-              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="opacity-40" aria-hidden="true">·</span>
               <span>{targetDims.aspectLabel}</span>
-              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="opacity-40" aria-hidden="true">·</span>
               <button
                 type="button"
                 onClick={handleRegenerateProcedural}
-                className="text-slate-600 hover:text-slate-900 transition-colors cursor-pointer font-mono inline-flex items-center gap-1"
+                className="transition-opacity hover:opacity-100 opacity-85 cursor-pointer font-mono inline-flex items-center gap-1"
+                style={{ color: 'var(--hg-accent)' }}
               >
                 <RefreshCw className="w-3 h-3" />
                 Recompose
@@ -1959,8 +2250,19 @@ export default function BgStudio(_props: BgStudioProps) {
 
             <div className="flex flex-wrap items-center gap-2.5 ml-auto">
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-400 mr-0.5 hidden sm:inline">Backdrop</span>
-                <div className="flex items-center gap-0.5">
+                <span
+                  className="text-[11px] mr-0.5 hidden sm:inline"
+                  style={{ color: 'var(--hg-muted-fg)' }}
+                >
+                  Backdrop
+                </span>
+                <div
+                  className="hg-bevel-well flex items-center gap-0.5 p-0.5 rounded-lg border"
+                  style={{
+                    borderColor: 'var(--hg-line)',
+                    backgroundColor: 'var(--hg-surface-2)',
+                  }}
+                >
                   {(['art', 'alpha', 'white', 'black'] as const).map((mode) => {
                     const label =
                       mode === 'art'
@@ -1977,11 +2279,12 @@ export default function BgStudio(_props: BgStudioProps) {
                         type="button"
                         onClick={() => setStageBackdrop(mode)}
                         className={cn(
-                          'px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer',
-                          active
-                            ? 'bg-slate-900 text-white'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                          'px-2 py-0.5 rounded-md text-[11px] font-medium transition-all cursor-pointer',
+                          active ? 'hg-bevel-raised' : 'opacity-70 hover:opacity-100'
                         )}
+                        style={{
+                          color: active ? 'var(--hg-accent)' : 'var(--hg-fg)',
+                        }}
                       >
                         {label}
                       </button>
@@ -1990,75 +2293,71 @@ export default function BgStudio(_props: BgStudioProps) {
                 </div>
               </div>
 
-              <span className="w-px h-4 bg-slate-200" aria-hidden="true" />
+              <span
+                className="w-px h-4"
+                style={{ backgroundColor: 'var(--hg-line)' }}
+                aria-hidden="true"
+              />
 
               <div className="flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => setShowCanvasFrame((v) => !v)}
-                  aria-pressed={showCanvasFrame}
-                  title="Toggle canvas border"
-                  className={cn(
-                    'p-1.5 rounded transition-colors cursor-pointer',
-                    showCanvasFrame
-                      ? 'text-slate-900 bg-slate-100'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-                  )}
-                >
-                  <Square className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowGridGuides((v) => !v)}
-                  aria-pressed={showGridGuides}
-                  title="Toggle composition grid"
-                  className={cn(
-                    'p-1.5 rounded transition-colors cursor-pointer',
-                    showGridGuides
-                      ? 'text-slate-900 bg-slate-100'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-                  )}
-                >
-                  <Grid3X3 className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowSafeGuides((v) => !v)}
-                  aria-pressed={showSafeGuides}
-                  title="Toggle safe margin guides"
-                  className={cn(
-                    'p-1.5 rounded transition-colors cursor-pointer',
-                    showSafeGuides
-                      ? 'text-slate-900 bg-slate-100'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-                  )}
-                >
-                  <SquareDashed className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowCanvasTools((v) => !v)}
-                  aria-pressed={showCanvasTools || activeTool !== 'focal'}
-                  title="Toggle canvas editing tools & quality check"
-                  className={cn(
-                    'p-1.5 rounded transition-colors cursor-pointer',
-                    showCanvasTools || activeTool !== 'focal'
-                      ? 'text-slate-900 bg-slate-100'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-                  )}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                </button>
+                {[
+                  {
+                    active: showCanvasFrame,
+                    onClick: () => setShowCanvasFrame((v) => !v),
+                    title: 'Toggle canvas border',
+                    icon: <Square className="w-3.5 h-3.5" />,
+                  },
+                  {
+                    active: showGridGuides,
+                    onClick: () => setShowGridGuides((v) => !v),
+                    title: 'Toggle composition grid',
+                    icon: <Grid3X3 className="w-3.5 h-3.5" />,
+                  },
+                  {
+                    active: showSafeGuides,
+                    onClick: () => setShowSafeGuides((v) => !v),
+                    title: 'Toggle safe margin guides',
+                    icon: <SquareDashed className="w-3.5 h-3.5" />,
+                  },
+                  {
+                    active: showCanvasTools || activeTool !== 'focal',
+                    onClick: () => setShowCanvasTools((v) => !v),
+                    title: 'Toggle canvas editing tools & quality check',
+                    icon: <SlidersHorizontal className="w-3.5 h-3.5" />,
+                  },
+                ].map((btn) => (
+                  <button
+                    key={btn.title}
+                    type="button"
+                    onClick={btn.onClick}
+                    aria-pressed={btn.active}
+                    title={btn.title}
+                    className={cn(
+                      'p-1.5 rounded-lg transition-all cursor-pointer',
+                      btn.active ? 'hg-bevel-raised' : 'opacity-65 hover:opacity-100'
+                    )}
+                    style={{
+                      color: btn.active ? 'var(--hg-accent)' : 'var(--hg-fg)',
+                    }}
+                  >
+                    {btn.icon}
+                  </button>
+                ))}
               </div>
 
-              <span className="w-px h-4 bg-slate-200" aria-hidden="true" />
+              <span
+                className="w-px h-4"
+                style={{ backgroundColor: 'var(--hg-line)' }}
+                aria-hidden="true"
+              />
 
               <div className="flex items-center gap-0.5">
                 <button
                   type="button"
                   onClick={() => setStageZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
                   title="Zoom out"
-                  className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg opacity-75 hover:opacity-100 transition-opacity cursor-pointer"
+                  style={{ color: 'var(--hg-fg)' }}
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
@@ -2066,7 +2365,8 @@ export default function BgStudio(_props: BgStudioProps) {
                   type="button"
                   onClick={() => setStageZoom(1)}
                   title="Reset zoom to 100%"
-                  className="px-1.5 py-0.5 rounded font-mono text-[11px] tabular-nums text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer min-w-[42px] text-center"
+                  className="px-1.5 py-0.5 rounded-md font-mono text-[11px] tabular-nums opacity-85 hover:opacity-100 transition-opacity cursor-pointer min-w-[42px] text-center"
+                  style={{ color: 'var(--hg-fg)' }}
                 >
                   {Math.round(stageZoom * 100)}%
                 </button>
@@ -2074,7 +2374,8 @@ export default function BgStudio(_props: BgStudioProps) {
                   type="button"
                   onClick={() => setStageZoom((z) => Math.min(2.0, Number((z + 0.15).toFixed(2))))}
                   title="Zoom in"
-                  className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg opacity-75 hover:opacity-100 transition-opacity cursor-pointer"
+                  style={{ color: 'var(--hg-fg)' }}
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
@@ -2082,7 +2383,8 @@ export default function BgStudio(_props: BgStudioProps) {
                   type="button"
                   onClick={() => setStageZoom(1)}
                   title="Fit to screen"
-                  className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg opacity-75 hover:opacity-100 transition-opacity cursor-pointer"
+                  style={{ color: 'var(--hg-fg)' }}
                 >
                   <Scan className="w-3.5 h-3.5" />
                 </button>
@@ -2104,7 +2406,8 @@ export default function BgStudio(_props: BgStudioProps) {
                     });
                   }}
                   title="Fullscreen preview"
-                  className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg opacity-75 hover:opacity-100 transition-opacity cursor-pointer"
+                  style={{ color: 'var(--hg-fg)' }}
                 >
                   <Expand className="w-3.5 h-3.5" />
                 </button>
@@ -2114,18 +2417,25 @@ export default function BgStudio(_props: BgStudioProps) {
 
           {/* Expandable Stock Quality Check Drawer */}
           {showQualityDrawer && stageQualityReport && (
-            <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div
+              className="border-t p-4 space-y-3"
+              style={{
+                borderColor: 'var(--hg-line)',
+                backgroundColor: 'var(--hg-surface)',
+              }}
+            >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                  <span className="text-xs font-bold text-slate-900">
+                  <ShieldCheck className="w-4 h-4" style={{ color: 'var(--hg-accent)' }} />
+                  <span className="text-xs font-bold" style={{ color: 'var(--hg-fg)' }}>
                     Technical Stock Quality Guidance — {stageQualityReport.overallTier}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowQualityDrawer(false)}
-                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="cursor-pointer opacity-70 hover:opacity-100 transition-opacity"
+                  style={{ color: 'var(--hg-fg)' }}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -2135,33 +2445,56 @@ export default function BgStudio(_props: BgStudioProps) {
                 {stageQualityReport.checks.map((c) => (
                   <div
                     key={c.id}
-                    className="bg-white border border-slate-200 rounded-xl p-3 space-y-1"
+                    className="hg-bevel border rounded-xl p-3 space-y-1"
+                    style={{
+                      borderColor: 'var(--hg-line)',
+                      backgroundColor: 'var(--hg-surface-2)',
+                    }}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-800">{c.label}</span>
+                      <span
+                        className="text-xs font-semibold"
+                        style={{ color: 'var(--hg-fg)' }}
+                      >
+                        {c.label}
+                      </span>
                       {c.status === 'pass' ? (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       ) : c.status === 'review' ? (
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                       ) : (
-                        <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                       )}
                     </div>
-                    <div className="text-[11px] font-mono tabular-nums text-indigo-600 font-semibold">
+                    <div
+                      className="text-[11px] font-mono tabular-nums font-semibold"
+                      style={{ color: 'var(--hg-accent)' }}
+                    >
                       {c.value}
                     </div>
-                    <p className="text-[11px] text-slate-500 leading-snug">{c.guidance}</p>
+                    <p
+                      className="text-[11px] leading-snug"
+                      style={{ color: 'var(--hg-muted-fg)' }}
+                    >
+                      {c.guidance}
+                    </p>
                   </div>
                 ))}
               </div>
 
-              <p className="text-[11px] text-slate-500 italic">{stageQualityReport.disclaimer}</p>
+              <p
+                className="text-[11px] italic"
+                style={{ color: 'var(--hg-muted-fg)' }}
+              >
+                {stageQualityReport.disclaimer}
+              </p>
             </div>
           )}
         </section>
 
         {/* RIGHT: Docked Side Editing Tools Inspector */}
         <BgStudioInspector
+          theme={theme}
           activeTab={inspectorTab}
           onTabChange={setInspectorTab}
           params={params}
@@ -2201,23 +2534,33 @@ export default function BgStudio(_props: BgStudioProps) {
       {/* GENERATED GALLERY */}
       <section
         ref={gallerySectionRef}
-        className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4"
+        className="hg-panel rounded-2xl p-4 sm:p-5 space-y-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-b pb-3"
+          style={{ borderColor: 'var(--hg-line-soft)' }}
+        >
           <div className="flex items-center gap-3">
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="text-sm font-bold" style={{ color: 'var(--hg-fg)' }}>
               Generated Gallery ({gallery.length})
             </h3>
-            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
+            <div
+              className="hg-bevel-well flex items-center gap-0.5 p-0.5 rounded-lg border"
+              style={{
+                borderColor: 'var(--hg-line)',
+                backgroundColor: 'var(--hg-surface-2)',
+              }}
+            >
               <button
                 type="button"
                 onClick={() => setGalleryFilter('all')}
                 className={cn(
-                  'px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer',
-                  galleryFilter === 'all'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                  'px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition-all',
+                  galleryFilter === 'all' ? 'hg-bevel-raised' : 'opacity-70 hover:opacity-100'
                 )}
+                style={{
+                  color: galleryFilter === 'all' ? 'var(--hg-accent)' : 'var(--hg-fg)',
+                }}
               >
                 All
               </button>
@@ -2225,11 +2568,14 @@ export default function BgStudio(_props: BgStudioProps) {
                 type="button"
                 onClick={() => setGalleryFilter('favorites')}
                 className={cn(
-                  'px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer',
+                  'px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition-all',
                   galleryFilter === 'favorites'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'hg-bevel-raised'
+                    : 'opacity-70 hover:opacity-100'
                 )}
+                style={{
+                  color: galleryFilter === 'favorites' ? 'var(--hg-accent)' : 'var(--hg-fg)',
+                }}
               >
                 Favorites ({gallery.filter((g) => g.favorite).length})
               </button>
@@ -2241,15 +2587,29 @@ export default function BgStudio(_props: BgStudioProps) {
               <button
                 type="button"
                 onClick={handleSelectAllFiltered}
-                className="px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer"
+                className="hg-bevel-raised px-2.5 py-1.5 border rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer hover:brightness-115"
+                style={{
+                  borderColor: 'var(--hg-line)',
+                  color: 'var(--hg-fg)',
+                }}
               >
                 {filteredGallery.length > 0 &&
                 filteredGallery.every((g) => selectedIds.has(g.id)) ? (
-                  <span className="w-3.5 h-3.5 rounded-[4px] bg-indigo-600 border border-indigo-600 flex items-center justify-center text-white">
+                  <span
+                    className="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center"
+                    style={{
+                      backgroundColor: 'var(--hg-accent)',
+                      borderColor: 'var(--hg-accent)',
+                      color: 'var(--hg-accent-ink)',
+                    }}
+                  >
                     <Check className="w-2.5 h-2.5 stroke-[3]" />
                   </span>
                 ) : (
-                  <span className="w-3.5 h-3.5 rounded-[4px] border-2 border-slate-400 bg-white block" />
+                  <span
+                    className="w-3.5 h-3.5 rounded-[4px] border-2 block"
+                    style={{ borderColor: 'var(--hg-muted-fg)' }}
+                  />
                 )}
                 Select All
               </button>
@@ -2259,7 +2619,11 @@ export default function BgStudio(_props: BgStudioProps) {
                   type="button"
                   disabled={Boolean(exportProgress?.active)}
                   onClick={handleBatchZipExport}
-                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-opacity hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--hg-accent)',
+                    color: 'var(--hg-accent-ink)',
+                  }}
                 >
                   <Package className="w-3.5 h-3.5" />
                   Download ZIP ({selectedIds.size})
@@ -2269,7 +2633,7 @@ export default function BgStudio(_props: BgStudioProps) {
               <button
                 type="button"
                 onClick={handleClearGallery}
-                className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold cursor-pointer"
+                className="px-2.5 py-1.5 bg-rose-500/12 hover:bg-rose-500/20 text-rose-400 border border-rose-500/35 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
               >
                 Clear
               </button>
@@ -2279,12 +2643,15 @@ export default function BgStudio(_props: BgStudioProps) {
 
         {filteredGallery.length === 0 ? (
           <div className="py-10 text-center space-y-2.5">
-            <p className="text-sm font-semibold text-slate-700">
+            <p className="text-sm font-semibold" style={{ color: 'var(--hg-fg)' }}>
               {gallery.length === 0
                 ? 'No generated backgrounds in your gallery yet'
                 : 'No favorites marked yet'}
             </p>
-            <p className="text-xs text-slate-400 max-w-md mx-auto">
+            <p
+              className="text-xs max-w-md mx-auto"
+              style={{ color: 'var(--hg-muted-fg)' }}
+            >
               Customize on the live stage above and click Add to Gallery, or use the Export tab in the right inspector (+5, +10, +20, +50). Every saved item can be reopened in the editor anytime.
             </p>
           </div>
@@ -2297,26 +2664,39 @@ export default function BgStudio(_props: BgStudioProps) {
                 <div
                   key={item.id}
                   className={cn(
-                    'border rounded-xl overflow-hidden bg-slate-50/40 transition-colors flex flex-col',
-                    isBeingEdited
-                      ? 'border-emerald-500 ring-2 ring-emerald-500/20'
-                      : selected
-                        ? 'border-indigo-500 ring-1 ring-indigo-500/30'
-                        : 'border-slate-200'
+                    'hg-bevel border rounded-xl overflow-hidden transition-all flex flex-col',
+                    isBeingEdited && 'ring-2 ring-emerald-500/30',
+                    !isBeingEdited && selected && 'ring-1 ring-[var(--hg-accent)]'
                   )}
+                  style={{
+                    borderColor: isBeingEdited
+                      ? '#10b981'
+                      : selected
+                        ? 'var(--hg-accent)'
+                        : 'var(--hg-line)',
+                    backgroundColor: 'var(--hg-surface)',
+                  }}
                 >
                   <div
-                    className="relative w-full overflow-hidden cursor-pointer group bg-white"
+                    className="relative w-full overflow-hidden cursor-pointer group"
                     style={
                       item.params.transparentBackground
-                        ? {
-                            backgroundColor: '#f1f5f9',
-                            backgroundImage:
-                              'linear-gradient(45deg, #cbd5e1 25%, transparent 25%), linear-gradient(-45deg, #cbd5e1 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #cbd5e1 75%), linear-gradient(-45deg, transparent 75%, #cbd5e1 75%)',
-                            backgroundSize: '16px 16px',
-                            backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
-                          }
-                        : undefined
+                        ? theme === 'dark'
+                          ? {
+                              backgroundColor: '#12151a',
+                              backgroundImage:
+                                'linear-gradient(45deg, #1d222a 25%, transparent 25%), linear-gradient(-45deg, #1d222a 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1d222a 75%), linear-gradient(-45deg, transparent 75%, #1d222a 75%)',
+                              backgroundSize: '16px 16px',
+                              backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+                            }
+                          : {
+                              backgroundColor: '#f1f5f9',
+                              backgroundImage:
+                                'linear-gradient(45deg, #cbd5e1 25%, transparent 25%), linear-gradient(-45deg, #cbd5e1 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #cbd5e1 75%), linear-gradient(-45deg, transparent 75%, #cbd5e1 75%)',
+                              backgroundSize: '16px 16px',
+                              backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+                            }
+                        : { backgroundColor: 'var(--hg-surface-2)' }
                     }
                     onClick={() =>
                       setLightboxItem({
@@ -2347,11 +2727,20 @@ export default function BgStudio(_props: BgStudioProps) {
                         handleToggleSelect(item.id);
                       }}
                       className={cn(
-                        'absolute top-2.5 left-2.5 w-7 h-7 rounded-lg flex items-center justify-center border transition-colors cursor-pointer shadow-xs',
+                        'absolute top-2.5 left-2.5 w-7 h-7 rounded-lg flex items-center justify-center border transition-colors cursor-pointer backdrop-blur-[2px]',
                         selected
-                          ? 'bg-indigo-600 border-indigo-500 text-white'
-                          : 'bg-slate-900/55 hover:bg-slate-900/75 border-white/75 text-white backdrop-blur-[2px]'
+                          ? ''
+                          : 'bg-black/55 hover:bg-black/75 border-white/60 text-white'
                       )}
+                      style={
+                        selected
+                          ? {
+                              backgroundColor: 'var(--hg-accent)',
+                              borderColor: 'var(--hg-accent)',
+                              color: 'var(--hg-accent-ink)',
+                            }
+                          : undefined
+                      }
                       title={selected ? 'Selected for ZIP' : 'Select for ZIP'}
                     >
                       {selected ? (
@@ -2366,28 +2755,41 @@ export default function BgStudio(_props: BgStudioProps) {
                         e.stopPropagation();
                         handleToggleFavorite(item.id);
                       }}
-                      className="absolute top-2.5 right-2.5 p-1.5 rounded-md bg-white/90 hover:bg-white border border-slate-200 cursor-pointer"
+                      className="hg-chip absolute top-2.5 right-2.5 p-1.5 rounded-lg cursor-pointer"
                       title="Favorite"
                     >
                       <Heart
                         className={cn(
                           'w-3.5 h-3.5',
-                          item.favorite ? 'fill-rose-500 text-rose-500' : 'text-slate-600'
+                          item.favorite ? 'fill-rose-500 text-rose-500' : ''
                         )}
+                        style={item.favorite ? undefined : { color: 'var(--hg-fg)' }}
                       />
                     </button>
                   </div>
 
-                  <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-between bg-white">
+                  <div
+                    className="p-3 space-y-2.5 flex-1 flex flex-col justify-between"
+                    style={{ backgroundColor: 'var(--hg-surface)' }}
+                  >
                     <div>
-                      <div className="text-xs font-bold text-slate-900 truncate">
+                      <div
+                        className="text-xs font-bold truncate"
+                        style={{ color: 'var(--hg-fg)' }}
+                      >
                         {item.conceptTitle}
                       </div>
-                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                      <div
+                        className="text-[11px] truncate mt-0.5"
+                        style={{ color: 'var(--hg-muted-fg)' }}
+                      >
                         {item.resolvedCategory}
                         {item.styleName ? ` · ${item.styleName}` : ''}
                       </div>
-                      <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-1 flex flex-wrap items-center gap-x-1.5">
+                      <div
+                        className="text-[11px] font-mono tabular-nums mt-1 flex flex-wrap items-center gap-x-1.5"
+                        style={{ color: 'var(--hg-muted-fg)' }}
+                      >
                         <span>
                           {item.width}×{item.height}
                         </span>
@@ -2397,19 +2799,23 @@ export default function BgStudio(_props: BgStudioProps) {
                         <span>{item.params.seed}</span>
                       </div>
                       {item.qualityReport && (
-                        <div className="text-[11px] text-emerald-700 font-medium mt-1">
+                        <div className="text-[11px] text-emerald-400 font-medium mt-1">
                           Quality: {item.qualityReport.overallTier}
                         </div>
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
+                    <div
+                      className="flex items-center justify-between gap-1.5 pt-2 border-t"
+                      style={{ borderColor: 'var(--hg-line-soft)' }}
+                    >
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => handleRegenerateGalleryItem(item.id)}
                           title="Regenerate seed"
-                          className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                          className="p-1.5 rounded-lg opacity-75 hover:opacity-100 cursor-pointer transition-opacity"
+                          style={{ color: 'var(--hg-fg)' }}
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
                         </button>
@@ -2417,7 +2823,8 @@ export default function BgStudio(_props: BgStudioProps) {
                           type="button"
                           onClick={() => handleRunItemQualityCheck(item)}
                           title="Stock Quality Check"
-                          className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                          className="p-1.5 rounded-lg opacity-75 hover:opacity-100 cursor-pointer transition-opacity"
+                          style={{ color: 'var(--hg-fg)' }}
                         >
                           <ShieldCheck className="w-3.5 h-3.5" />
                         </button>
@@ -2428,9 +2835,14 @@ export default function BgStudio(_props: BgStudioProps) {
                           className={cn(
                             'px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors',
                             isBeingEdited
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'hover:bg-indigo-50 text-indigo-700'
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/35'
+                              : 'hover:opacity-100 opacity-90'
                           )}
+                          style={
+                            isBeingEdited
+                              ? undefined
+                              : { color: 'var(--hg-accent)' }
+                          }
                         >
                           <Pencil className="w-3 h-3" />
                           Edit
@@ -2439,7 +2851,8 @@ export default function BgStudio(_props: BgStudioProps) {
                           type="button"
                           onClick={() => handleDeleteGalleryItem(item.id)}
                           title="Delete"
-                          className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600 cursor-pointer"
+                          className="p-1.5 rounded-lg opacity-70 hover:opacity-100 hover:text-rose-400 cursor-pointer transition-all"
+                          style={{ color: 'var(--hg-muted-fg)' }}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -2449,7 +2862,11 @@ export default function BgStudio(_props: BgStudioProps) {
                         type="button"
                         disabled={Boolean(exportProgress?.active)}
                         onClick={() => exportSingleFullRes(item.params, item.id)}
-                        className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap transition-opacity hover:opacity-90"
+                        style={{
+                          backgroundColor: 'var(--hg-fg)',
+                          color: 'var(--hg-bg)',
+                        }}
                       >
                         <Download className="w-3 h-3" />
                         Full-Res
@@ -2466,11 +2883,11 @@ export default function BgStudio(_props: BgStudioProps) {
       {/* Fullscreen Lightbox */}
       {lightboxItem && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex flex-col p-3.5 sm:p-6"
+          className="fixed inset-0 z-50 bg-black/88 backdrop-blur-md flex flex-col p-3.5 sm:p-6"
           onClick={() => setLightboxItem(null)}
         >
           <div
-            className="flex flex-wrap items-center justify-between gap-3 text-white pb-3 border-b border-white/10"
+            className="flex flex-wrap items-center justify-between gap-3 text-white pb-3 border-b border-white/12"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="min-w-0">
@@ -2478,7 +2895,7 @@ export default function BgStudio(_props: BgStudioProps) {
                 {lightboxItem.conceptTitle} · {lightboxItem.resolvedCategory}
                 {lightboxItem.styleName ? ` · ${lightboxItem.styleName}` : ''}
               </div>
-              <div className="text-xs text-slate-300 font-mono tabular-nums mt-0.5">
+              <div className="text-xs text-white/60 font-mono tabular-nums mt-0.5">
                 {lightboxItem.width} × {lightboxItem.height} px · {lightboxItem.aspectLabel} ·{' '}
                 {lightboxItem.params.seed}
               </div>
@@ -2493,7 +2910,7 @@ export default function BgStudio(_props: BgStudioProps) {
                     if (found) handleLoadIntoEditor(found);
                     setLightboxItem(null);
                   }}
-                  className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-2 bg-white/10 hover:bg-white/20 border border-white/15 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   Edit in Studio
@@ -2508,7 +2925,11 @@ export default function BgStudio(_props: BgStudioProps) {
                     lightboxItem.id === 'STAGE' ? undefined : lightboxItem.id
                   )
                 }
-                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--hg-accent)',
+                  color: 'var(--hg-accent-ink)',
+                }}
               >
                 <Download className="w-3.5 h-3.5" />
                 Download {lightboxItem.width}×{lightboxItem.height}
@@ -2516,7 +2937,7 @@ export default function BgStudio(_props: BgStudioProps) {
               <button
                 type="button"
                 onClick={() => setLightboxItem(null)}
-                className="p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white cursor-pointer flex items-center justify-center"
+                className="p-2 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-white cursor-pointer flex items-center justify-center transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>

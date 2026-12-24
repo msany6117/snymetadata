@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { 
   Mail, 
   Lock, 
@@ -21,6 +21,13 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
   const [isSignUp, setIsSignUp] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [apiUrlInput, setApiUrlInput] = useState(() => {
     try {
       return localStorage.getItem("LENS_LOGIC_API_URL") || "";
@@ -55,14 +62,17 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
         );
       }
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        throw new Error(data.error || 'Authentication failed. Please try again.');
+        throw new Error(data?.error || 'Authentication failed. Please try again.');
       }
 
-      const authenticatedUser = data.user;
-      if (data.token) {
+      const authenticatedUser = data?.user;
+      if (!authenticatedUser || typeof authenticatedUser !== 'object' || typeof authenticatedUser.uid !== 'string') {
+        throw new Error('Authentication failed. Invalid server response.');
+      }
+      if (data?.token) {
         setAuthToken(data.token);
       }
 
@@ -73,12 +83,18 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
         // Ignore storage quota errors
       }
       
-      onAuthSuccess(authenticatedUser);
+      if (mountedRef.current) {
+        onAuthSuccess(authenticatedUser);
+      }
     } catch (err: any) {
       console.error(err);
-      setError(err.message || 'An unexpected error occurred.');
+      if (mountedRef.current) {
+        setError(err?.message || 'An unexpected error occurred.');
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -87,11 +103,17 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
     setError('');
     try {
       const guestUser = await ensureGuestSession();
-      onAuthSuccess(guestUser);
+      if (mountedRef.current) {
+        onAuthSuccess(guestUser);
+      }
     } catch (err: any) {
-      setError('Failed to log in as guest. ' + err.message);
+      if (mountedRef.current) {
+        setError('Failed to log in as guest. ' + (err?.message || 'Please try again.'));
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 

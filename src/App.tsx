@@ -228,7 +228,13 @@ export default function App() {
       setUser(currentUser);
       setUserProfile(currentUser);
       if (currentUser.savedSettings) {
-        setSettings(normalizeSettings(currentUser.savedSettings));
+        setSettings((prev) => {
+          const normalized = normalizeSettings(currentUser.savedSettings);
+          if (normalized.apiKeys.length === 0 && prev.apiKeys.length > 0) {
+            return { ...normalized, apiKeys: prev.apiKeys, activeKeyId: prev.activeKeyId };
+          }
+          return normalized;
+        });
       }
       setLoadingAuth(false);
 
@@ -284,7 +290,14 @@ export default function App() {
     }
     if (!user) return;
 
-    const updatedUser = { ...user, savedSettings: settings };
+    const { apiKeys, ...nonSecretSettings } = settings;
+    const settingsForProfile = {
+      ...nonSecretSettings,
+      apiKeyCount: Array.isArray(apiKeys)
+        ? apiKeys.filter(k => typeof k?.key === 'string' && k.key.trim().length > 0).length
+        : 0,
+    };
+    const updatedUser = { ...user, savedSettings: settingsForProfile };
     try {
       localStorage.setItem('lenslogic_user', JSON.stringify(updatedUser));
     } catch {
@@ -292,13 +305,8 @@ export default function App() {
     }
 
     const timer = setTimeout(() => {
-      const geminiKey = settings.apiKeys.find(k => k.provider === 'Gemini')?.key || '';
-      const groqKey = settings.apiKeys.find(k => k.provider === 'Groq')?.key || '';
-
       saveUserProfile(user.uid, user.email || '', {
-        savedApiKey: geminiKey,
-        savedGroqKey: groqKey,
-        savedSettings: settings
+        savedSettings: settingsForProfile
       }).catch(() => {
         // Settings remain safely stored in localStorage
       });
@@ -437,8 +445,21 @@ export default function App() {
         } else if (extension === 'svg') {
           try {
             preview = await new Promise((resolve) => {
+              let settled = false;
+              const finish = (val: string) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve(val);
+              };
+              const timer = setTimeout(() => finish(URL.createObjectURL(file)), 6000);
               const reader = new FileReader();
               reader.onload = (e) => {
+                const rawResult = e.target?.result;
+                if (typeof rawResult !== 'string' || !rawResult.startsWith('data:image/svg+xml')) {
+                  finish(URL.createObjectURL(file));
+                  return;
+                }
                 const img = new Image();
                 img.onload = () => {
                   const canvas = document.createElement('canvas');
@@ -449,18 +470,21 @@ export default function App() {
                     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
                     try {
                       const pngUrl = canvas.toDataURL('image/png');
-                      resolve(pngUrl.startsWith('data:image/png') ? pngUrl : URL.createObjectURL(file));
+                      canvas.width = 0;
+                      canvas.height = 0;
+                      finish(pngUrl.startsWith('data:image/png') ? pngUrl : URL.createObjectURL(file));
                       return;
                     } catch {
-                      // fallback below
+                      canvas.width = 0;
+                      canvas.height = 0;
                     }
                   }
-                  resolve(URL.createObjectURL(file));
+                  finish(URL.createObjectURL(file));
                 };
-                img.onerror = () => resolve(URL.createObjectURL(file));
-                img.src = e.target?.result as string;
+                img.onerror = () => finish(URL.createObjectURL(file));
+                img.src = rawResult;
               };
-              reader.onerror = () => resolve(URL.createObjectURL(file));
+              reader.onerror = () => finish(URL.createObjectURL(file));
               reader.readAsDataURL(file);
             });
           } catch {
@@ -562,8 +586,17 @@ export default function App() {
           return;
         }
         const chunk = filesToProcess.slice(i, i + CONCURRENCY);
-        const processed = await Promise.all(chunk.map(processSingleFile));
-        newAssets.push(...processed);
+        const processed = await Promise.all(
+          chunk.map(async (f) => {
+            try {
+              return await processSingleFile(f);
+            } catch (err) {
+              console.warn(`Failed to process dropped file ${f?.name || 'unknown'}:`, err);
+              return null;
+            }
+          })
+        );
+        newAssets.push(...processed.filter((item): item is ImageMetadata => item !== null));
       }
 
       if (!mountedRef.current || dropEpochRef.current !== myDropEpoch) {
@@ -1071,7 +1104,8 @@ export default function App() {
   };
 
   const copyKeywords = (keywords: string[]) => {
-    navigator.clipboard?.writeText(keywords.join(', ')).catch(() => {});
+    const safeKeywords = Array.isArray(keywords) ? keywords : [];
+    navigator.clipboard?.writeText(safeKeywords.join(', ')).catch(() => {});
   };
 
   const processBatchRef = useRef(processBatch);
@@ -1086,6 +1120,7 @@ export default function App() {
   // Keyboard Shortcuts (stable mount listener using refs)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!e || typeof e.key !== 'string') return;
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
         if (imagesRef.current.length > 0) exportCsvRef.current();
@@ -1765,7 +1800,9 @@ export default function App() {
             'flex-1 relative custom-scrollbar',
             activeTab === 'hazeglow'
               ? 'overflow-hidden bg-black'
-              : 'overflow-y-auto overflow-x-hidden bg-[#f8fafc]'
+              : activeTab === 'techbg'
+                ? 'overflow-y-auto overflow-x-hidden bg-black'
+                : 'overflow-y-auto overflow-x-hidden bg-[#f8fafc]'
           )}
         >
           {(activeTab === 'hazeglow' || hazeglowMounted) && (
@@ -1777,10 +1814,25 @@ export default function App() {
             </div>
           )}
 
+          {(activeTab === 'techbg' || techBgMounted) && (
+            <div
+              key={`techbg-${studioSessionKey}`}
+              className={activeTab === 'techbg' ? 'w-full min-h-full block' : 'hidden'}
+            >
+              <BgStudio
+                geminiApiKey={
+                  settings.apiKeys?.find((k) => k.id === settings.activeKeyId && k.provider === 'Gemini')?.key ||
+                  settings.apiKeys?.find((k) => k.provider === 'Gemini' && k.key)?.key ||
+                  undefined
+                }
+              />
+            </div>
+          )}
+
           <div
             className={cn(
               'max-w-7xl mx-auto p-3.5 sm:p-6 lg:p-12 pb-6 lg:pb-12',
-              activeTab === 'hazeglow' && 'hidden'
+              (activeTab === 'hazeglow' || activeTab === 'techbg') && 'hidden'
             )}
           >
             
@@ -2024,18 +2076,6 @@ export default function App() {
             {(activeTab === 'studio' || studioMounted) && (
               <div key={`studio-${studioSessionKey}`} className={activeTab === 'studio' ? 'block' : 'hidden'}>
                 <FreepikConverter />
-              </div>
-            )}
-
-            {(activeTab === 'techbg' || techBgMounted) && (
-              <div key={`techbg-${studioSessionKey}`} className={activeTab === 'techbg' ? 'block' : 'hidden'}>
-                <BgStudio
-                  geminiApiKey={
-                    settings.apiKeys?.find((k) => k.id === settings.activeKeyId && k.provider === 'Gemini')?.key ||
-                    settings.apiKeys?.find((k) => k.provider === 'Gemini' && k.key)?.key ||
-                    undefined
-                  }
-                />
               </div>
             )}
 
@@ -2677,9 +2717,9 @@ const MetadataRow = React.memo(function MetadataRow({
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block text-left">
-                    Keywords ({image.keywords.length})
+                    Keywords ({(Array.isArray(image.keywords) ? image.keywords : []).length})
                   </label>
-                  {image.keywords.length > 0 && (
+                  {(Array.isArray(image.keywords) ? image.keywords : []).length > 0 && (
                     <button 
                       onClick={handleCopy}
                       className="text-[10px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 transition-colors cursor-pointer"
@@ -2695,7 +2735,7 @@ const MetadataRow = React.memo(function MetadataRow({
                       {[1, 2, 3, 4, 5].map(i => <div key={i} className="h-5 w-16 bg-slate-100 animate-pulse rounded-md" />)}
                     </div>
                   ) : (
-                    image.keywords.map((kw: string, i: number) => (
+                    (Array.isArray(image.keywords) ? image.keywords : []).map((kw: string, i: number) => (
                       <span key={i} className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200/80 text-slate-700 rounded-md text-[10px] font-medium border border-slate-200/60 transition-colors">
                         {kw}
                       </span>
@@ -2715,14 +2755,18 @@ const MetadataRow = React.memo(function MetadataRow({
     </motion.div>
   );
 }, (prevProps, nextProps) => {
+  const prevKw = Array.isArray(prevProps.image.keywords) ? prevProps.image.keywords : [];
+  const nextKw = Array.isArray(nextProps.image.keywords) ? nextProps.image.keywords : [];
+  if (prevKw.length !== nextKw.length) return false;
+  for (let i = 0; i < prevKw.length; i++) {
+    if (prevKw[i] !== nextKw[i]) return false;
+  }
   return (
     prevProps.image.id === nextProps.image.id &&
     prevProps.image.status === nextProps.image.status &&
     prevProps.image.title === nextProps.image.title &&
     prevProps.image.description === nextProps.image.description &&
     prevProps.image.preview === nextProps.image.preview &&
-    prevProps.image.error === nextProps.image.error &&
-    prevProps.image.keywords?.length === nextProps.image.keywords?.length &&
-    JSON.stringify(prevProps.image.keywords) === JSON.stringify(nextProps.image.keywords)
+    prevProps.image.error === nextProps.image.error
   );
 });

@@ -165,7 +165,8 @@ vec2 hash22(vec2 p) {
 float valueNoise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
+  // C2 quintic smoothstep eliminates subtle slope creases in silk/fog/lighting normals at 4K/8K
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
   return mix(
     mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
     mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
@@ -203,6 +204,128 @@ mat2 rot2(float a) {
 
 vec3 spectralHue(float t) {
   return 0.5 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67)));
+}
+
+// Hazeglow-grade perceptual Linear <-> Oklab color pipeline (prevents muddy gray mid-transitions)
+vec3 hzSrgbToLin(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  return mix(c / 12.92, pow(max((c + 0.055) / 1.055, vec3(1e-6)), vec3(2.4)), step(0.04045, c));
+}
+
+vec3 hzLinToSrgb(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  return mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-6)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+
+vec3 hzLinToOklab(vec3 c) {
+  float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+  float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+  float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+  float l_ = pow(max(l, 1e-6), 1.0 / 3.0);
+  float m_ = pow(max(m, 1e-6), 1.0 / 3.0);
+  float s_ = pow(max(s, 1e-6), 1.0 / 3.0);
+  return vec3(
+    0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+    1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+    0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
+  );
+}
+
+vec3 hzOklabToLin(vec3 c) {
+  float l_ = c.x + 0.3963377774 * c.y + 0.2158037573 * c.z;
+  float m_ = c.x - 0.1055613458 * c.y - 0.0638541728 * c.z;
+  float s_ = c.x - 0.0894841775 * c.y - 1.2914855480 * c.z;
+  float l = l_ * l_ * l_;
+  float m = m_ * m_ * m_;
+  float s = s_ * s_ * s_;
+  return vec3(
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+  );
+}
+
+vec3 hzMixOklab(vec3 aSrgb, vec3 bSrgb, float t) {
+  float k = clamp(t, 0.0, 1.0);
+  vec3 la = hzLinToOklab(hzSrgbToLin(aSrgb));
+  vec3 lb = hzLinToOklab(hzSrgbToLin(bSrgb));
+  return hzLinToSrgb(hzOklabToLin(mix(la, lb, k)));
+}
+
+vec3 hzStopAt(int idx) {
+  int i = clamp(idx, 0, 4);
+  vec3 c = u_base;
+  if (i == 1) c = u_primary;
+  else if (i == 2) c = u_secondary;
+  else if (i == 3) c = u_accent;
+  else if (i == 4) c = u_highlight;
+  return hzLinToOklab(hzSrgbToLin(c));
+}
+
+// Smooth Catmull-Rom spline ramp across all 5 palette stops in Oklab space
+vec3 hzRamp(float t) {
+  float x = clamp(t, 0.0, 1.0) * 4.0;
+  int i = int(floor(x));
+  float f = x - float(i);
+  vec3 p0 = hzStopAt(i - 1);
+  vec3 p1 = hzStopAt(i);
+  vec3 p2 = hzStopAt(i + 1);
+  vec3 p3 = hzStopAt(i + 2);
+  vec3 lab = 0.5 * (2.0 * p1
+    + (p2 - p0) * f
+    + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * f * f
+    + (3.0 * p1 - p0 - 3.0 * p2 + p3) * f * f * f);
+  return hzLinToSrgb(hzOklabToLin(lab));
+}
+
+// Hazeglow-style inverse-distance power-weighted multi-pole mesh diffusion in Oklab space
+vec3 hzMeshField(vec2 pos, vec2 focal, float warpAmt, float softness) {
+  vec2 wPos = pos + curlField(pos * (0.9 + warpAmt * 0.65) + vec2(u_seed * 0.083, u_variant * 4.1)) * (0.06 + 0.14 * warpAmt);
+  float sharpness = mix(2.55, 1.15, clamp(softness, 0.0, 1.0));
+  float s = u_seed * 0.173 + u_variant * 6.28318;
+  vec2 pts[6];
+  pts[0] = focal;
+  pts[1] = vec2(-focal.x * 0.72 + 0.18 * cos(s), -focal.y * 0.68 + 0.16 * sin(s * 0.7));
+  pts[2] = vec2(0.58 * cos(u_angle + 0.9 + s * 0.25), 0.42 * sin(u_angle + 0.9 + s * 0.25));
+  pts[3] = vec2(0.62 * cos(u_angle + 2.85 - s * 0.19), 0.45 * sin(u_angle + 2.85 - s * 0.19));
+  pts[4] = vec2(0.54 * sin(s * 1.13 + 1.2), -0.44 * cos(s * 0.91));
+  pts[5] = vec2(-0.52 * cos(s * 0.87), 0.42 * sin(s * 1.37));
+
+  vec3 cols[6];
+  cols[0] = hzLinToOklab(hzSrgbToLin(u_isLight > 0.5 ? u_highlight : mix(u_accent, u_highlight, 0.42 + 0.28 * u_glow)));
+  cols[1] = hzLinToOklab(hzSrgbToLin(u_base));
+  cols[2] = hzLinToOklab(hzSrgbToLin(u_primary));
+  cols[3] = hzLinToOklab(hzSrgbToLin(u_secondary));
+  cols[4] = hzLinToOklab(hzSrgbToLin(u_isLight > 0.5 ? mix(u_base, u_primary, 0.45) : mix(u_base, u_primary, 0.58)));
+  cols[5] = hzLinToOklab(hzSrgbToLin(mix(u_accent, u_secondary, u_isLight > 0.5 ? 0.5 : 0.28)));
+
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  for (int i = 0; i < 6; i++) {
+    vec2 d = wPos - pts[i];
+    float w = pow(dot(d, d) + 0.018, -sharpness);
+    sum += w * cols[i];
+    total += w;
+  }
+  return hzLinToSrgb(hzOklabToLin(sum / max(total, 1e-5)));
+}
+
+// Soft filmic shoulder + velvet toe curve for commercial photography look
+vec3 hzFilmicGrade(vec3 srgb, float isLight) {
+  vec3 lin = hzSrgbToLin(srgb);
+  if (isLight > 0.5) {
+    vec3 lifted = lin / (lin + vec3(0.92)) * 1.88;
+    return hzLinToSrgb(mix(lin, lifted, 0.22));
+  }
+  // Subtle ACES-inspired soft rolloff keeps highlights luminous without clipping
+  vec3 a = lin * (lin * 2.51 + 0.03);
+  vec3 b = lin * (lin * 2.43 + 0.59) + 0.14;
+  vec3 mapped = clamp(a / b, 0.0, 1.0);
+  return hzLinToSrgb(mix(lin, mapped, 0.2));
+}
+
+float hzInterleavedGradientNoise(vec2 px) {
+  return fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
 }
 `;
 
@@ -247,37 +370,12 @@ vec3 voronoiExact(vec2 x) {
 
 const ORB_BACKDROP_SNIPPET = `
 vec3 softOrbBackdrop(vec2 uv) {
+  vec3 mesh = hzMeshField(uv, u_focal - 0.5, 0.35 + u_warp * 0.45, 0.55 + 0.35 * (1.0 - u_depth));
+  float glowLift = exp(-length(uv - (u_focal - 0.5) * 0.72) * 1.9);
   if (u_isLight > 0.5) {
-    vec3 bg = mix(u_base, mix(u_base, u_primary, 0.38), clamp(0.45 + uv.y * 0.42, 0.0, 1.0));
-    for (int i = 0; i < 6; i++) {
-      float fi = float(i) + 1.0;
-      vec2 center = vec2(
-        (hash11(fi * 13.7 + u_variant * 17.0) - 0.5) * 1.45,
-        (hash11(fi * 29.3 + u_variant * 23.0) - 0.5) * 0.95
-      );
-      float rad = 0.22 + 0.26 * hash11(fi * 41.9);
-      float d = length(uv - center) / rad;
-      float blob = exp(-d * d * 2.0);
-      vec3 orbCol = i % 3 == 0 ? u_accent : (i % 3 == 1 ? u_secondary : u_primary);
-      bg = mix(bg, orbCol, blob * (0.34 + 0.28 * u_glow));
-    }
-    return clamp(bg, 0.0, 1.0);
+    return clamp(hzMixOklab(mesh, u_highlight, glowLift * (0.22 + 0.24 * u_glow)), 0.0, 1.0);
   }
-
-  vec3 bg = mix(u_base * 0.88, u_primary * 0.78, clamp(0.45 + uv.y * 0.4, 0.0, 1.0));
-  for (int i = 0; i < 6; i++) {
-    float fi = float(i) + 1.0;
-    vec2 center = vec2(
-      (hash11(fi * 13.7 + u_variant * 17.0) - 0.5) * 1.55,
-      (hash11(fi * 29.3 + u_variant * 23.0) - 0.5) * 1.05
-    );
-    float rad = 0.22 + 0.28 * hash11(fi * 41.9);
-    float d = length(uv - center) / rad;
-    float blob = exp(-d * d * 2.15);
-    vec3 orbCol = i % 3 == 0 ? u_accent : (i % 3 == 1 ? u_secondary : u_highlight);
-    bg += orbCol * blob * (0.32 + 0.42 * u_glow);
-  }
-  return clamp(bg, 0.0, 1.0);
+  return clamp(hzMixOklab(mesh, mix(u_accent, u_highlight, 0.55), glowLift * (0.24 + 0.32 * u_glow)), 0.0, 1.0);
 }
 `;
 
@@ -1117,37 +1215,36 @@ function getModeBodyGlsl(mode: number): string {
     float foldPhase = clamp(hC * 0.55 + 0.5, 0.0, 1.0);
 
     if (u_isLight > 0.5) {
-      vec3 troughCol = mix(u_primary, u_secondary, 0.35);
-      vec3 crestCol = mix(u_base, u_highlight, 0.65);
-      col = mix(troughCol, crestCol, clamp(foldPhase * 0.55 + diff * 0.5, 0.0, 1.0));
-      col = mix(col, u_accent, crispRim * 0.28);
-      col = mix(col, u_highlight, clamp(satinSpec * (0.48 + 0.38 * u_glow), 0.0, 0.9));
+      vec3 troughCol = hzMixOklab(u_primary, u_secondary, 0.32);
+      vec3 crestCol = hzMixOklab(u_base, u_highlight, 0.68);
+      col = hzMixOklab(troughCol, crestCol, clamp(foldPhase * 0.52 + diff * 0.52, 0.0, 1.0));
+      col = hzMixOklab(col, u_accent, crispRim * 0.24);
+      col = hzMixOklab(col, u_highlight, clamp(satinSpec * (0.48 + 0.38 * u_glow), 0.0, 0.88));
     } else {
-      vec3 deepVelvet = mix(u_base * 0.72, u_primary * 0.7, foldPhase * 0.5);
-      vec3 litSilk = mix(u_primary, u_secondary, smoothstep(0.25, 0.9, diff));
-      col = mix(deepVelvet, litSilk, 0.28 + 0.72 * diff);
-      col += u_accent * crispRim * (0.34 + 0.42 * u_glow);
-      col += u_highlight * satinSpec * (0.45 + 0.65 * u_glow);
+      vec3 deepVelvet = hzMixOklab(u_base * 0.76, u_primary * 0.72, foldPhase * 0.48);
+      vec3 litSilk = hzMixOklab(u_primary, u_secondary, smoothstep(0.22, 0.9, diff));
+      col = hzMixOklab(deepVelvet, litSilk, 0.28 + 0.72 * diff);
+      col += u_accent * crispRim * (0.28 + 0.38 * u_glow);
+      col += u_highlight * satinSpec * (0.42 + 0.6 * u_glow);
     }
     alphaEnergy = clamp(0.32 + diff * 0.45 + satinSpec * 0.45, 0.0, 1.0);
   } else {
-    vec2 c1 = curlField(q * (1.15 + u_warp * 1.1) + vec2(u_seed * 0.09, 1.7));
-    vec2 c2 = curlField(q * 2.0 + c1 * 0.85);
-    float curtain = sin((q.y * 2.1 + c1.x * 1.55 + c2.y * 0.75) * (1.4 + u_density));
-    float veil = exp(-abs(curtain) * (1.75 - u_depth * 0.48));
-    float sheen = smoothstep(0.1, 0.94, fbm(q * 1.75 + c1, 4));
+    vec2 c1 = curlField(q * (1.1 + u_warp * 1.05) + vec2(u_seed * 0.09, 1.7));
+    vec2 c2 = curlField(q * 1.9 + c1 * 0.82);
+    float curtain = sin((q.y * 2.0 + c1.x * 1.48 + c2.y * 0.7) * (1.35 + u_density));
+    float veil = exp(-abs(curtain) * (1.72 - u_depth * 0.46));
+    float sheen = smoothstep(0.1, 0.94, fbm(q * 1.65 + c1, 4));
+    vec3 meshBase = hzMeshField(p, focalP, 0.32 + u_warp * 0.38, 0.72);
 
     if (u_isLight > 0.5) {
-      col = mix(u_base, mix(u_base, u_primary, 0.62), radialGlow * 0.55 + sheen * 0.45);
-      col = mix(col, u_secondary, smoothstep(0.24, 0.86, sheen) * 0.44);
-      col = mix(col, mix(u_accent, u_highlight, 0.45), veil * (0.34 + 0.28 * u_glow));
-      col = mix(col, u_highlight, pow(veil, 3.0) * (0.28 + 0.28 * u_glow));
+      col = hzMixOklab(meshBase, u_secondary, smoothstep(0.24, 0.86, sheen) * 0.38);
+      col = hzMixOklab(col, hzMixOklab(u_accent, u_highlight, 0.5), veil * (0.34 + 0.26 * u_glow));
+      col = hzMixOklab(col, u_highlight, pow(veil, 3.0) * (0.26 + 0.26 * u_glow));
     } else {
-      float foldShade = 0.65 + 0.35 * sin(q.y * 3.4 + c1.x * 2.2);
-      col = mix(u_base * 0.82, u_primary * foldShade, radialGlow * 0.58 + sheen * 0.42);
-      col = mix(col, u_secondary * 0.92, smoothstep(0.22, 0.85, sheen) * 0.52);
-      col += mix(u_accent, u_highlight, pow(veil, 2.0)) * veil * (0.48 + 0.62 * u_glow);
-      col += u_highlight * pow(veil, 3.8) * (0.26 + 0.48 * u_glow);
+      float foldShade = 0.72 + 0.28 * sin(q.y * 3.1 + c1.x * 2.0);
+      col = hzMixOklab(meshBase * foldShade, u_secondary * 0.92, smoothstep(0.22, 0.85, sheen) * 0.44);
+      col += hzMixOklab(u_accent, u_highlight, pow(veil, 2.0)) * veil * (0.44 + 0.56 * u_glow);
+      col += u_highlight * pow(veil, 3.8) * (0.22 + 0.44 * u_glow);
     }
     alphaEnergy = clamp(veil * 0.8 + sheen * 0.25, 0.0, 1.0);
   }
@@ -1592,59 +1689,111 @@ function getModeBodyGlsl(mode: number): string {
 `;
     case 0:
       return `
-  if (u_variant >= 0.65) {
-    // Clean Smooth Curved Gradient Fold Mesh (editorial purple/magenta/amber swooping fold)
-    vec2 q = pRot;
-    float foldCurve = q.y - (sin(q.x * 1.85 + u_seed * 0.12) * 0.28 + q.x * q.x * 0.25 - 0.12);
-    float foldMask = smoothstep(-0.08, 0.22, foldCurve);
-    float ridgeGlow = exp(-abs(foldCurve) * (4.5 - u_depth * 1.4));
-    vec3 upperSweep = mix(u_base * 0.85, u_primary, smoothstep(-0.6, 0.75, q.x * 0.5 + q.y * 0.6));
-    vec3 lowerGlow = mix(u_secondary, u_accent, clamp(0.4 + q.y * -0.5 + radialGlow * 0.45, 0.0, 1.0));
-    lowerGlow = mix(lowerGlow, u_highlight, exp(-length(p - vec2(focalP.x * 0.5, -0.35)) * 2.2) * (0.35 + 0.35 * u_glow));
-    col = mix(lowerGlow, upperSweep, foldMask);
-    col = mix(col, mix(u_accent, u_highlight, 0.45), ridgeGlow * (0.18 + 0.24 * u_glow));
-    alphaEnergy = clamp(0.45 + ridgeGlow * 0.5, 0.0, 1.0);
+  // 5 modern Hazeglow-grade Oklab commercial mesh layouts driven by u_variant + u_seed
+  vec2 q = pRot;
+  float sPhase = u_seed * 0.137;
+  if (u_variant < 0.20) {
+    // 1. Editorial Satin Fold over silky multi-pole Oklab mesh
+    vec3 meshBg = hzMeshField(p, focalP, 0.28 + u_warp * 0.42, 0.72);
+    float freq = 1.45 + u_density * 0.95;
+    float foldCurve = q.y - (sin(q.x * freq + sPhase) * (0.21 + 0.16 * u_warp) + q.x * q.x * (0.16 + 0.12 * fract(u_seed * 0.31)) - 0.08);
+    float foldMask = smoothstep(-0.14, 0.26, foldCurve);
+    float ridgeGlow = exp(-abs(foldCurve) * (4.8 - u_depth * 1.4));
+    vec3 upperSweep = hzMixOklab(meshBg, u_base, u_isLight > 0.5 ? 0.52 : 0.38);
+    vec3 lowerGlow = hzMixOklab(meshBg, hzRamp(clamp(0.45 - q.y * 0.35 + radialGlow * 0.38, 0.0, 1.0)), 0.62);
+    col = hzMixOklab(lowerGlow, upperSweep, foldMask);
+    col = hzMixOklab(col, hzMixOklab(u_accent, u_highlight, 0.58), ridgeGlow * (0.22 + 0.28 * u_glow));
+    alphaEnergy = clamp(0.42 + ridgeGlow * 0.48, 0.0, 1.0);
+  } else if (u_variant < 0.40) {
+    // 2. Silky Hazeglow Multi-Pole Aurora Mesh (inverse-distance Oklab diffusion)
+    vec3 meshCore = hzMeshField(p, focalP, 0.42 + u_warp * 0.52, 0.68 - u_depth * 0.18);
+    vec2 c = curlField(q * (0.95 + u_warp * 0.9) + vec2(sPhase, 2.3 + fract(u_seed * 0.17) * 4.0));
+    float veil = smoothstep(0.18, 0.88, fbm(q * (1.2 + u_density * 0.4) + c * (0.55 + u_warp * 0.65), 4));
+    col = hzMixOklab(meshCore, hzRamp(clamp(veil * 0.72 + radialGlow * 0.32, 0.0, 1.0)), 0.34);
+    col = hzMixOklab(col, u_highlight, exp(-distFocal * (2.6 - 0.5 * u_depth)) * (u_isLight > 0.5 ? 0.28 : 0.32) * (0.5 + 0.5 * u_glow));
+    alphaEnergy = clamp(0.35 + radialGlow * 0.42 + veil * 0.22, 0.0, 0.9);
+  } else if (u_variant < 0.60) {
+    // 3. Soft Layered Satin Horizon Waves (zero harsh seams)
+    vec3 meshBg = hzMeshField(p, focalP, 0.25 + u_warp * 0.35, 0.78);
+    float bands = 2.6 + floor(u_density * 2.4);
+    float warpOff = sin(q.x * (1.6 + fract(u_seed * 0.29) * 1.1) + sPhase) * (0.14 + 0.18 * u_warp);
+    float v = q.y * (1.15 + u_density * 0.45) + warpOff;
+    float id = floor(v * bands * 0.42);
+    float f = fract(v * bands * 0.42);
+    float edgeLip = exp(-abs(f - 0.08) * (13.0 - 4.0 * u_depth));
+    float gradBand = smoothstep(0.0, 0.96, f);
+    vec3 cA = hzMixOklab(meshBg, u_primary, 0.4 + 0.22 * sin(id * 1.7 + sPhase));
+    vec3 cB = hzMixOklab(u_secondary, u_accent, 0.48 + 0.38 * cos(id * 2.1 - sPhase * 0.7));
+    col = hzMixOklab(cA, cB, gradBand * (0.42 + 0.28 * u_depth));
+    col = hzMixOklab(col, u_highlight, edgeLip * (u_isLight > 0.5 ? 0.38 : 0.32) * (0.4 + 0.6 * u_glow));
+    alphaEnergy = clamp(0.36 + edgeLip * 0.46 + radialGlow * 0.22, 0.0, 0.92);
+  } else if (u_variant < 0.80) {
+    // 4. Frosted Dichroic Glass Arcs over Oklab Mesh
+    vec3 meshBg = hzMeshField(p, focalP, 0.32 + u_warp * 0.36, 0.76);
+    vec2 centerA = vec2(sin(sPhase) * 0.42, -0.58 + cos(sPhase * 0.7) * 0.14);
+    vec2 centerB = vec2(-sin(sPhase * 1.3) * 0.4, 0.62);
+    float dA = length((p - centerA) * vec2(0.82, 1.18)) - (0.52 + 0.18 * fract(u_seed * 0.23));
+    float dB = length((p - centerB) * vec2(1.12, 0.86)) - (0.58 + 0.16 * fract(u_seed * 0.41));
+    float glassA = smoothstep(0.11, -0.04, dA);
+    float glassB = smoothstep(0.12, -0.04, dB);
+    float rimA = exp(-abs(dA) * 16.0);
+    float rimB = exp(-abs(dB) * 15.0);
+    col = meshBg;
+    col = hzMixOklab(col, hzMixOklab(u_primary, u_secondary, smoothstep(-0.5, 0.5, p.x)), glassA * (u_isLight > 0.5 ? 0.38 : 0.52));
+    col = hzMixOklab(col, hzMixOklab(u_secondary, u_accent, smoothstep(-0.5, 0.5, p.y)), glassB * (u_isLight > 0.5 ? 0.34 : 0.46));
+    col = hzMixOklab(col, u_highlight, clamp((rimA + rimB * 0.85) * (0.28 + 0.34 * u_glow), 0.0, 0.85));
+    alphaEnergy = clamp(glassA * 0.42 + glassB * 0.34 + (rimA + rimB) * 0.42, 0.0, 0.94);
   } else {
-    vec2 c = curlField(pRot * (1.1 + u_warp * 0.9) + vec2(u_seed * 0.17, 2.3));
-    float f1 = fbm(pRot * 1.45 + c * (0.65 + u_warp * 0.85), 4);
-    float f2 = fbm(pRot * 2.15 - c * 0.55 + vec2(4.1, 1.9), 3);
-    vec2 pole3 = -focalP * 0.85 + vec2(sin(u_angle) * 0.22, cos(u_angle) * 0.18);
-    float glow3 = exp(-length(p - pole3 + c * 0.12) * 1.65);
-
-    if (u_isLight > 0.5) {
-      col = mix(u_base, mix(u_base, u_primary, 0.58), smoothstep(0.16, 0.86, f1) * (0.48 + 0.38 * u_depth));
-      col = mix(col, mix(u_base, u_secondary, 0.52), smoothstep(0.3, 0.92, f2) * 0.46);
-      col = mix(col, mix(u_base, u_accent, 0.42), glow3 * 0.36);
-      col = mix(col, u_highlight, radialGlow * (0.24 + 0.28 * u_glow));
-    } else {
-      col = mix(u_base * 0.85, u_primary * 0.94, smoothstep(0.16, 0.86, f1) * (0.48 + 0.42 * u_depth));
-      col = mix(col, u_secondary * 0.92, smoothstep(0.28, 0.92, f2) * 0.48);
-      col = mix(col, u_accent * 0.82, glow3 * (0.28 + 0.22 * u_glow));
-      col += u_accent * radialGlow * (0.2 + 0.42 * u_glow);
-      col += u_highlight * exp(-distFocal * 4.0) * (0.1 + 0.2 * u_glow);
-    }
-    alphaEnergy = clamp(f1 * 0.32 + radialGlow * 0.45, 0.0, 0.85);
+    // 5. Pure Studio Softbox Multi-Pole Mesh (flagship Hazeglow-style backdrop)
+    vec3 meshBase = hzMeshField(p, focalP, 0.38 + u_warp * 0.48, 0.82 - u_depth * 0.22);
+    float halo = exp(-dot(p - focalP, p - focalP) * (2.4 - u_depth * 0.7));
+    float sheen = fbm(p * 1.45 + vec2(sPhase, u_seed * 0.09), 3);
+    col = hzMixOklab(meshBase, u_highlight, halo * (u_isLight > 0.5 ? 0.28 : 0.34) * (0.45 + 0.55 * u_glow));
+    col = hzMixOklab(col, hzRamp(0.58 + sheen * 0.28), 0.16);
+    alphaEnergy = clamp(0.45 + halo * 0.45, 0.0, 0.92);
   }
 `;
     case 7:
     default:
       return `
-  float mist = fbm(pRot * 1.45 + vec2(u_seed * 0.11, u_variant * 5.0), 3);
-  float b1 = exp(-length(p - focalP) * (1.35 - 0.35 * u_depth));
-  float rimGrad = smoothstep(-0.85, 0.9, pRot.x * 0.65 + pRot.y * 0.35);
-  float sweep = exp(-abs(pRot.y - sin(pRot.x * 1.8 + u_seed * 0.12) * 0.24) * 2.8);
-  if (u_isLight > 0.5) {
-    col = mix(u_base, mix(u_base, u_primary, 0.52), b1 * 0.72 + mist * 0.28);
-    col = mix(col, mix(u_base, u_secondary, 0.38), rimGrad * 0.45);
-    col = mix(col, u_accent, sweep * (0.14 + 0.16 * u_glow));
-    col = mix(col, u_highlight, exp(-distFocal * 2.9) * (0.22 + 0.24 * u_glow));
+  // 4 ultra-clean modern studio cyclorama backdrops built on Oklab multi-pole diffusion
+  float sPhase = u_seed * 0.129;
+  vec3 studioMesh = hzMeshField(p, focalP, 0.22 + u_warp * 0.28, 0.86);
+  float mist = fbm(pRot * 1.25 + vec2(sPhase, u_variant * 5.0), 3);
+  if (u_variant < 0.26) {
+    // 1. Soft Architectural Corner Light Wash (prime copy-space hero)
+    float b1 = exp(-length(p - focalP) * (1.45 - 0.32 * u_depth));
+    float sweep = exp(-abs(pRot.y - sin(pRot.x * 1.6 + sPhase) * 0.2) * 2.6);
+    col = hzMixOklab(u_base, studioMesh, u_isLight > 0.5 ? (0.48 + b1 * 0.36) : (0.68 + b1 * 0.24));
+    col = hzMixOklab(col, u_accent, sweep * (u_isLight > 0.5 ? 0.12 : 0.2) * (0.4 + 0.6 * u_glow));
+    col = hzMixOklab(col, u_highlight, exp(-distFocal * 2.9) * (0.2 + 0.22 * u_glow));
+    alphaEnergy = clamp(b1 * 0.42 + mist * 0.16 + sweep * 0.14, 0.0, 0.82);
+  } else if (u_variant < 0.52) {
+    // 2. Minimal Horizon Satin Curve
+    float curve = pRot.y - (sin(pRot.x * (1.1 + u_warp * 0.9) + sPhase) * 0.22 - 0.04);
+    float duneMask = smoothstep(-0.1, 0.18, curve);
+    float lip = exp(-abs(curve) * (6.2 - 1.8 * u_glow));
+    vec3 topTone = hzMixOklab(u_base, studioMesh, u_isLight > 0.5 ? 0.42 : 0.62);
+    vec3 lowTone = hzMixOklab(studioMesh, u_secondary, 0.28 + 0.2 * radialGlow);
+    col = hzMixOklab(lowTone, topTone, duneMask);
+    col = hzMixOklab(col, u_highlight, lip * (0.22 + 0.28 * u_glow));
+    alphaEnergy = clamp(0.3 + lip * 0.4 + (1.0 - duneMask) * 0.24, 0.0, 0.84);
+  } else if (u_variant < 0.78) {
+    // 3. Soft Optical Aperture Halo
+    float rad = 0.3 + 0.22 * fract(u_seed * 0.47);
+    float ring = exp(-abs(distFocal - rad) * (4.8 - 1.4 * u_depth));
+    float innerFill = smoothstep(rad + 0.16, rad - 0.24, distFocal);
+    col = hzMixOklab(u_base, studioMesh, 0.55 + innerFill * (u_isLight > 0.5 ? 0.22 : 0.32));
+    col = hzMixOklab(col, hzMixOklab(u_secondary, u_accent, 0.45), ring * (0.28 + 0.26 * u_glow));
+    col = hzMixOklab(col, u_highlight, pow(ring, 2.2) * (0.24 + 0.28 * u_glow));
+    alphaEnergy = clamp(ring * 0.68 + innerFill * 0.22, 0.0, 0.86);
   } else {
-    col = mix(u_base * 0.85, u_primary * 0.82, b1 * (0.58 + 0.32 * u_depth) + mist * 0.24);
-    col = mix(col, u_secondary * 0.52, rimGrad * 0.38 * (0.4 + 0.6 * u_depth));
-    col += u_accent * (radialGlow * 0.22 + sweep * 0.14) * (0.4 + 0.6 * u_glow);
-    col += u_highlight * exp(-distFocal * 3.4) * (0.14 + 0.22 * u_glow);
+    // 4. Airy Dual-Axis Prism Diffusion
+    float axisA = smoothstep(-0.7, 0.7, pRot.x * 0.82 + pRot.y * 0.26 + (mist - 0.5) * (0.28 + u_warp * 0.38));
+    col = hzMixOklab(u_base, studioMesh, 0.58 + axisA * (u_isLight > 0.5 ? 0.22 : 0.34));
+    col = hzMixOklab(col, u_highlight, exp(-distFocal * 2.6) * (0.22 + 0.26 * u_glow));
+    alphaEnergy = clamp(axisA * 0.35 + radialGlow * 0.3, 0.0, 0.84);
   }
-  alphaEnergy = clamp(b1 * 0.45 + mist * 0.18 + sweep * 0.16, 0.0, 0.82);
 `;
   }
 }
@@ -1677,11 +1826,28 @@ void main() {
   vec2 focalP = vec2((u_focal.x - 0.5) * aspect, 0.5 - u_focal.y);
   vec2 pRaw = p;
 
-  if (u_compMode == 4 && ${allowMacroZoom ? 'true' : 'false'}) {
-    p = focalP + (p - focalP) * clamp(u_macroZoom, 0.74, 1.0);
-  } else if (u_compMode == 5 && ${isRaymarch ? 'false' : 'true'}) {
-    float perspY = clamp(0.72 + (0.5 - uvTopDown.y) * 0.58, 0.45, 1.42);
-    p = vec2(p.x / perspY, (p.y + 0.14) / perspY - 0.14);
+  if (u_compMode == 1) {
+    // Diagonal Flow: genuine tilted sweeping camera framing
+    float diagSign = sin(u_angle) >= 0.0 ? 1.0 : -1.0;
+    p = rot2(diagSign * 0.34) * p * 0.92;
+  } else if (u_compMode == 2) {
+    // Rule of Thirds: offset lens crop anchored around thirds power-point
+    p = focalP * 0.52 + (p - focalP) * 0.88;
+  } else if (u_compMode == 3) {
+    // Corner Light Burst: pull coordinates gently toward the lit corner
+    p = focalP + (p - focalP) * 0.86;
+  } else if (u_compMode == 4) {
+    // Macro Close-up: true close-up framing across all shader modes
+    float z = ${allowMacroZoom ? 'clamp(u_macroZoom, 0.54, 0.78)' : 'clamp(u_macroZoom + 0.14, 0.66, 0.84)'};
+    p = focalP + (p - focalP) * z;
+  } else if (u_compMode == 5) {
+    if (${isRaymarch ? 'false' : 'true'}) {
+      float perspY = clamp(0.62 + (0.5 - uvTopDown.y) * 0.78, 0.4, 1.55);
+      p = vec2(p.x / perspY, (p.y + 0.18) / perspY - 0.18);
+    } else {
+      // Subtle low-angle pitch/elevation shift for 3D raymarchers
+      p = vec2(p.x * 0.92, p.y - 0.12 + 0.08 * (p.y + 0.5));
+    }
   }
 
   vec2 dir = vec2(cos(u_angle), sin(u_angle));
@@ -1696,26 +1862,34 @@ void main() {
 
   ${getModeBodyGlsl(mode)}
 
+  if (u_compMode == 3) {
+    // Boost corner-burst optical luminance and opposite-corner contrast
+    float burst = exp(-length(pRaw - focalP) * 2.15);
+    float oppVign = smoothstep(0.35, 1.45, length(pRaw - focalP));
+    col = mix(col, col * (u_isLight > 0.5 ? 0.92 : 0.66), oppVign * 0.34);
+    col += mix(u_accent, u_highlight, 0.55) * burst * (u_isLight > 0.5 ? 0.16 : 0.32) * (0.55 + 0.45 * u_glow);
+  }
+
   if (u_negSpace > 0.01) {
     vec2 axisNorm = normalize(length(u_negAxis) > 0.001 ? u_negAxis : vec2(1.0, 0.2));
     float proj = dot(pRaw - focalP, axisNorm);
-    float negMask = smoothstep(-0.18, 0.48, proj) * clamp(u_negSpace, 0.0, 1.0);
+    float negMask = smoothstep(-0.24, 0.44, proj) * clamp(u_negSpace, 0.0, 1.0);
     vec3 cleanZone = u_isLight > 0.5
-      ? mix(u_base, u_primary, 0.18)
-      : mix(u_base, u_primary, 0.22);
-    col = mix(col, cleanZone, negMask * 0.42);
-    alphaEnergy *= (1.0 - negMask * 0.42);
+      ? hzMixOklab(u_base, u_primary, 0.1)
+      : hzMixOklab(u_base * 0.94, u_primary, 0.14);
+    col = hzMixOklab(col, cleanZone, negMask * 0.74);
+    alphaEnergy *= (1.0 - negMask * 0.74);
   }
 
   if (u_transparent < 0.5) {
-    vec3 sCurve = col * col * (3.0 - 2.0 * col);
-    col = mix(col, sCurve, 0.14);
+    col = hzFilmicGrade(col, u_isLight);
   }
 
-  vec2 pix = mod(u_tileOffset * u_fullRes + gl_FragCoord.xy, 2048.0);
-  float d1 = hash21(pix);
-  float d2 = hash21(pix + vec2(17.37, 43.19));
-  float triDither = (d1 + d2 - 1.0) / 255.0;
+  // Interleaved Gradient Noise triangular anti-banding dither (zero banding even at 4K/8K)
+  vec2 pix = mod(u_tileOffset * u_fullRes + gl_FragCoord.xy, 4096.0);
+  float ign1 = hzInterleavedGradientNoise(pix);
+  float ign2 = hzInterleavedGradientNoise(pix + vec2(37.0, 19.0));
+  float triDither = (ign1 + ign2 - 1.0) / 255.0;
   col = clamp(col + triDither, 0.0, 1.0);
 
   if (u_transparent > 0.5) {
