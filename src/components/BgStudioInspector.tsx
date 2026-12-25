@@ -44,7 +44,7 @@ import {
   Thermometer,
   Trash2,
   Wand2,
-} from 'lucide-react';
+} from './Icons';
 import {
   ASPECT_RATIOS,
   BG_TAXONOMY,

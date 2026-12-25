@@ -30,7 +30,7 @@ import {
   Undo2,
   Upload,
   X,
-} from "lucide-react";
+} from "./Icons";
 import { Hazeglow, type HazeglowHandle } from "../services/hazeglow/Hazeglow";
 import {
   MAX_MESH_POINTS,

@@ -36,7 +36,7 @@ import {
   X,
   ZoomIn,
   ZoomOut,
-} from 'lucide-react';
+} from './Icons';
 import {
   CoreBgCategory,
   CustomElementType,

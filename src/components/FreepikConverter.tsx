@@ -19,8 +19,10 @@ import {
   Plus,
   Trash2,
   X,
-  Palette
-} from 'lucide-react';
+  Palette,
+  ChevronDown,
+  CloudUpload
+} from './Icons';
 import { useDropzone } from 'react-dropzone';
 import { 
   convertFileToFreepikPsdPack, 
@@ -113,6 +115,7 @@ export default function FreepikConverter() {
   // Conversion process state
   const [isConverting, setIsConverting] = useState(false);
   const [isParsingPreview, setIsParsingPreview] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [psdResult, setPsdResult] = useState<FreepikPackResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -131,6 +134,7 @@ export default function FreepikConverter() {
   const isMountedRef = useRef(true);
   const inspectSeqRef = useRef(0);
   const convertSeqRef = useRef(0);
+  const uploadClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const setSafePreviewUrl = (nextUrl: string | null) => {
     const prev = previewUrlRef.current;
@@ -145,6 +149,10 @@ export default function FreepikConverter() {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (uploadClearTimerRef.current) {
+        clearTimeout(uploadClearTimerRef.current);
+        uploadClearTimerRef.current = null;
+      }
       if (previewUrlRef.current?.startsWith('blob:')) URL.revokeObjectURL(previewUrlRef.current);
       if (psdZipUrlRef.current?.startsWith('blob:')) URL.revokeObjectURL(psdZipUrlRef.current);
       if (batchZipUrlRef.current?.startsWith('blob:')) URL.revokeObjectURL(batchZipUrlRef.current);
@@ -173,6 +181,11 @@ export default function FreepikConverter() {
     batchPreviewUrlsRef.current.clear();
     setBatchItems([]);
     setBatchProgress(null);
+    if (uploadClearTimerRef.current) {
+      clearTimeout(uploadClearTimerRef.current);
+      uploadClearTimerRef.current = null;
+    }
+    setUploadProgress(null);
     setIsParsingPreview(false);
     clearConversionResults();
     setSelectedFile(null);
@@ -241,6 +254,12 @@ export default function FreepikConverter() {
       ? (batchItems.length + targetFiles.length > 1 || (selectedFile !== null && targetFiles.length >= 1))
       : targetFiles.length > 1;
 
+    if (uploadClearTimerRef.current) {
+      clearTimeout(uploadClearTimerRef.current);
+      uploadClearTimerRef.current = null;
+    }
+    setUploadProgress({ loaded: 0, total: targetFiles.length });
+
     // Preserve exact original single-file UX whenever total files === 1
     if (!isNowBatch && targetFiles.length === 1) {
       const file = targetFiles[0];
@@ -281,6 +300,12 @@ export default function FreepikConverter() {
       } finally {
         if (isMountedRef.current && inspectSeqRef.current === myInspectSeq) {
           setIsParsingPreview(false);
+          setUploadProgress({ loaded: 1, total: 1 });
+          uploadClearTimerRef.current = setTimeout(() => {
+            if (isMountedRef.current && inspectSeqRef.current === myInspectSeq) {
+              setUploadProgress(null);
+            }
+          }, 260);
         }
       }
       return;
@@ -342,6 +367,7 @@ export default function FreepikConverter() {
 
     try {
       let appliedFirstAlpha = existingItems.length > 0;
+      let loadedCount = 0;
       for (const item of newBatchEntries) {
         if (!isMountedRef.current || inspectSeqRef.current !== myInspectSeq) return;
         const info = await inspectFileMetadata(item.file);
@@ -376,6 +402,8 @@ export default function FreepikConverter() {
               : row
           )
         );
+        loadedCount++;
+        setUploadProgress({ loaded: loadedCount, total: newBatchEntries.length });
       }
     } catch (err: any) {
       if (isMountedRef.current && inspectSeqRef.current === myInspectSeq) {
@@ -384,6 +412,12 @@ export default function FreepikConverter() {
     } finally {
       if (isMountedRef.current && inspectSeqRef.current === myInspectSeq) {
         setIsParsingPreview(false);
+        setUploadProgress({ loaded: newBatchEntries.length, total: newBatchEntries.length });
+        uploadClearTimerRef.current = setTimeout(() => {
+          if (isMountedRef.current && inspectSeqRef.current === myInspectSeq) {
+            setUploadProgress(null);
+          }
+        }, 260);
       }
     }
   };
@@ -699,15 +733,32 @@ export default function FreepikConverter() {
             
             {isParsingPreview && !isBatchMode ? (
               <div className="py-12 space-y-4">
-                <div className="w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto border border-indigo-200">
-                  <RefreshCw className="w-7 h-7 animate-spin" />
+                <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto border border-indigo-100">
+                  <RefreshCw className="w-5 h-5 animate-spin" />
                 </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-800">Preparing Preview...</h4>
-                  <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
-                    Reading dimensions and generating preview for {selectedFile?.name}
+                <div className="space-y-1">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    {uploadProgress
+                      ? `Reading ${uploadProgress.loaded} / ${uploadProgress.total} ${uploadProgress.total === 1 ? 'file' : 'files'}...`
+                      : 'Preparing Preview...'}
+                  </h3>
+                  <p className="text-xs text-slate-500 max-w-xs mx-auto truncate">
+                    {selectedFile?.name}
                   </p>
                 </div>
+                {uploadProgress && (
+                  <div className="w-full max-w-xs mx-auto space-y-1.5">
+                    <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                      <div
+                        className="bg-indigo-600 h-full rounded-full transition-all duration-200 ease-out"
+                        style={{ width: `${Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] font-mono font-semibold text-indigo-600">
+                      {Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}%
+                    </p>
+                  </div>
+                )}
               </div>
             ) : isBatchMode ? (
               <div className="space-y-4 text-left" onClick={(e) => e.stopPropagation()}>
@@ -748,6 +799,29 @@ export default function FreepikConverter() {
                     </button>
                   </div>
                 </div>
+
+                {uploadProgress && (
+                  <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-2 transition-all">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600 shrink-0" />
+                        <span className="font-semibold text-slate-800 truncate">
+                          Reading {uploadProgress.loaded} / {uploadProgress.total}{' '}
+                          {uploadProgress.total === 1 ? 'file' : 'files'}...
+                        </span>
+                      </div>
+                      <span className="font-mono text-indigo-600 font-bold text-xs shrink-0">
+                        {Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}%
+                      </span>
+                    </div>
+                    <div className="w-full bg-slate-200/70 rounded-full h-1.5 overflow-hidden">
+                      <div
+                        className="bg-indigo-600 h-full rounded-full transition-all duration-200 ease-out"
+                        style={{ width: `${Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[360px] overflow-y-auto pr-1">
                   {batchItems.map((item, idx) => {
@@ -828,7 +902,7 @@ export default function FreepikConverter() {
                     {previewUrl && !imgError ? (
                       <img
                         src={previewUrl}
-                        alt="Artwork Preview"
+                        alt={selectedFile?.name ? `Preview of ${selectedFile.name}` : customName ? `Preview of ${customName}` : 'Uploaded artwork preview for PSD packaging'}
                         className={`block max-w-full max-h-[540px] w-auto h-auto object-contain ${
                           detectedDimensions && detectedDimensions.width < 420 && detectedDimensions.height < 420
                             ? detectedDimensions.width >= detectedDimensions.height
@@ -886,7 +960,7 @@ export default function FreepikConverter() {
             ) : (
               <div className="py-8">
                 <div className="w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-4 group-hover:scale-105 transition-transform bg-indigo-50 text-indigo-600">
-                  <Upload className="w-7 h-7" />
+                  <CloudUpload className="w-7 h-7 sm:w-8 sm:h-8" />
                 </div>
                 <h3 className="text-base font-bold text-slate-900">
                   Upload Image Files
@@ -964,9 +1038,7 @@ export default function FreepikConverter() {
                   <option value="custom">Custom DPI...</option>
                 </select>
                 <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
-                  <svg className="w-4 h-4 fill-current" viewBox="0 0 20 20">
-                    <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" fillRule="evenodd"></path>
-                  </svg>
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                 </div>
               </div>
 

@@ -17,7 +17,7 @@ import {
   FileCode,
   Search,
   UserCheck
-} from 'lucide-react';
+} from './Icons';
 import { cn } from '../lib/utils';
 
 export default function AdminPanel() {

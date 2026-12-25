@@ -26,8 +26,13 @@ import {
   HardDrive,
   Menu,
   X,
-  Home
-} from 'lucide-react';
+  Home,
+  Tag,
+  SunHorizon,
+  WhatsappLogo,
+  YoutubeLogo,
+  CloudUpload
+} from './components/Icons';
 import { useDropzone } from 'react-dropzone';
 import Papa from 'papaparse';
 import { cn, compressToDataUrl } from './lib/utils';
@@ -70,6 +75,7 @@ export default function App() {
   const [studioSessionKey, setStudioSessionKey] = useState(0);
   const [isProcessingAll, setIsProcessingAll] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ total: number; completed: number; currentName: string; isRateLimited: boolean } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [autoSwitchNotice, setAutoSwitchNotice] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
@@ -81,6 +87,7 @@ export default function App() {
   const batchRunIdRef = useRef(0);
   const autoSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const batchClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const uploadClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const generateSafeId = (prefix = ''): string => {
     try {
@@ -273,6 +280,7 @@ export default function App() {
       mountedRef.current = false;
       if (autoSwitchTimerRef.current) clearTimeout(autoSwitchTimerRef.current);
       if (batchClearTimerRef.current) clearTimeout(batchClearTimerRef.current);
+      if (uploadClearTimerRef.current) clearTimeout(uploadClearTimerRef.current);
       imagesRef.current.forEach((img) => {
         if (img.preview && img.preview.startsWith('blob:')) {
           URL.revokeObjectURL(img.preview);
@@ -336,6 +344,11 @@ export default function App() {
     });
     setIsProcessingAll(false);
     setBatchProgress(null);
+    if (uploadClearTimerRef.current) {
+      clearTimeout(uploadClearTimerRef.current);
+      uploadClearTimerRef.current = null;
+    }
+    setUploadProgress(null);
     setImages([]);
     setActiveTab('metadata');
     setStudioMounted(false);
@@ -369,9 +382,16 @@ export default function App() {
   // File Upload Handling
   const onDrop = useCallback((acceptedFiles: File[]) => {
     const filesToProcess = acceptedFiles;
+    if (!filesToProcess || filesToProcess.length === 0) return;
     const myDropEpoch = dropEpochRef.current;
+    if (uploadClearTimerRef.current) {
+      clearTimeout(uploadClearTimerRef.current);
+      uploadClearTimerRef.current = null;
+    }
+    setUploadProgress({ loaded: 0, total: filesToProcess.length });
 
     const processFiles = async () => {
+      let loadedCount = 0;
       const newAssets: ImageMetadata[] = [];
       const referencePreviewCache = new Map<string, string>();
       const referenceFilesFound = new Map<string, File>();
@@ -597,6 +617,10 @@ export default function App() {
           })
         );
         newAssets.push(...processed.filter((item): item is ImageMetadata => item !== null));
+        loadedCount = Math.min(filesToProcess.length, loadedCount + chunk.length);
+        if (mountedRef.current && dropEpochRef.current === myDropEpoch) {
+          setUploadProgress({ loaded: loadedCount, total: filesToProcess.length });
+        }
       }
 
       if (!mountedRef.current || dropEpochRef.current !== myDropEpoch) {
@@ -630,9 +654,20 @@ export default function App() {
       });
     };
 
-    processFiles().catch((err) => {
-      console.error('Failed to process uploaded files:', err);
-    });
+    processFiles()
+      .catch((err) => {
+        console.error('Failed to process uploaded files:', err);
+      })
+      .finally(() => {
+        if (mountedRef.current && dropEpochRef.current === myDropEpoch) {
+          setUploadProgress({ loaded: filesToProcess.length, total: filesToProcess.length });
+          uploadClearTimerRef.current = setTimeout(() => {
+            if (mountedRef.current && dropEpochRef.current === myDropEpoch) {
+              setUploadProgress(null);
+            }
+          }, 260);
+        }
+      });
   }, [user?.uid]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -1026,6 +1061,11 @@ export default function App() {
     });
     setIsProcessingAll(false);
     setBatchProgress(null);
+    if (uploadClearTimerRef.current) {
+      clearTimeout(uploadClearTimerRef.current);
+      uploadClearTimerRef.current = null;
+    }
+    setUploadProgress(null);
     setImages([]);
     setShowClearConfirm(false);
   };
@@ -1284,7 +1324,7 @@ export default function App() {
           >
             <img
               src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
-              alt="SNYMETADATA"
+              alt="SNYMETADATA Studio logo"
               className="h-9 w-auto object-contain"
             />
           </button>
@@ -1293,32 +1333,32 @@ export default function App() {
             <nav className="space-y-1.5">
               <SidebarItem 
                 active={activeTab === 'metadata'} 
-                icon={<Sparkles className="w-4 h-4 text-indigo-600" />} 
+                icon={<Tag className="w-4 h-4" />} 
                 label="Metadata Generator" 
                 count={images.length}
                 onClick={() => setActiveTab('metadata')} 
               />
               <SidebarItem 
                 active={activeTab === 'studio'} 
-                icon={<Layers className="w-4 h-4 text-indigo-600" />} 
+                icon={<Layers className="w-4 h-4" />} 
                 label="PSD File Maker" 
                 onClick={() => setActiveTab('studio')} 
               />
               <SidebarItem 
                 active={activeTab === 'techbg'} 
-                icon={<Cpu className="w-4 h-4 text-indigo-600" />} 
+                icon={<Cpu className="w-4 h-4" />} 
                 label="BG Studio" 
                 onClick={() => setActiveTab('techbg')} 
               />
               <SidebarItem 
                 active={activeTab === 'hazeglow'} 
-                icon={<Sparkles className="w-4 h-4 text-sky-500" />} 
+                icon={<SunHorizon className="w-4 h-4" />} 
                 label="Hazeglow Mesh" 
                 onClick={() => setActiveTab('hazeglow')} 
               />
               <SidebarItem 
                 active={activeTab === 'filesize'} 
-                icon={<HardDrive className="w-4 h-4 text-indigo-600" />} 
+                icon={<HardDrive className="w-4 h-4" />} 
                 label="File Size Expander" 
                 onClick={() => setActiveTab('filesize')} 
               />
@@ -1331,7 +1371,7 @@ export default function App() {
               {userProfile?.role === 'admin' && (
                 <SidebarItem 
                   active={activeTab === 'admin'} 
-                  icon={<Shield className="w-4 h-4 text-indigo-600" />} 
+                  icon={<Shield className="w-4 h-4" />} 
                   label="Admin Dashboard" 
                   onClick={() => setActiveTab('admin')} 
                 />
@@ -1482,9 +1522,7 @@ export default function App() {
               className="h-9 px-2.5 bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 rounded-xl font-bold transition-all duration-200 hover:-translate-y-0.5 shadow-2xs flex items-center justify-center gap-1.5 text-[11px]"
               title="Chat on WhatsApp (01618985090)"
             >
-              <svg viewBox="0 0 24 24" fill="currentColor" className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true">
-                <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2m5.79 14.01c-.24.68-1.41 1.3-1.95 1.38-.5.07-1.13.1-1.82-.12-.42-.13-.96-.31-1.65-.61-2.91-1.26-4.81-4.19-4.96-4.38-.14-.19-1.18-1.57-1.18-3 0-1.43.75-2.13 1.01-2.42.27-.29.58-.36.77-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2 .89 2.15.07.15.12.32.02.51-.1.19-.15.32-.29.49-.14.17-.31.38-.44.51-.15.15-.3.31-.13.6.17.29.75 1.24 1.62 2.01 1.11.99 2.05 1.3 2.34 1.44.29.15.46.12.63-.07.17-.19.72-.84.91-1.13.19-.29.39-.24.65-.15.27.1 1.69.8 1.98.94.29.15.48.22.55.34.07.12.07.7-.17 1.38Z" />
-              </svg>
+              <WhatsappLogo className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
               <span>WhatsApp</span>
             </a>
           </div>
@@ -1496,9 +1534,7 @@ export default function App() {
             className="w-full h-9 px-3 bg-slate-900 hover:bg-indigo-600 text-white rounded-xl font-bold transition-all duration-200 hover:-translate-y-0.5 shadow-xs hover:shadow flex items-center justify-center gap-2 text-[11px]"
             title="Subscribe to SNY247™ on YouTube"
           >
-            <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true">
-              <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
-            </svg>
+            <YoutubeLogo className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
             <span>Subscribe on YouTube</span>
           </a>
         </div>
@@ -1522,7 +1558,7 @@ export default function App() {
               >
                 <img
                   src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
-                  alt="SNYMETADATA"
+                  alt="SNYMETADATA Studio logo"
                   className="h-8 w-auto object-contain"
                 />
               </button>
@@ -1540,38 +1576,38 @@ export default function App() {
               <nav className="space-y-1.5">
                 <SidebarItem
                   active={activeTab === 'home'}
-                  icon={<Home className="w-4 h-4 text-indigo-600" />}
+                  icon={<Home className="w-4 h-4" />}
                   label="Home"
                   onClick={() => handleSelectTab('home')}
                 />
                 <SidebarItem
                   active={activeTab === 'metadata'}
-                  icon={<Sparkles className="w-4 h-4 text-indigo-600" />}
+                  icon={<Tag className="w-4 h-4" />}
                   label="Metadata Generator"
                   count={images.length}
                   onClick={() => handleSelectTab('metadata')}
                 />
                 <SidebarItem
                   active={activeTab === 'studio'}
-                  icon={<Layers className="w-4 h-4 text-indigo-600" />}
+                  icon={<Layers className="w-4 h-4" />}
                   label="PSD File Maker"
                   onClick={() => handleSelectTab('studio')}
                 />
                 <SidebarItem
                   active={activeTab === 'techbg'}
-                  icon={<Cpu className="w-4 h-4 text-indigo-600" />}
+                  icon={<Cpu className="w-4 h-4" />}
                   label="BG Studio"
                   onClick={() => handleSelectTab('techbg')}
                 />
                 <SidebarItem
                   active={activeTab === 'hazeglow'}
-                  icon={<Sparkles className="w-4 h-4 text-sky-500" />}
+                  icon={<SunHorizon className="w-4 h-4" />}
                   label="Hazeglow Mesh"
                   onClick={() => handleSelectTab('hazeglow')}
                 />
                 <SidebarItem
                   active={activeTab === 'filesize'}
-                  icon={<HardDrive className="w-4 h-4 text-indigo-600" />}
+                  icon={<HardDrive className="w-4 h-4" />}
                   label="File Size Expander"
                   onClick={() => handleSelectTab('filesize')}
                 />
@@ -1584,7 +1620,7 @@ export default function App() {
                 {userProfile?.role === 'admin' && (
                   <SidebarItem
                     active={activeTab === 'admin'}
-                    icon={<Shield className="w-4 h-4 text-indigo-600" />}
+                    icon={<Shield className="w-4 h-4" />}
                     label="Admin Dashboard"
                     onClick={() => handleSelectTab('admin')}
                   />
@@ -1717,9 +1753,7 @@ export default function App() {
                   rel="noopener noreferrer"
                   className="min-h-[42px] px-2.5 bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 rounded-xl font-bold transition-all shadow-2xs flex items-center justify-center gap-1.5 text-[11px]"
                 >
-                  <svg viewBox="0 0 24 24" fill="currentColor" className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true">
-                    <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2m5.79 14.01c-.24.68-1.41 1.3-1.95 1.38-.5.07-1.13.1-1.82-.12-.42-.13-.96-.31-1.65-.61-2.91-1.26-4.81-4.19-4.96-4.38-.14-.19-1.18-1.57-1.18-3 0-1.43.75-2.13 1.01-2.42.27-.29.58-.36.77-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2 .89 2.15.07.15.12.32.02.51-.1.19-.15.32-.29.49-.14.17-.31.38-.44.51-.15.15-.3.31-.13.6.17.29.75 1.24 1.62 2.01 1.11.99 2.05 1.3 2.34 1.44.29.15.46.12.63-.07.17-.19.72-.84.91-1.13.19-.29.39-.24.65-.15.27.1 1.69.8 1.98.94.29.15.48.22.55.34.07.12.07.7-.17 1.38Z" />
-                  </svg>
+                  <WhatsappLogo className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
                   <span>WhatsApp</span>
                 </a>
               </div>
@@ -1729,9 +1763,7 @@ export default function App() {
                 rel="noopener noreferrer"
                 className="w-full min-h-[42px] px-3 bg-slate-900 hover:bg-indigo-600 text-white rounded-xl font-bold transition-all shadow-xs flex items-center justify-center gap-2 text-[11px]"
               >
-                <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true">
-                  <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
-                </svg>
+                <YoutubeLogo className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
                 <span>Subscribe on YouTube</span>
               </a>
             </div>
@@ -1761,7 +1793,7 @@ export default function App() {
               >
                 <img
                   src="/assets/aistudio/LOGO_SQUIRE_e4988ca5.png"
-                  alt="SNYMETADATA"
+                  alt="SNYMETADATA Studio icon"
                   className="w-6 h-6 object-contain shrink-0"
                 />
                 <span className="text-sm font-bold tracking-tight text-slate-900 truncate">
@@ -1843,7 +1875,7 @@ export default function App() {
                       <Key className="w-5 h-5" />
                     </div>
                     <div className="flex-1">
-                      <h4 className="text-xs font-bold text-amber-900 uppercase tracking-tight">User API Key Required</h4>
+                      <h3 className="text-xs font-bold text-amber-900 uppercase tracking-tight">User API Key Required</h3>
                       <p className="text-xs text-amber-700 mt-0.5">
                         Add your own Gemini or Groq API key in{' '}
                         <button onClick={() => setActiveTab('settings')} className="underline font-bold hover:text-amber-900 cursor-pointer">
@@ -1898,6 +1930,30 @@ export default function App() {
                   </div>
                 )}
 
+                {/* File Upload Progress Bar (when adding more files to existing list) */}
+                {uploadProgress && images.length > 0 && (
+                  <div className="p-3.5 sm:p-4 bg-white border border-slate-200/90 rounded-2xl shadow-xs space-y-2.5 transition-all">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600 shrink-0" />
+                        <span className="font-semibold text-slate-800 truncate">
+                          Uploading {uploadProgress.loaded} / {uploadProgress.total}{' '}
+                          {uploadProgress.total === 1 ? 'file' : 'files'}...
+                        </span>
+                      </div>
+                      <span className="font-mono text-indigo-600 font-bold text-xs shrink-0">
+                        {Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}%
+                      </span>
+                    </div>
+                    <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                      <div
+                        className="bg-indigo-600 h-full rounded-full transition-all duration-200 ease-out"
+                        style={{ width: `${Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {images.length === 0 ? (
                   <div className="space-y-6 sm:space-y-8">
                     <header>
@@ -1911,30 +1967,57 @@ export default function App() {
                       {...getRootProps()} 
                       className={cn(
                         "relative group min-h-[240px] sm:h-[320px] p-5 sm:p-8 rounded-3xl border-2 border-dashed flex flex-col items-center justify-center transition-all duration-200 cursor-pointer bg-white shadow-xs",
-                        isDragActive 
-                          ? "border-indigo-500 bg-indigo-50/40 shadow-lg shadow-indigo-500/10" 
-                          : "border-slate-300 hover:border-indigo-400 hover:bg-slate-50/60 hover:shadow-md"
+                        uploadProgress
+                          ? "border-indigo-400 bg-indigo-50/20"
+                          : isDragActive 
+                            ? "border-indigo-500 bg-indigo-50/40 shadow-lg shadow-indigo-500/10" 
+                            : "border-slate-300 hover:border-indigo-400 hover:bg-slate-50/60 hover:shadow-md"
                       )}
                     >
                       <input {...getInputProps()} />
-                      <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-indigo-50 group-hover:bg-indigo-100 flex items-center justify-center mb-4 sm:mb-5 transition-all duration-200">
-                        <Upload className={cn("w-6 h-6 sm:w-7 sm:h-7 transition-colors duration-200", isDragActive ? "text-indigo-600" : "text-indigo-500")} />
-                      </div>
-                      <div className="text-center">
-                        <p className="text-base sm:text-lg font-bold text-slate-800">Drag & drop stock assets here</p>
-                        <p className="text-slate-500 text-xs sm:text-sm mt-1">or <span className="text-indigo-600 font-semibold underline underline-offset-2">browse files</span> from your computer</p>
-                      </div>
-                      <div className="mt-5 sm:mt-7 flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                        <span>JPEG & PNG</span>
-                        <span className="w-1 h-1 rounded-full bg-slate-300"></span>
-                        <span>PSD Templates</span>
-                        <span className="w-1 h-1 rounded-full bg-slate-300"></span>
-                        <span>AI & EPS Vectors</span>
-                        <span className="w-1 h-1 rounded-full bg-slate-300"></span>
-                        <span>MP4 Videos</span>
-                        <span className="w-1 h-1 rounded-full bg-slate-300"></span>
-                        <span>Illustrations</span>
-                      </div>
+                      {uploadProgress ? (
+                        <div className="w-full max-w-xs flex flex-col items-center text-center space-y-4">
+                          <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center">
+                            <RefreshCw className="w-5 h-5 text-indigo-600 animate-spin" />
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-sm font-semibold text-slate-900">
+                              Uploading {uploadProgress.loaded} / {uploadProgress.total}{' '}
+                              {uploadProgress.total === 1 ? 'file' : 'files'}...
+                            </p>
+                            <p className="text-xs font-mono font-semibold text-indigo-600">
+                              {Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}%
+                            </p>
+                          </div>
+                          <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                            <div
+                              className="bg-indigo-600 h-full rounded-full transition-all duration-200 ease-out"
+                              style={{ width: `${Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}%` }}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-indigo-50 group-hover:bg-indigo-100 flex items-center justify-center mb-4 sm:mb-5 transition-all duration-200">
+                            <CloudUpload className={cn("w-7 h-7 sm:w-8 sm:h-8 transition-colors duration-200", isDragActive ? "text-indigo-600" : "text-indigo-500")} />
+                          </div>
+                          <div className="text-center">
+                            <p className="text-base sm:text-lg font-bold text-slate-800">Drag & drop stock assets here</p>
+                            <p className="text-slate-500 text-xs sm:text-sm mt-1">or <span className="text-indigo-600 font-semibold underline underline-offset-2">browse files</span> from your computer</p>
+                          </div>
+                          <div className="mt-5 sm:mt-7 flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                            <span>JPEG & PNG</span>
+                            <span className="w-1 h-1 rounded-full bg-slate-300"></span>
+                            <span>PSD Templates</span>
+                            <span className="w-1 h-1 rounded-full bg-slate-300"></span>
+                            <span>AI & EPS Vectors</span>
+                            <span className="w-1 h-1 rounded-full bg-slate-300"></span>
+                            <span>MP4 Videos</span>
+                            <span className="w-1 h-1 rounded-full bg-slate-300"></span>
+                            <span>Illustrations</span>
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -2375,7 +2458,7 @@ export default function App() {
                   : "text-slate-500 hover:text-slate-900"
               )}
             >
-              <Sparkles className={cn("w-4 h-4", activeTab === 'metadata' ? "text-indigo-600" : "text-slate-400")} />
+              <Tag className={cn("w-4 h-4", activeTab === 'metadata' ? "text-indigo-600" : "text-slate-400")} />
               <span className="truncate max-w-full whitespace-nowrap">Metadata</span>
               {images.length > 0 && (
                 <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white text-[9px] font-mono font-bold flex items-center justify-center">
@@ -2422,7 +2505,7 @@ export default function App() {
                   : "text-slate-500 hover:text-slate-900"
               )}
             >
-              <Sparkles className={cn("w-4 h-4", activeTab === 'hazeglow' ? "text-sky-500" : "text-slate-400")} />
+              <SunHorizon className={cn("w-4 h-4", activeTab === 'hazeglow' ? "text-indigo-600" : "text-slate-400")} />
               <span className="truncate max-w-full whitespace-nowrap">Hazeglow</span>
             </button>
 
@@ -2570,7 +2653,7 @@ const MetadataRow = React.memo(function MetadataRow({
             <div className={cn("relative w-full h-full", (image.type === 'Vector' || image.type === 'PSD') ? "bg-white" : "bg-slate-100")}>
               <img
                 src={image.preview}
-                alt="preview"
+                alt={image.title || image.fileName || image.file?.name || `${image.type || 'Stock'} asset preview`}
                 className={cn(
                   "w-full h-full",
                   (image.type === 'Vector' || image.type === 'PSD') ? "object-contain p-1.5" : "object-cover"

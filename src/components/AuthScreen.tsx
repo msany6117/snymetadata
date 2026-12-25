@@ -7,7 +7,7 @@ import {
   LogIn, 
   AlertCircle,
   ArrowLeft
-} from 'lucide-react';
+} from './Icons';
 import { ensureGuestSession, getApiUrl, setAuthToken } from '../services/dbService';
 
 interface AuthScreenProps {
@@ -128,7 +128,7 @@ export default function AuthScreen({ onAuthSuccess, onCancel }: AuthScreenProps)
         <div className="flex flex-col items-center mb-6 sm:mb-8">
           <img
             src="/assets/aistudio/LOGO_MAIN_8eaf34b9.png"
-            alt="SNYMETADATA"
+            alt="SNYMETADATA Studio logo"
             className="h-9 sm:h-11 w-auto object-contain mb-2.5 sm:mb-3"
           />
           <p className="text-slate-500 text-xs text-center max-w-xs leading-relaxed">

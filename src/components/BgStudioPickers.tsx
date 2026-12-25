@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, FolderKanban, Search, Shapes, Sparkles, X } from 'lucide-react';
+import { Check, ChevronDown, FolderKanban, Search, Shapes, Sparkles, X } from './Icons';
 import {
   BG_TAXONOMY,
   CATEGORY_OPTIONS,

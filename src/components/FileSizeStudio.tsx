@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { useDropzone } from 'react-dropzone';
 import {
-  Upload,
+  CloudUpload,
   Download,
   RefreshCw,
   Trash2,
@@ -16,7 +16,7 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   ShieldCheck,
-} from 'lucide-react';
+} from './Icons';
 import { cn } from '../lib/utils';
 import { formatBytes } from '../services/freepikService';
 import {
@@ -376,10 +376,12 @@ export default function FileSizeStudio() {
   const [zipInfo, setZipInfo] = useState<ZipInfo | null>(null);
   const [zipError, setZipError] = useState<string | null>(null);
   const [filterNotice, setFilterNotice] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{ loaded: number; total: number } | null>(null);
   const zipUrlRef = useRef<string | null>(null);
   const mountedRef = useRef<boolean>(true);
   const dropSeqRef = useRef<number>(0);
   const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const uploadClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const workerPoolRef = useRef<FileSizeWorkerPool | null>(null);
 
   useEffect(() => {
@@ -389,6 +391,10 @@ export default function FileSizeStudio() {
       if (progressTimerRef.current) {
         clearTimeout(progressTimerRef.current);
         progressTimerRef.current = null;
+      }
+      if (uploadClearTimerRef.current) {
+        clearTimeout(uploadClearTimerRef.current);
+        uploadClearTimerRef.current = null;
       }
       if (workerPoolRef.current) {
         workerPoolRef.current.dispose();
@@ -446,6 +452,11 @@ export default function FileSizeStudio() {
 
       const mySeq = dropSeqRef.current;
       const baseStamp = Date.now();
+      if (uploadClearTimerRef.current) {
+        clearTimeout(uploadClearTimerRef.current);
+        uploadClearTimerRef.current = null;
+      }
+      setUploadProgress({ loaded: 0, total: filesToQueue.length });
 
       // Immediately queue every dropped file in one state update (<5ms, zero UI lag)
       const immediateItems: QueuedSizeFile[] = filesToQueue.map((file, idx) => {
@@ -502,6 +513,7 @@ export default function FileSizeStudio() {
         };
 
         let cursor = 0;
+        let loadedCount = 0;
         const worker = async () => {
           while (cursor < immediateItems.length) {
             if (!mountedRef.current || dropSeqRef.current !== mySeq) return;
@@ -519,6 +531,10 @@ export default function FileSizeStudio() {
               }
               await yieldToMain();
             }
+            loadedCount++;
+            if (mountedRef.current && dropSeqRef.current === mySeq) {
+              setUploadProgress({ loaded: loadedCount, total: immediateItems.length });
+            }
           }
         };
 
@@ -526,9 +542,20 @@ export default function FileSizeStudio() {
         flushPatches();
       };
 
-      runMetaQueue().catch((err) => {
-        console.error('Failed to read file metadata:', err);
-      });
+      runMetaQueue()
+        .catch((err) => {
+          console.error('Failed to read file metadata:', err);
+        })
+        .finally(() => {
+          if (mountedRef.current && dropSeqRef.current === mySeq) {
+            setUploadProgress({ loaded: immediateItems.length, total: immediateItems.length });
+            uploadClearTimerRef.current = setTimeout(() => {
+              if (mountedRef.current && dropSeqRef.current === mySeq) {
+                setUploadProgress(null);
+              }
+            }, 260);
+          }
+        });
     },
     [clearZipResult, operationMode, pickTargetBytes]
   );
@@ -571,6 +598,11 @@ export default function FileSizeStudio() {
     }
     clearZipResult();
     setFilterNotice(null);
+    if (uploadClearTimerRef.current) {
+      clearTimeout(uploadClearTimerRef.current);
+      uploadClearTimerRef.current = null;
+    }
+    setUploadProgress(null);
     setItems([]);
   };
 
@@ -1299,6 +1331,30 @@ export default function FileSizeStudio() {
         </div>
       )}
 
+      {/* Live File Upload Progress Indicator */}
+      {uploadProgress && (
+        <div className="p-3.5 sm:p-4 bg-white border border-slate-200/90 rounded-2xl shadow-xs space-y-2.5 transition-all">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600 shrink-0" />
+              <span className="font-semibold text-slate-800 truncate">
+                Reading {uploadProgress.loaded} / {uploadProgress.total}{' '}
+                {uploadProgress.total === 1 ? 'file' : 'files'}...
+              </span>
+            </div>
+            <span className="font-mono text-indigo-600 font-bold text-xs shrink-0">
+              {Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}%
+            </span>
+          </div>
+          <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+            <div
+              className="bg-indigo-600 h-full rounded-full transition-all duration-200 ease-out"
+              style={{ width: `${Math.round((uploadProgress.loaded / Math.max(1, uploadProgress.total)) * 100)}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Dropzone or Batch Table */}
       {items.length === 0 ? (
         <div
@@ -1312,9 +1368,9 @@ export default function FileSizeStudio() {
         >
           <input {...getInputProps()} />
           <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-indigo-50 group-hover:bg-indigo-100 flex items-center justify-center mb-4 sm:mb-5 transition-all duration-200">
-            <Upload
+            <CloudUpload
               className={cn(
-                'w-6 h-6 sm:w-7 sm:h-7 transition-colors duration-200',
+                'w-7 h-7 sm:w-8 sm:h-8 transition-colors duration-200',
                 isDragActive ? 'text-indigo-600' : 'text-indigo-500'
               )}
             />

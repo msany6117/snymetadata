@@ -1,5 +1,5 @@
 import React, { Component, type ReactNode } from 'react';
-import { AlertCircle, RotateCcw } from 'lucide-react';
+import { AlertCircle, RotateCcw } from './Icons';
 
 interface ErrorBoundaryProps {
   children: ReactNode;

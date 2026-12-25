@@ -28,7 +28,7 @@ import {
   Check,
   X,
   RefreshCw,
-} from 'lucide-react';
+} from './Icons';
 import {
   LightingOverlayDoc,
   OVERLAY_ASPECT_RATIOS,
