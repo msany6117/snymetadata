@@ -116,7 +116,20 @@ import {
   faStar as farStar,
   faTrashCan as farTrashCan,
 } from '@fortawesome/free-regular-svg-icons';
-import { faWhatsapp, faYoutube } from '@fortawesome/free-brands-svg-icons';
+import {
+  faDiscord,
+  faFacebookF,
+  faInstagram,
+  faLinkedinIn,
+  faPinterestP,
+  faSnapchat,
+  faThreads,
+  faTiktok,
+  faTwitch,
+  faWhatsapp,
+  faXTwitter,
+  faYoutube,
+} from '@fortawesome/free-brands-svg-icons';
 
 // Keep CSS managed by Tailwind utility classes so w-*/h-* sizing always applies cleanly.
 config.autoAddCss = false;
@@ -162,6 +175,16 @@ function createFaIcon(
 /* Brand & Social Logos (Font Awesome Brands) */
 export const WhatsappLogo = createFaIcon(faWhatsapp, 'WhatsappLogo');
 export const YoutubeLogo = createFaIcon(faYoutube, 'YoutubeLogo');
+export const InstagramLogo = createFaIcon(faInstagram, 'InstagramLogo');
+export const TiktokLogo = createFaIcon(faTiktok, 'TiktokLogo');
+export const FacebookLogo = createFaIcon(faFacebookF, 'FacebookLogo');
+export const XTwitterLogo = createFaIcon(faXTwitter, 'XTwitterLogo');
+export const LinkedinLogo = createFaIcon(faLinkedinIn, 'LinkedinLogo');
+export const PinterestLogo = createFaIcon(faPinterestP, 'PinterestLogo');
+export const ThreadsLogo = createFaIcon(faThreads, 'ThreadsLogo');
+export const SnapchatLogo = createFaIcon(faSnapchat, 'SnapchatLogo');
+export const TwitchLogo = createFaIcon(faTwitch, 'TwitchLogo');
+export const DiscordLogo = createFaIcon(faDiscord, 'DiscordLogo');
 
 /* Semantic Studio Icons */
 export const Aperture = createFaIcon(faCircleNodes, 'Aperture');

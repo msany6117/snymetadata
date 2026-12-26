@@ -119,52 +119,58 @@
 
 /* ================= Scoped Hazeglow Mesh Generator Theme ================= */
 [data-hazeglow-theme="dark"] {
-  --hg-bg: #000000;
-  --hg-surface: #0c0e0f;
-  --hg-surface-2: #16191a;
-  --hg-panel-bg: rgba(12, 14, 15, 0.86);
-  --hg-fg: #ffffff;
-  --hg-muted-fg: rgba(255, 255, 255, 0.58);
-  --hg-line: rgba(255, 255, 255, 0.14);
-  --hg-line-soft: rgba(255, 255, 255, 0.08);
-  --hg-accent: #4fc4f0;
-  --hg-accent-ink: #000000;
-  --hg-led: #4fc4f0;
-  --hg-led-core: #e5f9ff;
-  --hg-led-glow: rgba(79, 196, 240, 0.9);
+  --hg-bg: #05070b;
+  --hg-surface: #0f1218;
+  --hg-surface-2: rgba(255, 255, 255, 0.06);
+  --hg-panel-bg: rgba(12, 15, 21, 0.74);
+  --hg-fg: #f4f6fa;
+  --hg-muted-fg: rgba(226, 232, 240, 0.56);
+  --hg-line: rgba(255, 255, 255, 0.10);
+  --hg-line-soft: rgba(255, 255, 255, 0.06);
+  --hg-accent: #3b82f6;
+  --hg-accent-ink: #ffffff;
+  --hg-led: #3b82f6;
+  --hg-led-core: #93c5fd;
+  --hg-led-glow: rgba(59, 130, 246, 0.45);
   --hg-led-off: rgba(255, 255, 255, 0.22);
-  --hg-bevel-hi: rgba(255, 255, 255, 0.09);
-  --hg-bevel-hi-soft: rgba(255, 255, 255, 0.045);
-  --hg-bevel-lo: rgba(0, 0, 0, 0.50);
-  --hg-bevel-lo-2: rgba(0, 0, 0, 0.90);
-  --hg-bevel-sheen: rgba(255, 255, 255, 0.027);
-  --hg-panel-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.78), 0 1px 0 0 rgba(255, 255, 255, 0.08) inset, 0 0 0 1px rgba(255, 255, 255, 0.10);
-  --hg-chip-bg: rgba(12, 14, 15, 0.74);
+  --hg-bevel-hi: rgba(255, 255, 255, 0.06);
+  --hg-bevel-hi-soft: rgba(255, 255, 255, 0.03);
+  --hg-bevel-lo: rgba(0, 0, 0, 0.22);
+  --hg-bevel-lo-2: rgba(0, 0, 0, 0.35);
+  --hg-bevel-sheen: transparent;
+  --hg-panel-shadow: 0 24px 64px -20px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --hg-chip-bg: rgba(12, 15, 21, 0.68);
+  --hg-chip-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --hg-track: rgba(255, 255, 255, 0.14);
+  --hg-thumb-ring: rgba(59, 130, 246, 0.32);
   color-scheme: dark;
 }
 
 [data-hazeglow-theme="light"] {
-  --hg-bg: #ffffff;
-  --hg-surface: #f0f5f6;
-  --hg-surface-2: #e1e8ea;
-  --hg-panel-bg: rgba(240, 245, 246, 0.88);
-  --hg-fg: #0b1015;
-  --hg-muted-fg: rgba(11, 16, 21, 0.58);
-  --hg-line: rgba(11, 16, 21, 0.14);
-  --hg-line-soft: rgba(11, 16, 21, 0.08);
-  --hg-accent: #0076a2;
+  --hg-bg: #f8fafc;
+  --hg-surface: #ffffff;
+  --hg-surface-2: rgba(15, 23, 42, 0.05);
+  --hg-panel-bg: rgba(255, 255, 255, 0.80);
+  --hg-fg: #0b162c;
+  --hg-muted-fg: rgba(15, 23, 42, 0.56);
+  --hg-line: rgba(15, 23, 42, 0.10);
+  --hg-line-soft: rgba(15, 23, 42, 0.06);
+  --hg-accent: #0057ff;
   --hg-accent-ink: #ffffff;
-  --hg-led: #0092e9;
-  --hg-led-core: #cfedff;
-  --hg-led-glow: rgba(0, 146, 233, 0.7);
-  --hg-led-off: rgba(11, 16, 21, 0.22);
-  --hg-bevel-hi: rgba(255, 255, 255, 0.95);
-  --hg-bevel-hi-soft: rgba(255, 255, 255, 0.48);
-  --hg-bevel-lo: rgba(11, 16, 21, 0.10);
-  --hg-bevel-lo-2: rgba(11, 16, 21, 0.20);
-  --hg-bevel-sheen: rgba(255, 255, 255, 0.28);
-  --hg-panel-shadow: 0 24px 56px -18px rgba(11, 16, 21, 0.28), 0 1px 0 0 rgba(255, 255, 255, 0.9) inset, 0 0 0 1px rgba(11, 16, 21, 0.12);
-  --hg-chip-bg: rgba(240, 245, 246, 0.82);
+  --hg-led: #0057ff;
+  --hg-led-core: #60a5fa;
+  --hg-led-glow: rgba(0, 87, 255, 0.35);
+  --hg-led-off: rgba(15, 23, 42, 0.22);
+  --hg-bevel-hi: rgba(255, 255, 255, 0.9);
+  --hg-bevel-hi-soft: rgba(255, 255, 255, 0.5);
+  --hg-bevel-lo: rgba(15, 23, 42, 0.06);
+  --hg-bevel-lo-2: rgba(15, 23, 42, 0.10);
+  --hg-bevel-sheen: transparent;
+  --hg-panel-shadow: 0 24px 56px -20px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.08);
+  --hg-chip-bg: rgba(255, 255, 255, 0.78);
+  --hg-chip-shadow: 0 10px 26px -12px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.08);
+  --hg-track: rgba(15, 23, 42, 0.12);
+  --hg-thumb-ring: rgba(0, 87, 255, 0.22);
   color-scheme: light;
 }
 
@@ -175,34 +181,36 @@
 
 .hg-panel {
   background-color: var(--hg-panel-bg);
-  background-image: linear-gradient(to bottom, var(--hg-bevel-sheen), transparent 45%);
   box-shadow: var(--hg-panel-shadow);
-  backdrop-filter: blur(22px) saturate(140%);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
 }
 
 .hg-chip {
   background-color: var(--hg-chip-bg);
-  background-image: linear-gradient(to bottom, var(--hg-bevel-sheen), transparent 65%);
-  border: 1px solid var(--hg-line);
-  box-shadow: inset 0 1px 0 var(--hg-bevel-hi), inset 0 -1px 0 var(--hg-bevel-lo), 0 8px 24px -10px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: var(--hg-chip-shadow);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
 }
 
 .hg-bevel {
-  background-image: linear-gradient(to bottom, var(--hg-bevel-sheen), transparent 45%);
-  box-shadow: inset 0 1px 0 var(--hg-bevel-hi), inset 0 -1px 0 var(--hg-bevel-lo);
+  background-color: transparent;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.hg-bevel:hover {
+  background-color: var(--hg-surface-2);
 }
 
 .hg-bevel-raised {
-  background-image: linear-gradient(to bottom, var(--hg-bevel-hi-soft), transparent 70%);
-  box-shadow: inset 0 1px 0 var(--hg-bevel-hi), inset 0 -1px 0 var(--hg-bevel-lo), 0 0 0 1px var(--hg-bevel-lo);
+  background-color: var(--hg-surface-2);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease, transform 150ms ease;
 }
 
 .hg-bevel-well {
   background-color: var(--hg-surface-2);
-  box-shadow: inset 0 1px 2px var(--hg-bevel-lo-2), inset 0 -1px 0 var(--hg-bevel-hi-soft);
+  transition: border-color 150ms ease, background-color 150ms ease;
 }
 
 .hg-switch-led {
@@ -211,53 +219,59 @@
   height: 6px;
   border-radius: 9999px;
   background-color: var(--hg-led-off);
-  transition: background-color 140ms ease, box-shadow 140ms ease;
+  transition: background-color 180ms ease, box-shadow 180ms ease;
 }
 
 .hg-switch-led[data-on="true"] {
-  background-color: var(--hg-led-core);
-  box-shadow: 0 0 0 1.5px var(--hg-led), 0 0 8px var(--hg-led-glow);
+  background-color: var(--hg-accent);
+  box-shadow: 0 0 0 3px var(--hg-led-glow);
 }
 
 .hg-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 6px;
+  height: 3px;
   border-radius: 9999px;
-  background-color: var(--hg-surface-2);
-  box-shadow: inset 0 1px 2px var(--hg-bevel-lo-2), inset 0 -1px 0 var(--hg-bevel-hi-soft);
+  background-color: var(--hg-track);
   cursor: pointer;
+  transition: background-color 150ms ease;
 }
 
 .hg-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 9999px;
   background: var(--hg-fg);
   border: 2px solid var(--hg-surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--hg-line);
-  transition: transform 120ms ease, background-color 120ms ease;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  transition: transform 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
 
 .hg-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.1);
+  transform: scale(1.18);
+  box-shadow: 0 0 0 4px var(--hg-thumb-ring), 0 1px 4px rgba(0, 0, 0, 0.28);
 }
 
 .hg-slider::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 9999px;
   background: var(--hg-fg);
   border: 2px solid var(--hg-surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--hg-line);
-  transition: transform 120ms ease, background-color 120ms ease;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  transition: transform 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+.hg-slider::-moz-range-thumb:hover {
+  transform: scale(1.18);
+  box-shadow: 0 0 0 4px var(--hg-thumb-ring), 0 1px 4px rgba(0, 0, 0, 0.28);
 }
 
 .hg-scrollbar::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
 }
 
 .hg-scrollbar::-webkit-scrollbar-track {

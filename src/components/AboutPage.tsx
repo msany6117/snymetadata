@@ -152,7 +152,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
               </div>
               <p className="text-sm text-slate-600 leading-relaxed">
                 Render deterministic 4K–8K geometric, architectural, and abstract stock backgrounds in
-                BG Studio with live shader editing, seed locking, and built-in stock quality checks.
+                Generative Background with live shader editing, seed locking, and built-in stock quality checks.
               </p>
             </article>
 
@@ -163,7 +163,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
               </div>
               <p className="text-sm text-slate-600 leading-relaxed">
                 Configure multiple Gemini and Groq keys with automatic health rotation. Switching
-                between Home, About, Metadata, PSD File Maker, and BG Studio preserves every active
+                between Home, About, Metadata, PSD File Maker, and Generative Background preserves every active
                 batch and result.
               </p>
             </article>
@@ -209,7 +209,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
                   <td className="py-3.5 px-5 font-mono tabular-nums">2 MB – 200 MB · 72–1200 PPI</td>
                 </tr>
                 <tr>
-                  <td className="py-3.5 px-5 font-bold text-slate-900">BG Studio Export</td>
+                  <td className="py-3.5 px-5 font-bold text-slate-900">Generative Background Export</td>
                   <td className="py-3.5 px-5">Procedural / AI Blueprint</td>
                   <td className="py-3.5 px-5 font-mono">PNG / JPG / Batch ZIP</td>
                   <td className="py-3.5 px-5 font-mono tabular-nums">Up to 8K High-Resolution</td>
@@ -272,7 +272,7 @@ export default function AboutPage({ onNavigate, assetCount }: AboutPageProps) {
                 <span>01. Browser-First Asset Processing</span>
               </div>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Files opened in Metadata Generator, PSD File Maker, BG Studio, and File Size
+                Files opened in Metadata Generator, PSD File Maker, Generative Background, and File Size
                 Studio are processed directly inside your browser. Original source files, generated
                 backgrounds, and exported CSV or ZIP packages stay on your device.
               </p>

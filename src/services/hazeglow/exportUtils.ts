@@ -84,19 +84,71 @@ export function parseHazeglowImportInput(raw: string): GradientConfig {
   return parseConfig(parsedJson);
 }
 
+async function renderFrameExact(
+  renderer: NonNullable<ReturnType<typeof createRenderer>>,
+  glCanvas: HTMLCanvasElement,
+  compositeCanvas: HTMLCanvasElement | null,
+  compositeCtx: CanvasRenderingContext2D | null,
+  config: GradientConfig,
+  width: number,
+  height: number,
+  time: number,
+  signal?: AbortSignal
+): Promise<HTMLCanvasElement> {
+  if (!compositeCanvas || !compositeCtx || !renderer.renderTile) {
+    renderer.render(config, time);
+    await renderer.waitFrameDone(signal);
+    return glCanvas;
+  }
+
+  const tileSize = renderer.getBufferSize?.() ?? { width: glCanvas.width, height: glCanvas.height };
+  const tileMaxW = Math.max(16, tileSize.width);
+  const tileMaxH = Math.max(16, tileSize.height);
+
+  compositeCtx.imageSmoothingEnabled = false;
+  for (let dy = 0; dy < height; dy += tileMaxH) {
+    const th = Math.min(tileMaxH, height - dy);
+    const glOriginY = height - dy - th;
+    for (let dx = 0; dx < width; dx += tileMaxW) {
+      if (signal?.aborted) {
+        throw new DOMException("Render cancelled", "AbortError");
+      }
+      const tw = Math.min(tileMaxW, width - dx);
+      renderer.renderTile(config, time, width, height, dx, glOriginY, tw, th);
+      await renderer.waitFrameDone(signal);
+      if (signal?.aborted) {
+        throw new DOMException("Render cancelled", "AbortError");
+      }
+      // WebGL2 canvas puts row 0 at bottom; gl.viewport(0,0,tw,th) occupies bottom-left (0, glCanvas.height - th) in 2D drawImage coords
+      compositeCtx.drawImage(
+        glCanvas,
+        0,
+        glCanvas.height - th,
+        tw,
+        th,
+        dx,
+        dy,
+        tw,
+        th
+      );
+    }
+  }
+  return compositeCanvas;
+}
+
 export async function renderHazeglowToCanvas(
   config: GradientConfig,
   width: number,
   height: number,
   time = 0
 ): Promise<HTMLCanvasElement> {
-  const canvas = document.createElement("canvas");
+  const glCanvas = document.createElement("canvas");
   const w = Math.max(16, Math.round(width));
   const h = Math.max(16, Math.round(height));
-  canvas.width = w;
-  canvas.height = h;
+  glCanvas.width = w;
+  glCanvas.height = h;
 
-  const renderer = createRenderer(canvas, {
+  const renderer = createRenderer(glCanvas, {
     preserveDrawingBuffer: true,
     powerPreference: "high-performance",
     initialConfig: config,
@@ -105,18 +157,49 @@ export async function renderHazeglowToCanvas(
     throw new Error("WebGL2 is unavailable in this browser.");
   }
 
+  let compositeCanvas: HTMLCanvasElement | null = null;
   try {
     const ok = await renderer.ready;
     if (!ok) {
       throw new Error("WebGL2 GPU shader failed to initialize.");
     }
-    if (Math.max(w, h) > renderer.maxSize) {
+    renderer.resize(w, h);
+    const actual = renderer.getBufferSize?.() ?? { width: glCanvas.width, height: glCanvas.height };
+    const needsTiling = actual.width < w || actual.height < h;
+
+    if (!needsTiling) {
+      renderer.render(config, time);
+      await renderer.waitFrameDone();
+      return glCanvas;
+    }
+
+    // Browser/GPU silently clamped the WebGL2 drawing buffer — render exact native 1:1 pixels via tiles
+    if (Math.max(w, h) > renderer.maxSize && !renderer.renderTile) {
       throw new Error(`This GPU supports at most ${renderer.maxSize}px per side.`);
     }
-    renderer.resize(w, h);
-    renderer.render(config, time);
-    await renderer.waitFrameDone();
-    return canvas;
+    const safeTileW = Math.max(256, Math.min(actual.width, 4096, w));
+    const safeTileH = Math.max(256, Math.min(actual.height, 4096, h));
+    renderer.resize(safeTileW, safeTileH);
+
+    compositeCanvas = document.createElement("canvas");
+    compositeCanvas.width = w;
+    compositeCanvas.height = h;
+    const ctx = compositeCanvas.getContext("2d", { alpha: false, colorSpace: "srgb" });
+    if (!ctx) {
+      throw new Error(`Could not allocate ${w}×${h} image canvas.`);
+    }
+    await renderFrameExact(renderer, glCanvas, compositeCanvas, ctx, config, w, h, time);
+    glCanvas.width = 0;
+    glCanvas.height = 0;
+    return compositeCanvas;
+  } catch (err) {
+    if (compositeCanvas) {
+      compositeCanvas.width = 0;
+      compositeCanvas.height = 0;
+    }
+    glCanvas.width = 0;
+    glCanvas.height = 0;
+    throw err;
   } finally {
     renderer.dispose();
   }
@@ -212,20 +295,45 @@ interface WebCodecsCandidate {
   codecLabel: string;
   needsAvcFormat?: boolean;
   needsHevcFormat?: boolean;
+  supportsQuantizer?: boolean;
+  is10Bit?: boolean;
 }
 
 interface ResolvedEncoderPlan {
   candidate: WebCodecsCandidate;
   config: VideoEncoderConfig;
   bitrate: number;
+  bitrateMode: VideoEncoderBitrateMode;
+  quantizer?: number;
   hardwareAccelerated: boolean;
 }
+
+const QUANTIZER_BY_QUALITY: Record<HazeglowVideoQuality, number> = {
+  standard: 20,
+  high: 12,
+  ultra: 6,
+  master: 2,
+};
+
+const BT709_FULL_RANGE: VideoColorSpaceInit = {
+  primaries: "bt709",
+  transfer: "bt709",
+  matrix: "bt709",
+  fullRange: true,
+};
+
+const BT709_LIMITED_RANGE: VideoColorSpaceInit = {
+  primaries: "bt709",
+  transfer: "bt709",
+  matrix: "bt709",
+  fullRange: false,
+};
 
 function buildWebCodecsCandidates(
   width: number,
   height: number,
   preferredFormat: HazeglowVideoFormat,
-  preferFastSoftware: boolean
+  preferHighBitDepth: boolean
 ): WebCodecsCandidate[] {
   const maxDim = Math.max(width, height);
   const pixels = width * height;
@@ -233,76 +341,97 @@ function buildWebCodecsCandidates(
   const is4k = !is8k && (pixels > 1920 * 1080 * 1.2 || maxDim > 2560);
 
   const mp4Candidates: WebCodecsCandidate[] = is8k
-    ? preferFastSoftware
-      ? [
-          { container: "mp4", codec: "avc1.64003D", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 High 6.1", needsAvcFormat: true },
-          { container: "mp4", codec: "avc1.64003C", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 High 6.0", needsAvcFormat: true },
-          { container: "mp4", codec: "vp09.00.60.08", mp4Codec: "vp9", mimeType: "video/mp4", codecLabel: "VP9 L6.0" },
-          { container: "mp4", codec: "hvc1.1.6.L180.B0", mp4Codec: "hevc", mimeType: "video/mp4", codecLabel: "HEVC L6.0", needsHevcFormat: true },
-          { container: "mp4", codec: "av01.0.16M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L6.0" },
-          { container: "mp4", codec: "av01.0.13M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L5.1" },
-        ]
-      : [
-          { container: "mp4", codec: "hvc1.1.6.L180.B0", mp4Codec: "hevc", mimeType: "video/mp4", codecLabel: "HEVC L6.0", needsHevcFormat: true },
-          { container: "mp4", codec: "hev1.1.6.L180.B0", mp4Codec: "hevc", mimeType: "video/mp4", codecLabel: "HEVC L6.0", needsHevcFormat: true },
-          { container: "mp4", codec: "av01.0.16M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L6.0" },
-          { container: "mp4", codec: "av01.0.13M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L5.1" },
-          { container: "mp4", codec: "avc1.64003D", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 High 6.1", needsAvcFormat: true },
-          { container: "mp4", codec: "avc1.64003C", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 High 6.0", needsAvcFormat: true },
-          { container: "mp4", codec: "vp09.00.60.08", mp4Codec: "vp9", mimeType: "video/mp4", codecLabel: "VP9 L6.0" },
-        ]
+    ? [
+        ...(preferHighBitDepth
+          ? [
+              { container: "mp4" as const, codec: "av01.0.16M.10", mp4Codec: "av1" as const, mimeType: "video/mp4", codecLabel: "AV1 10-bit L6.0", supportsQuantizer: true, is10Bit: true },
+              { container: "mp4" as const, codec: "vp09.02.60.10", mp4Codec: "vp9" as const, mimeType: "video/mp4", codecLabel: "VP9 10-bit L6.0", supportsQuantizer: true, is10Bit: true },
+              { container: "mp4" as const, codec: "hvc1.2.4.L180.B0", mp4Codec: "hevc" as const, mimeType: "video/mp4", codecLabel: "HEVC 10-bit L6.0", needsHevcFormat: true, is10Bit: true },
+            ]
+          : []),
+        { container: "mp4", codec: "hvc1.1.6.L180.B0", mp4Codec: "hevc", mimeType: "video/mp4", codecLabel: "HEVC L6.0", needsHevcFormat: true },
+        { container: "mp4", codec: "hev1.1.6.L180.B0", mp4Codec: "hevc", mimeType: "video/mp4", codecLabel: "HEVC L6.0", needsHevcFormat: true },
+        { container: "mp4", codec: "av01.0.16M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L6.0", supportsQuantizer: true },
+        { container: "mp4", codec: "av01.0.13M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L5.1", supportsQuantizer: true },
+        { container: "mp4", codec: "vp09.00.60.08", mp4Codec: "vp9", mimeType: "video/mp4", codecLabel: "VP9 L6.0", supportsQuantizer: true },
+        { container: "mp4", codec: "avc1.64003D", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 High 6.1", needsAvcFormat: true },
+        { container: "mp4", codec: "avc1.64003C", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 High 6.0", needsAvcFormat: true },
+      ]
     : is4k
       ? [
+          ...(preferHighBitDepth
+            ? [
+                { container: "mp4" as const, codec: "av01.0.12M.10", mp4Codec: "av1" as const, mimeType: "video/mp4", codecLabel: "AV1 10-bit L5.0", supportsQuantizer: true, is10Bit: true },
+                { container: "mp4" as const, codec: "vp09.02.51.10", mp4Codec: "vp9" as const, mimeType: "video/mp4", codecLabel: "VP9 10-bit L5.1", supportsQuantizer: true, is10Bit: true },
+                { container: "mp4" as const, codec: "hvc1.2.4.L153.B0", mp4Codec: "hevc" as const, mimeType: "video/mp4", codecLabel: "HEVC 10-bit L5.1", needsHevcFormat: true, is10Bit: true },
+              ]
+            : []),
+          { container: "mp4", codec: "hvc1.1.6.L153.B0", mp4Codec: "hevc", mimeType: "video/mp4", codecLabel: "HEVC L5.1", needsHevcFormat: true },
+          { container: "mp4", codec: "av01.0.12M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L5.0", supportsQuantizer: true },
+          { container: "mp4", codec: "vp09.00.51.08", mp4Codec: "vp9", mimeType: "video/mp4", codecLabel: "VP9 L5.1", supportsQuantizer: true },
           { container: "mp4", codec: "avc1.640034", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 High 5.2", needsAvcFormat: true },
           { container: "mp4", codec: "avc1.640033", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 High 5.1", needsAvcFormat: true },
           { container: "mp4", codec: "avc1.640032", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 High 5.0", needsAvcFormat: true },
-          { container: "mp4", codec: "hvc1.1.6.L153.B0", mp4Codec: "hevc", mimeType: "video/mp4", codecLabel: "HEVC L5.1", needsHevcFormat: true },
-          { container: "mp4", codec: "av01.0.12M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L5.0" },
-          { container: "mp4", codec: "av01.0.09M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L4.1" },
-          { container: "mp4", codec: "vp09.00.51.08", mp4Codec: "vp9", mimeType: "video/mp4", codecLabel: "VP9 L5.1" },
+          { container: "mp4", codec: "av01.0.09M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L4.1", supportsQuantizer: true },
         ]
       : [
+          ...(preferHighBitDepth
+            ? [
+                { container: "mp4" as const, codec: "vp09.02.41.10", mp4Codec: "vp9" as const, mimeType: "video/mp4", codecLabel: "VP9 10-bit L4.1", supportsQuantizer: true, is10Bit: true },
+                { container: "mp4" as const, codec: "av01.0.08M.10", mp4Codec: "av1" as const, mimeType: "video/mp4", codecLabel: "AV1 10-bit L4.0", supportsQuantizer: true, is10Bit: true },
+              ]
+            : []),
           { container: "mp4", codec: "avc1.64002A", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 High 4.2", needsAvcFormat: true },
           { container: "mp4", codec: "avc1.640028", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 High 4.0", needsAvcFormat: true },
           { container: "mp4", codec: "avc1.4D402A", mp4Codec: "avc", mimeType: "video/mp4", codecLabel: "H.264 Main 4.2", needsAvcFormat: true },
-          { container: "mp4", codec: "av01.0.08M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L4.0" },
-          { container: "mp4", codec: "vp09.00.41.08", mp4Codec: "vp9", mimeType: "video/mp4", codecLabel: "VP9 L4.1" },
+          { container: "mp4", codec: "av01.0.08M.08", mp4Codec: "av1", mimeType: "video/mp4", codecLabel: "AV1 L4.0", supportsQuantizer: true },
+          { container: "mp4", codec: "vp09.00.41.08", mp4Codec: "vp9", mimeType: "video/mp4", codecLabel: "VP9 L4.1", supportsQuantizer: true },
         ];
 
   const webmCandidates: WebCodecsCandidate[] = is8k
-    ? preferFastSoftware
-      ? [
-          { container: "webm", codec: "vp09.00.60.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L6.0" },
-          { container: "webm", codec: "vp09.00.52.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L5.2" },
-          { container: "webm", codec: "vp09.00.51.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L5.1" },
-          { container: "webm", codec: "av01.0.16M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L6.0" },
-          { container: "webm", codec: "av01.0.13M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L5.1" },
-        ]
-      : [
-          { container: "webm", codec: "vp09.00.60.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L6.0" },
-          { container: "webm", codec: "av01.0.16M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L6.0" },
-          { container: "webm", codec: "av01.0.13M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L5.1" },
-          { container: "webm", codec: "vp09.00.52.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L5.2" },
-          { container: "webm", codec: "vp09.00.51.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L5.1" },
-        ]
+    ? [
+        ...(preferHighBitDepth
+          ? [
+              { container: "webm" as const, codec: "vp09.02.60.10", webmCodec: "V_VP9" as const, mimeType: "video/webm", codecLabel: "VP9 10-bit L6.0", supportsQuantizer: true, is10Bit: true },
+              { container: "webm" as const, codec: "av01.0.16M.10", webmCodec: "V_AV1" as const, mimeType: "video/webm", codecLabel: "AV1 10-bit L6.0", supportsQuantizer: true, is10Bit: true },
+            ]
+          : []),
+        { container: "webm", codec: "vp09.00.60.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L6.0", supportsQuantizer: true },
+        { container: "webm", codec: "av01.0.16M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L6.0", supportsQuantizer: true },
+        { container: "webm", codec: "vp09.00.52.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L5.2", supportsQuantizer: true },
+        { container: "webm", codec: "vp09.00.51.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L5.1", supportsQuantizer: true },
+        { container: "webm", codec: "av01.0.13M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L5.1", supportsQuantizer: true },
+      ]
     : is4k
       ? [
-          { container: "webm", codec: "vp09.00.51.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L5.1" },
-          { container: "webm", codec: "vp09.00.50.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L5.0" },
-          { container: "webm", codec: "av01.0.12M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L5.0" },
-          { container: "webm", codec: "av01.0.09M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L4.1" },
+          ...(preferHighBitDepth
+            ? [
+                { container: "webm" as const, codec: "vp09.02.51.10", webmCodec: "V_VP9" as const, mimeType: "video/webm", codecLabel: "VP9 10-bit L5.1", supportsQuantizer: true, is10Bit: true },
+                { container: "webm" as const, codec: "av01.0.12M.10", webmCodec: "V_AV1" as const, mimeType: "video/webm", codecLabel: "AV1 10-bit L5.0", supportsQuantizer: true, is10Bit: true },
+              ]
+            : []),
+          { container: "webm", codec: "vp09.00.51.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L5.1", supportsQuantizer: true },
+          { container: "webm", codec: "vp09.00.50.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L5.0", supportsQuantizer: true },
+          { container: "webm", codec: "av01.0.12M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L5.0", supportsQuantizer: true },
+          { container: "webm", codec: "av01.0.09M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L4.1", supportsQuantizer: true },
         ]
       : [
-          { container: "webm", codec: "vp09.00.41.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L4.1" },
-          { container: "webm", codec: "vp09.00.40.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L4.0" },
-          { container: "webm", codec: "av01.0.08M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L4.0" },
+          ...(preferHighBitDepth
+            ? [
+                { container: "webm" as const, codec: "vp09.02.41.10", webmCodec: "V_VP9" as const, mimeType: "video/webm", codecLabel: "VP9 10-bit L4.1", supportsQuantizer: true, is10Bit: true },
+                { container: "webm" as const, codec: "av01.0.08M.10", webmCodec: "V_AV1" as const, mimeType: "video/webm", codecLabel: "AV1 10-bit L4.0", supportsQuantizer: true, is10Bit: true },
+              ]
+            : []),
+          { container: "webm", codec: "vp09.00.41.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L4.1", supportsQuantizer: true },
+          { container: "webm", codec: "vp09.00.40.08", webmCodec: "V_VP9", mimeType: "video/webm", codecLabel: "VP9 L4.0", supportsQuantizer: true },
+          { container: "webm", codec: "av01.0.08M.08", webmCodec: "V_AV1", mimeType: "video/webm", codecLabel: "AV1 L4.0", supportsQuantizer: true },
         ];
 
   if (preferredFormat === "mp4") return [...mp4Candidates, ...webmCandidates];
   if (preferredFormat === "webm") return [...webmCandidates, ...mp4Candidates];
-  // Auto: MP4 first for universal playback (QuickTime/Windows/Premiere/Phones); WebM fallback for 8K software
-  return preferFastSoftware && is8k
-    ? [...mp4Candidates.slice(0, 2), ...webmCandidates, ...mp4Candidates.slice(2)]
+  // Auto: prioritize crisp VP9/AV1 WebM for 8K/4K software/high-quality gradients so encoders never crush gradients; MP4 otherwise
+  return is8k
+    ? [...webmCandidates, ...mp4Candidates]
     : [...mp4Candidates, ...webmCandidates];
 }
 
@@ -311,54 +440,130 @@ async function resolveWebCodecsPlan(
   height: number,
   fps: HazeglowVideoFps,
   targetBitrate: number,
+  quality: HazeglowVideoQuality,
   preferredFormat: HazeglowVideoFormat
 ): Promise<ResolvedEncoderPlan | null> {
   if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") {
     return null;
   }
 
-  const hwPasses: Array<{ accel: HardwareAcceleration; preferFastSoftware: boolean; scales: number[] }> = [
-    { accel: "prefer-hardware", preferFastSoftware: false, scales: [1, 0.78, 0.6] },
-    { accel: "prefer-software", preferFastSoftware: true, scales: [1, 0.78, 0.6, 0.45] },
+  const maxDim = Math.max(width, height);
+  const pixels = width * height;
+  const isHighRes = pixels > 1920 * 1080 * 1.2 || maxDim > 2560;
+  const isHighQuality = quality === "ultra" || quality === "master" || isHighRes;
+  const quantizer = QUANTIZER_BY_QUALITY[quality];
+  const colorSpaceOptions: Array<VideoColorSpaceInit | undefined> = [
+    BT709_FULL_RANGE,
+    BT709_LIMITED_RANGE,
+    undefined,
   ];
+
+  // For 4K/8K Ultra/Master, try software CQP (VP9/AV1 quantizer) first if Auto/WebM because it guarantees razor-sharp frames with zero gradient starvation
+  const preferSoftwareFirst = isHighQuality && preferredFormat !== "mp4";
+  const hwPasses: Array<{ accel: HardwareAcceleration; scales: number[] }> = preferSoftwareFirst
+    ? [
+        { accel: "prefer-software", scales: [1, 0.9, 0.8] },
+        { accel: "prefer-hardware", scales: [1, 0.9, 0.8] },
+      ]
+    : [
+        { accel: "prefer-hardware", scales: [1, 0.9, 0.8] },
+        { accel: "prefer-software", scales: [1, 0.9, 0.8] },
+      ];
 
   for (const pass of hwPasses) {
     const candidates = buildWebCodecsCandidates(
       width,
       height,
       preferredFormat,
-      pass.preferFastSoftware
+      isHighQuality
     );
 
+    // First try true Constant Quality (quantizer mode) on VP9/AV1 — immune to VBR starvation on smooth gradients
     for (const candidate of candidates) {
-      for (const scale of pass.scales) {
-        const bps = Math.max(8_000_000, Math.round((targetBitrate * scale) / 100_000) * 100_000);
+      if (!candidate.supportsQuantizer) continue;
+      for (const colorSpace of colorSpaceOptions) {
         const cfg: VideoEncoderConfig = {
           codec: candidate.codec,
           width,
           height,
-          bitrate: bps,
           framerate: fps,
           latencyMode: "quality",
-          bitrateMode: "variable",
+          bitrateMode: "quantizer",
           hardwareAcceleration: pass.accel,
-          ...(candidate.needsAvcFormat ? { avc: { format: "avc" } } : {}),
-          ...(candidate.needsHevcFormat ? { hevc: { format: "hevc" } } : {}),
+          ...(colorSpace ? { colorSpace } : {}),
         };
-
         try {
           const support = await VideoEncoder.isConfigSupported(cfg);
           if (support.supported && support.config) {
-            const actualBitrate = support.config.bitrate ?? bps;
             return {
               candidate,
-              config: { ...cfg, ...support.config },
-              bitrate: actualBitrate,
+              config: {
+                ...cfg,
+                ...support.config,
+                width,
+                height,
+                bitrateMode: "quantizer",
+                ...(colorSpace ? { colorSpace } : {}),
+              },
+              bitrate: targetBitrate,
+              bitrateMode: "quantizer",
+              quantizer,
               hardwareAccelerated: pass.accel === "prefer-hardware",
             };
           }
         } catch {
-          // Try next codec/bitrate combination
+          // Try next option
+        }
+      }
+    }
+
+    // Then try CBR ("constant") at full bitrate so hardware encoders never starve gradients, followed by VBR ("variable")
+    const rateModes: VideoEncoderBitrateMode[] = ["constant", "variable"];
+    for (const mode of rateModes) {
+      for (const candidate of candidates) {
+        for (const scale of pass.scales) {
+          const bps = Math.max(
+            isHighRes ? 25_000_000 : 12_000_000,
+            Math.round((targetBitrate * scale) / 100_000) * 100_000
+          );
+          for (const colorSpace of colorSpaceOptions) {
+            const cfg: VideoEncoderConfig = {
+              codec: candidate.codec,
+              width,
+              height,
+              bitrate: bps,
+              framerate: fps,
+              latencyMode: "quality",
+              bitrateMode: mode,
+              hardwareAcceleration: pass.accel,
+              ...(colorSpace ? { colorSpace } : {}),
+              ...(candidate.needsAvcFormat ? { avc: { format: "avc" } } : {}),
+              ...(candidate.needsHevcFormat ? { hevc: { format: "hevc" } } : {}),
+            };
+            try {
+              const support = await VideoEncoder.isConfigSupported(cfg);
+              if (support.supported && support.config) {
+                const actualBitrate = support.config.bitrate ?? bps;
+                return {
+                  candidate,
+                  config: {
+                    ...cfg,
+                    ...support.config,
+                    width,
+                    height,
+                    bitrate: actualBitrate,
+                    bitrateMode: mode,
+                    ...(colorSpace ? { colorSpace } : {}),
+                  },
+                  bitrate: actualBitrate,
+                  bitrateMode: mode,
+                  hardwareAccelerated: pass.accel === "prefer-hardware",
+                };
+              }
+            } catch {
+              // Try next codec/bitrate/colorSpace combination
+            }
+          }
         }
       }
     }
@@ -370,7 +575,9 @@ async function resolveWebCodecsPlan(
 async function exportWithWebCodecs(
   config: GradientConfig,
   renderer: ReturnType<typeof createRenderer>,
-  canvas: HTMLCanvasElement,
+  glCanvas: HTMLCanvasElement,
+  compositeCanvas: HTMLCanvasElement | null,
+  compositeCtx: CanvasRenderingContext2D | null,
   params: {
     width: number;
     height: number;
@@ -398,19 +605,24 @@ async function exportWithWebCodecs(
     params;
 
   const targetBitrate = estimateHazeglowVideoBitrate(width, height, fps, quality);
-  const plan = await resolveWebCodecsPlan(width, height, fps, targetBitrate, format);
+  const plan = await resolveWebCodecsPlan(width, height, fps, targetBitrate, quality, format);
   if (!plan) return null;
 
-  const { candidate, config: encoderConfig, bitrate } = plan;
+  const { candidate, config: encoderConfig, bitrate, bitrateMode, quantizer } = plan;
   const pixels = width * height;
   const is8k = pixels > 3840 * 2160 * 1.2 || Math.max(width, height) > 4096;
   const is4k = !is8k && (pixels > 1920 * 1080 * 1.2 || Math.max(width, height) > 2560);
   const maxQueue = is8k ? 1 : is4k ? 2 : 4;
   const totalFrames = Math.max(1, Math.round(seconds * fps));
   const frameDurationUs = Math.round(1_000_000 / fps);
-  const keyFrameInterval = Math.max(fps, fps * 2);
+  // Shorter keyframes for Ultra/Master so smooth gradients never accumulate drift or banding
+  const keyFrameInterval = quality === "ultra" || quality === "master" ? fps : Math.max(fps, fps * 2);
   const mbps = (bitrate / 1_000_000).toFixed(0);
   const accelTag = plan.hardwareAccelerated ? "GPU" : "CPU";
+  const rateTag =
+    bitrateMode === "quantizer" && quantizer !== undefined
+      ? `CQ ${quantizer}`
+      : `~${mbps} Mbps ${bitrateMode === "constant" ? "CBR" : "VBR"}`;
 
   let mp4Muxer: Mp4Muxer<Mp4ArrayBufferTarget> | null = null;
   let mp4Target: Mp4ArrayBufferTarget | null = null;
@@ -443,10 +655,12 @@ async function exportWithWebCodecs(
     });
   }
 
+  let totalEncodedBytes = 0;
   let encoderError: Error | null = null;
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
       try {
+        totalEncodedBytes += chunk.byteLength;
         if (mp4Muxer) {
           mp4Muxer.addVideoChunk(chunk, meta);
         } else if (webmMuxer) {
@@ -489,8 +703,17 @@ async function exportWithWebCodecs(
       }
 
       const t = startTime + (frame / fps) * config.speed;
-      renderer.render(config, t);
-      await renderer.waitFrameDone(signal);
+      const frameSource = await renderFrameExact(
+        renderer,
+        glCanvas,
+        compositeCanvas,
+        compositeCtx,
+        config,
+        width,
+        height,
+        t,
+        signal
+      );
 
       if (signal?.aborted) {
         throw new DOMException("Video export cancelled", "AbortError");
@@ -498,7 +721,7 @@ async function exportWithWebCodecs(
       if (encoderError) throw encoderError;
 
       const timestampUs = Math.round((frame * 1_000_000) / fps);
-      const videoFrame = new VideoFrame(canvas, {
+      const videoFrame = new VideoFrame(frameSource, {
         timestamp: timestampUs,
         duration: frameDurationUs,
         alpha: "discard",
@@ -506,14 +729,26 @@ async function exportWithWebCodecs(
 
       try {
         const isKey = frame === 0 || frame % keyFrameInterval === 0;
-        encoder.encode(videoFrame, { keyFrame: isKey });
+        const encodeOpts: VideoEncoderEncodeOptions = { keyFrame: isKey };
+        if (bitrateMode === "quantizer" && quantizer !== undefined) {
+          if (candidate.mp4Codec === "vp9" || candidate.webmCodec === "V_VP9") {
+            (encodeOpts as VideoEncoderEncodeOptions & { vp9?: { quantizer: number } }).vp9 = {
+              quantizer,
+            };
+          } else if (candidate.mp4Codec === "av1" || candidate.webmCodec === "V_AV1") {
+            (encodeOpts as VideoEncoderEncodeOptions & { av1?: { quantizer: number } }).av1 = {
+              quantizer,
+            };
+          }
+        }
+        encoder.encode(videoFrame, encodeOpts);
       } finally {
         videoFrame.close();
       }
 
       onProgress?.((frame + 1) / totalFrames);
       onStatus?.(
-        `${candidate.codecLabel} · ${accelTag} · ${width}×${height} · ${fps} fps · ~${mbps} Mbps · Frame ${frame + 1}/${totalFrames}`
+        `${candidate.codecLabel} · ${accelTag} · ${width}×${height} · ${fps} fps · ${rateTag} · Frame ${frame + 1}/${totalFrames}`
       );
 
       // Yield to browser event loop so progress bar & Cancel stay responsive
@@ -530,6 +765,16 @@ async function exportWithWebCodecs(
       throw new DOMException("Video export cancelled", "AbortError");
     }
 
+    const achievedBitrate =
+      totalEncodedBytes > 0
+        ? Math.round((totalEncodedBytes * 8) / Math.max(0.1, seconds))
+        : bitrate;
+
+    const codecDisplay =
+      bitrateMode === "quantizer" && quantizer !== undefined
+        ? `${candidate.codecLabel} CQ${quantizer}`
+        : `${candidate.codecLabel} ${bitrateMode === "constant" ? "CBR" : "VBR"}`;
+
     if (mp4Muxer && mp4Target) {
       mp4Muxer.finalize();
       const blob = new Blob([mp4Target.buffer], { type: "video/mp4" });
@@ -537,9 +782,9 @@ async function exportWithWebCodecs(
         blob,
         ext: "mp4",
         mimeType: "video/mp4",
-        bitrate,
+        bitrate: achievedBitrate,
         fps,
-        codecLabel: candidate.codecLabel,
+        codecLabel: codecDisplay,
         engine: "webcodecs",
       };
     }
@@ -551,9 +796,9 @@ async function exportWithWebCodecs(
         blob,
         ext: "webm",
         mimeType: "video/webm",
-        bitrate,
+        bitrate: achievedBitrate,
         fps,
-        codecLabel: candidate.codecLabel,
+        codecLabel: codecDisplay,
         engine: "webcodecs",
       };
     }
@@ -727,55 +972,90 @@ export async function exportHazeglowVideoBlob(
 
   let stream: MediaStream | null = null;
   let attachedToDom = false;
+  let compositeCanvas: HTMLCanvasElement | null = null;
+  let compositeCtx: CanvasRenderingContext2D | null = null;
 
   try {
     const ok = await renderer.ready;
     if (!ok) {
       throw new Error("WebGL2 GPU shader failed to initialize.");
     }
-    if (Math.max(evenW, evenH) > renderer.maxSize) {
-      throw new Error(`This GPU renders at most ${renderer.maxSize}px on a side.`);
-    }
 
     renderer.resize(evenW, evenH);
-    renderer.render(config, startTime);
-    await renderer.waitFrameDone(signal);
+    const actual = renderer.getBufferSize?.() ?? { width: canvas.width, height: canvas.height };
+    const needsTiling = actual.width < evenW || actual.height < evenH;
+
+    if (needsTiling) {
+      if (Math.max(evenW, evenH) > renderer.maxSize && !renderer.renderTile) {
+        throw new Error(`This GPU renders at most ${renderer.maxSize}px on a side.`);
+      }
+      const safeTileW = Math.max(256, Math.min(actual.width, 4096, evenW));
+      const safeTileH = Math.max(256, Math.min(actual.height, 4096, evenH));
+      renderer.resize(safeTileW, safeTileH);
+
+      compositeCanvas = document.createElement("canvas");
+      compositeCanvas.width = evenW;
+      compositeCanvas.height = evenH;
+      compositeCtx = compositeCanvas.getContext("2d", { alpha: false, colorSpace: "srgb" });
+      if (!compositeCtx) {
+        throw new Error(`Could not allocate ${evenW}×${evenH} video buffer.`);
+      }
+    }
+
+    const activeCanvas = await renderFrameExact(
+      renderer,
+      canvas,
+      compositeCanvas,
+      compositeCtx,
+      config,
+      evenW,
+      evenH,
+      startTime,
+      signal
+    );
     if (signal?.aborted) {
       throw new DOMException("Video export cancelled", "AbortError");
     }
 
-    // 1) Primary Path: True offline frame-by-frame WebCodecs rendering (1:1 pixel resolution, zero dropped frames)
-    const rendered = await exportWithWebCodecs(config, renderer, canvas, {
-      width: evenW,
-      height: evenH,
-      seconds,
-      startTime,
-      fps,
-      quality,
-      format,
-      onProgress,
-      onStatus,
-      signal,
-    });
+    // 1) Primary Path: True offline frame-by-frame WebCodecs rendering (1:1 native resolution, BT.709 color, CQP/CBR, zero dropped frames)
+    const rendered = await exportWithWebCodecs(
+      config,
+      renderer,
+      canvas,
+      compositeCanvas,
+      compositeCtx,
+      {
+        width: evenW,
+        height: evenH,
+        seconds,
+        startTime,
+        fps,
+        quality,
+        format,
+        onProgress,
+        onStatus,
+        signal,
+      }
+    );
     if (rendered) {
       return rendered;
     }
 
     // 2) Fallback Path: Legacy MediaRecorder (only when WebCodecs cannot encode this resolution/browser)
-    canvas.style.position = "fixed";
-    canvas.style.left = "-99999px";
-    canvas.style.top = "0";
-    canvas.style.width = `${evenW}px`;
-    canvas.style.height = `${evenH}px`;
-    canvas.style.opacity = "0.001";
-    canvas.style.pointerEvents = "none";
-    document.body.appendChild(canvas);
+    activeCanvas.style.position = "fixed";
+    activeCanvas.style.left = "-99999px";
+    activeCanvas.style.top = "0";
+    activeCanvas.style.width = `${evenW}px`;
+    activeCanvas.style.height = `${evenH}px`;
+    activeCanvas.style.opacity = "0.001";
+    activeCanvas.style.pointerEvents = "none";
+    document.body.appendChild(activeCanvas);
     attachedToDom = true;
 
     const { mimeType, ext, codecLabel } = pickSupportedVideoMime(evenW, evenH, format);
     const targetBitrate = estimateHazeglowVideoBitrate(evenW, evenH, fps, quality);
 
-    const probeStream = canvas.captureStream(0);
+    const probeStream = activeCanvas.captureStream(0);
     const probeTrack = probeStream.getVideoTracks()[0] as
       | (MediaStreamTrack & { requestFrame?: () => void })
       | undefined;
@@ -784,7 +1064,7 @@ export async function exportHazeglowVideoBlob(
       stream = probeStream;
     } else {
       probeStream.getTracks().forEach((t) => t.stop());
-      stream = canvas.captureStream(fps);
+      stream = activeCanvas.captureStream(fps);
     }
 
     const videoTrack = stream.getVideoTracks()[0] as
@@ -821,8 +1101,17 @@ export async function exportHazeglowVideoBlob(
       }
       const frameStart = performance.now();
       const t = startTime + (frame / fps) * config.speed;
-      renderer.render(config, t);
-      await renderer.waitFrameDone(signal);
+      await renderFrameExact(
+        renderer,
+        canvas,
+        compositeCanvas,
+        compositeCtx,
+        config,
+        evenW,
+        evenH,
+        t,
+        signal
+      );
       if (signal?.aborted) {
         if (recorder.state !== "inactive") recorder.stop();
         throw new DOMException("Video export cancelled", "AbortError");
@@ -864,8 +1153,13 @@ export async function exportHazeglowVideoBlob(
       stream.getTracks().forEach((track) => track.stop());
     }
     renderer.dispose();
-    if (attachedToDom && canvas.parentNode) {
-      canvas.parentNode.removeChild(canvas);
+    if (attachedToDom) {
+      if (compositeCanvas?.parentNode) compositeCanvas.parentNode.removeChild(compositeCanvas);
+      if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
+    }
+    if (compositeCanvas) {
+      compositeCanvas.width = 0;
+      compositeCanvas.height = 0;
     }
     canvas.width = 0;
     canvas.height = 0;

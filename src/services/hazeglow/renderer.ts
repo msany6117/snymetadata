@@ -17,6 +17,19 @@ export interface Renderer {
   readonly isSoftware: boolean;
   readonly ready: Promise<boolean>;
   render(config: GradientConfig, time: number, pointer?: PointerState): void;
+  renderTile?(
+    config: GradientConfig,
+    time: number,
+    fullWidth: number,
+    fullHeight: number,
+    tileOriginX: number,
+    tileOriginY: number,
+    tileWidth: number,
+    tileHeight: number,
+    pointer?: PointerState,
+  ): void;
+  getBufferSize?(): { width: number; height: number };
+  finish?(): void;
   flush(): void;
   waitFrameDone(signal?: AbortSignal): Promise<void>;
   resize(width: number, height: number): void;
@@ -25,6 +38,7 @@ export interface Renderer {
 
 const UNIFORMS = [
   "u_resolution",
+  "u_tileOrigin",
   "u_time",
   "u_loop",
   "u_seed",
@@ -366,6 +380,47 @@ export function createRenderer(
     draw(single, width, height, config, time, pointer, stops.length, mesh.length);
   }
 
+  function renderTile(
+    config: GradientConfig,
+    time: number,
+    fullWidth: number,
+    fullHeight: number,
+    tileOriginX: number,
+    tileOriginY: number,
+    tileWidth: number,
+    tileHeight: number,
+    pointer: PointerState = IDLE_POINTER,
+  ): void {
+    if (disposed || gl.isContextLost()) return;
+    const single = getOrCompileMain(config.motion, config.effect);
+    if (!single) return;
+
+    const stops = config.palette.slice(0, MAX_STOPS);
+    stops.forEach((stop, index) => palette.set(colors.get(stop), index * 3));
+    const mesh = config.mesh.slice(0, MAX_MESH_POINTS);
+    mesh.forEach(([x, y, color], index) => {
+      meshPoints[index * 2] = x;
+      meshPoints[index * 2 + 1] = y;
+      meshColors.set(colors.get(color), index * 3);
+    });
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    draw(
+      single,
+      tileWidth,
+      tileHeight,
+      config,
+      time,
+      pointer,
+      stops.length,
+      mesh.length,
+      fullWidth,
+      fullHeight,
+      tileOriginX,
+      tileOriginY,
+    );
+  }
+
   function draw(
     pass: Pass,
     width: number,
@@ -375,11 +430,16 @@ export function createRenderer(
     pointer: PointerState,
     stopCount: number,
     meshCount: number,
+    fullWidth = gl.drawingBufferWidth,
+    fullHeight = gl.drawingBufferHeight,
+    tileOriginX = 0,
+    tileOriginY = 0,
   ): void {
     const uniforms = pass.uniforms;
     gl.viewport(0, 0, width, height);
     gl.useProgram(pass.program);
-    gl.uniform2f(uniforms.u_resolution, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    gl.uniform2f(uniforms.u_resolution, fullWidth, fullHeight);
+    gl.uniform2f(uniforms.u_tileOrigin, tileOriginX, tileOriginY);
     gl.uniform1f(uniforms.u_time, time);
     gl.uniform1f(uniforms.u_loop, config.loop * config.speed);
     const offset = mulberry32(config.seed);
@@ -443,6 +503,16 @@ export function createRenderer(
     isSoftware,
     ready,
     render,
+    renderTile,
+    getBufferSize() {
+      return {
+        width: gl.drawingBufferWidth,
+        height: gl.drawingBufferHeight,
+      };
+    },
+    finish() {
+      if (!gl.isContextLost()) gl.finish();
+    },
     flush() {
       if (!gl.isContextLost()) gl.flush();
     },
@@ -450,8 +520,7 @@ export function createRenderer(
       if (gl.isContextLost() || disposed) return;
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       if (!sync) {
-        gl.flush();
-        await new Promise((r) => setTimeout(r, 16));
+        gl.finish();
         return;
       }
       gl.flush();
@@ -467,10 +536,10 @@ export function createRenderer(
           ) {
             return;
           }
-          if (performance.now() - startedAt > 2000) {
+          if (performance.now() - startedAt > 10000) {
             return;
           }
-          await new Promise((r) => setTimeout(r, 12));
+          await new Promise((r) => setTimeout(r, 10));
         }
       } finally {
         if (!gl.isContextLost()) {

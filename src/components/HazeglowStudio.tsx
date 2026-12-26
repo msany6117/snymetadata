@@ -10,14 +10,19 @@ import {
   Code2,
   Copy,
   Dices,
+  DiscordLogo,
+  FacebookLogo,
   FileJson,
   Film,
   Image as ImageIcon,
+  InstagramLogo,
   Link2,
+  LinkedinLogo,
   Moon,
   PanelRightClose,
   PanelRightOpen,
   Pause,
+  PinterestLogo,
   Play,
   Plus,
   Redo2,
@@ -25,11 +30,18 @@ import {
   Save,
   Search,
   Shuffle,
+  SnapchatLogo,
   Sun,
+  ThreadsLogo,
+  TiktokLogo,
   Trash2,
+  TwitchLogo,
   Undo2,
   Upload,
+  WhatsappLogo,
   X,
+  XTwitterLogo,
+  YoutubeLogo,
 } from "./Icons";
 import { Hazeglow, type HazeglowHandle } from "../services/hazeglow/Hazeglow";
 import {
@@ -65,16 +77,21 @@ import {
   EFFECT_OPTIONS,
   HAZEGLOW_EXPORT_SIZES,
   HAZEGLOW_PRESETS,
+  HAZEGLOW_SOCIAL_PRESETS,
   HOVER_MODE_OPTIONS,
   IMAGE_FORMAT_OPTIONS,
   MOTION_OPTIONS,
   SHAPE_OPTIONS,
+  SOCIAL_SCALE_OPTIONS,
   VIDEO_FORMAT_OPTIONS,
   VIDEO_FPS_OPTIONS,
   VIDEO_QUALITY_OPTIONS,
   buildFallbackCssGradient,
   estimateHazeglowVideoBitrate,
+  scaleSocialPresetSize,
   type HazeglowImageFormat,
+  type HazeglowSocialPlatform,
+  type HazeglowSocialScale,
   type HazeglowVideoFormat,
   type HazeglowVideoFps,
   type HazeglowVideoQuality,
@@ -192,6 +209,9 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
   const [videoQuality, setVideoQuality] = useState<HazeglowVideoQuality>("ultra");
   const [videoFps, setVideoFps] = useState<HazeglowVideoFps>(30);
   const [videoSeconds, setVideoSeconds] = useState(5);
+  const [socialPresetsOpen, setSocialPresetsOpen] = useState(false);
+  const [socialScale, setSocialScale] = useState<HazeglowSocialScale>(1);
+  const [selectedSocialPresetId, setSelectedSocialPresetId] = useState<string | null>(null);
   const [isExportingImage, setIsExportingImage] = useState(false);
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
   const [videoStatusLabel, setVideoStatusLabel] = useState<string | null>(null);
@@ -854,6 +874,73 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
 
   const isUltraHighRes = Math.max(exportSize.width, exportSize.height) >= 7680;
 
+  const activeSocialPreset = useMemo(() => {
+    if (selectedSocialPresetId) {
+      const exact = HAZEGLOW_SOCIAL_PRESETS.find((p) => p.id === selectedSocialPresetId);
+      if (exact) {
+        const scaled = scaleSocialPresetSize(exact, socialScale);
+        if (scaled.width === exportSize.width && scaled.height === exportSize.height) {
+          return exact;
+        }
+      }
+    }
+    return null;
+  }, [exportSize.height, exportSize.width, selectedSocialPresetId, socialScale]);
+
+  const renderSocialBrandIcon = (platform: HazeglowSocialPlatform) => {
+    const cls = "w-3.5 h-3.5 shrink-0";
+    switch (platform) {
+      case "instagram":
+        return <InstagramLogo className={cls} />;
+      case "youtube":
+        return <YoutubeLogo className={cls} />;
+      case "tiktok":
+        return <TiktokLogo className={cls} />;
+      case "facebook":
+        return <FacebookLogo className={cls} />;
+      case "x":
+        return <XTwitterLogo className={cls} />;
+      case "linkedin":
+        return <LinkedinLogo className={cls} />;
+      case "pinterest":
+        return <PinterestLogo className={cls} />;
+      case "threads":
+        return <ThreadsLogo className={cls} />;
+      case "snapchat":
+        return <SnapchatLogo className={cls} />;
+      case "twitch":
+        return <TwitchLogo className={cls} />;
+      case "discord":
+        return <DiscordLogo className={cls} />;
+      case "whatsapp":
+        return <WhatsappLogo className={cls} />;
+    }
+  };
+
+  const renderAspectIcon = (width: number, height: number) => {
+    const ratio = width / Math.max(1, height);
+    let boxW = 14;
+    let boxH = 14;
+    if (ratio > 1) {
+      boxW = 16;
+      boxH = Math.max(6, Math.round(16 / ratio));
+    } else if (ratio < 1) {
+      boxH = 16;
+      boxW = Math.max(6, Math.round(16 * ratio));
+    }
+    return (
+      <span
+        className="inline-flex items-center justify-center w-5 h-5 shrink-0"
+        aria-hidden="true"
+      >
+        <span
+          className="rounded-[2px] border border-current opacity-65"
+          style={{ width: `${boxW}px`, height: `${boxH}px` }}
+        />
+      </span>
+    );
+  };
+
   const tabs: Array<{ id: HazeglowTab; label: string }> = [
     { id: "shape", label: "Shape" },
     { id: "color", label: "Color" },
@@ -868,8 +955,8 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
     <>
       {/* Top Action Header */}
       <div
-        className="px-3.5 pt-3 pb-3 space-y-2.5 shrink-0 border-b"
-        style={{ borderColor: "var(--hg-line)" }}
+        className="px-4 pt-3.5 pb-3.5 space-y-2.5 shrink-0 border-b"
+        style={{ borderColor: "var(--hg-line-soft)" }}
       >
         {/* Preset Select + Undo / Redo / Reset */}
         <div className="flex items-center gap-1.5">
@@ -880,7 +967,7 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
               const found = HAZEGLOW_PRESETS.find((p) => p.id === e.target.value);
               if (found) handleApplyPreset(found.config);
             }}
-            className="hg-bevel-well h-8 flex-1 min-w-0 px-2.5 rounded-lg text-xs font-medium outline-none cursor-pointer border"
+            className="hg-bevel-well h-9 flex-1 min-w-0 px-3 rounded-xl text-xs font-medium outline-none cursor-pointer border"
             style={{
               borderColor: "var(--hg-line)",
               color: "var(--hg-fg)",
@@ -950,10 +1037,10 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
           <button
             type="button"
             onClick={handleRandomize}
-            className="hg-bevel-raised h-8 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-opacity hover:opacity-90"
+            className="h-9 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-opacity hover:opacity-90"
             style={{
-              backgroundColor: "var(--hg-fg)",
-              color: "var(--hg-bg)",
+              backgroundColor: "var(--hg-accent)",
+              color: "var(--hg-accent-ink)",
             }}
           >
             <Shuffle className="w-3.5 h-3.5 shrink-0" />
@@ -963,7 +1050,7 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
           <label
             htmlFor={photoInputId}
             title="Processed locally in your browser"
-            className="hg-bevel-raised h-8 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 border transition-colors hover:brightness-110"
+            className="hg-bevel h-9 px-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 border"
             style={{
               backgroundColor: "var(--hg-surface-2)",
               borderColor: "var(--hg-line)",
@@ -1038,8 +1125,8 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
 
       {/* 6-Tab Rail */}
       <div
-        className="grid grid-cols-6 shrink-0 border-b px-1"
-        style={{ borderColor: "var(--hg-line)" }}
+        className="grid grid-cols-6 shrink-0 border-b px-2"
+        style={{ borderColor: "var(--hg-line-soft)" }}
       >
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
@@ -1057,7 +1144,6 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                   className="absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
                   style={{
                     backgroundColor: "var(--hg-accent)",
-                    boxShadow: "0 0 8px var(--hg-led-glow)",
                   }}
                 />
               )}
@@ -1700,14 +1786,15 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                 style={{ borderColor: "var(--hg-line-soft)" }}
               >
                 {HAZEGLOW_EXPORT_SIZES.map((preset) => {
-                  const selected = activeSizePresetId === preset.id;
+                  const selected = !activeSocialPreset && activeSizePresetId === preset.id;
                   return (
                     <button
                       key={preset.id}
                       type="button"
-                      onClick={() =>
-                        setExportSize({ width: preset.width, height: preset.height })
-                      }
+                      onClick={() => {
+                        setSelectedSocialPresetId(null);
+                        setExportSize({ width: preset.width, height: preset.height });
+                      }}
                       className={cn(
                         "py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0",
                         selected && "hg-bevel-raised"
@@ -1723,20 +1810,166 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                 })}
                 <button
                   type="button"
-                  onClick={() => setExportSize((s) => ({ ...s }))}
+                  onClick={() => {
+                    setSelectedSocialPresetId(null);
+                    setExportSize((s) => ({ ...s }));
+                  }}
                   className={cn(
                     "py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0",
-                    activeSizePresetId === "custom" && "hg-bevel-raised"
+                    !activeSocialPreset && activeSizePresetId === "custom" && "hg-bevel-raised"
                   )}
                   style={{
                     backgroundColor:
-                      activeSizePresetId === "custom" ? "var(--hg-surface)" : "transparent",
+                      !activeSocialPreset && activeSizePresetId === "custom"
+                        ? "var(--hg-surface)"
+                        : "transparent",
                     color:
-                      activeSizePresetId === "custom" ? "var(--hg-fg)" : "var(--hg-muted-fg)",
+                      !activeSocialPreset && activeSizePresetId === "custom"
+                        ? "var(--hg-fg)"
+                        : "var(--hg-muted-fg)",
                   }}
                 >
                   Custom
                 </button>
+              </div>
+
+              {/* Social Media Preset Sizes Picker */}
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setSocialPresetsOpen((open) => !open)}
+                  className={cn(
+                    "w-full px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 text-left transition-all cursor-pointer",
+                    socialPresetsOpen || activeSocialPreset ? "hg-bevel-raised" : "hg-bevel-well"
+                  )}
+                  style={{
+                    backgroundColor:
+                      socialPresetsOpen || activeSocialPreset ? "var(--hg-surface)" : "transparent",
+                    borderColor: activeSocialPreset ? "var(--hg-accent)" : "var(--hg-line-soft)",
+                    color: "var(--hg-fg)",
+                  }}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="flex items-center -space-x-1 shrink-0" style={{ color: "var(--hg-accent)" }}>
+                      <InstagramLogo className="w-3.5 h-3.5" />
+                      <YoutubeLogo className="w-3.5 h-3.5" />
+                      <TiktokLogo className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="text-[11px] font-semibold truncate">
+                      {activeSocialPreset
+                        ? `${activeSocialPreset.platformLabel} · ${activeSocialPreset.label} (${socialScale}×)`
+                        : "Social Media Presets"}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className="text-[10px] font-mono tabular-nums"
+                      style={{ color: "var(--hg-muted-fg)" }}
+                    >
+                      {HAZEGLOW_SOCIAL_PRESETS.length} sizes
+                    </span>
+                    {socialPresetsOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5" style={{ color: "var(--hg-muted-fg)" }} />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" style={{ color: "var(--hg-muted-fg)" }} />
+                    )}
+                  </span>
+                </button>
+
+                {socialPresetsOpen && (
+                  <div
+                    className="hg-bevel-well p-2 rounded-xl border space-y-2"
+                    style={{ borderColor: "var(--hg-line-soft)" }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-[10px] font-semibold uppercase tracking-wide"
+                        style={{ color: "var(--hg-muted-fg)" }}
+                      >
+                        Quality Scale
+                      </span>
+                      <div
+                        className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg border"
+                        style={{ borderColor: "var(--hg-line-soft)" }}
+                      >
+                        {SOCIAL_SCALE_OPTIONS.map((opt) => {
+                          const isScaleActive = socialScale === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              title={opt.hint}
+                              onClick={() => {
+                                setSocialScale(opt.value);
+                                if (activeSocialPreset) {
+                                  setExportSize(scaleSocialPresetSize(activeSocialPreset, opt.value));
+                                }
+                              }}
+                              className={cn(
+                                "px-2 py-1 rounded-md text-[10px] font-mono font-semibold cursor-pointer transition-all whitespace-nowrap",
+                                isScaleActive && "hg-bevel-raised"
+                              )}
+                              style={{
+                                backgroundColor: isScaleActive ? "var(--hg-surface)" : "transparent",
+                                color: isScaleActive ? "var(--hg-fg)" : "var(--hg-muted-fg)",
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 max-h-60 overflow-y-auto pr-0.5">
+                      {HAZEGLOW_SOCIAL_PRESETS.map((preset) => {
+                        const scaled = scaleSocialPresetSize(preset, socialScale);
+                        const isSelected = activeSocialPreset?.id === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedSocialPresetId(preset.id);
+                              setExportSize(scaled);
+                            }}
+                            className={cn(
+                              "p-2 rounded-lg border text-left transition-all cursor-pointer flex flex-col gap-1 min-w-0",
+                              isSelected && "hg-bevel-raised"
+                            )}
+                            style={{
+                              backgroundColor: isSelected ? "var(--hg-surface)" : "transparent",
+                              borderColor: isSelected ? "var(--hg-accent)" : "var(--hg-line-soft)",
+                              color: isSelected ? "var(--hg-fg)" : "var(--hg-muted-fg)",
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-1.5 w-full">
+                              <span
+                                className="flex items-center gap-1.5 min-w-0"
+                                style={{ color: isSelected ? "var(--hg-accent)" : "var(--hg-fg)" }}
+                              >
+                                {renderSocialBrandIcon(preset.platform)}
+                                <span className="text-[10.5px] font-semibold truncate">
+                                  {preset.platformLabel}
+                                </span>
+                              </span>
+                              {renderAspectIcon(preset.width, preset.height)}
+                            </div>
+                            <div className="flex items-center justify-between gap-1 w-full">
+                              <span className="text-[10px] truncate">{preset.label}</span>
+                              <span className="text-[9.5px] font-mono tabular-nums shrink-0 opacity-80">
+                                {preset.ratio}
+                              </span>
+                            </div>
+                            <span className="text-[9.5px] font-mono tabular-nums opacity-75">
+                              {scaled.width}×{scaled.height}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -1749,12 +1982,13 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                     min={16}
                     max={16384}
                     value={exportSize.width}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      setSelectedSocialPresetId(null);
                       setExportSize((s) => ({
                         ...s,
                         width: Math.min(16384, Math.max(16, Math.round(Number(e.target.value) || 16))),
-                      }))
-                    }
+                      }));
+                    }}
                     className="hg-bevel-well w-full h-8 px-2.5 rounded-lg font-mono text-xs tabular-nums border outline-none"
                     style={{ borderColor: "var(--hg-line)", color: "var(--hg-fg)" }}
                   />
@@ -1768,15 +2002,16 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                     min={16}
                     max={16384}
                     value={exportSize.height}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      setSelectedSocialPresetId(null);
                       setExportSize((s) => ({
                         ...s,
                         height: Math.min(
                           16384,
                           Math.max(16, Math.round(Number(e.target.value) || 16))
                         ),
-                      }))
-                    }
+                      }));
+                    }}
                     className="hg-bevel-well w-full h-8 px-2.5 rounded-lg font-mono text-xs tabular-nums border outline-none"
                     style={{ borderColor: "var(--hg-line)", color: "var(--hg-fg)" }}
                   />
@@ -1785,7 +2020,7 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
 
               {isUltraHighRes && (
                 <p className="text-[10.5px] leading-snug" style={{ color: "var(--hg-muted-fg)" }}>
-                  8K export requires WebGL2 GPU support. Auto format uses VP9/AV1 WebM for sharp 8K video without downscaling.
+                  True 8K native rendering (auto-tiled if GPU limits backbuffer). Auto video uses VP9/AV1 constant-quality BT.709 for razor-sharp, banding-free 8K.
                 </p>
               )}
             </HgSection>
@@ -2323,9 +2558,9 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
         )}
       </div>
 
-      {/* Top-Left Floating Brand + Play/Pause Chip */}
+      {/* Top-Left Floating Brand + Play/Pause Pill */}
       <div className="pointer-events-none absolute top-3.5 left-3.5 sm:top-4 sm:left-4 z-20 flex items-center gap-2">
-        <div className="hg-chip pointer-events-auto h-9 px-3 rounded-xl flex items-center gap-2.5">
+        <div className="hg-chip pointer-events-auto h-9 px-3.5 rounded-full flex items-center gap-2.5">
           <span className="inline-flex items-center gap-2">
             <span
               className="hg-switch-led"
@@ -2333,7 +2568,7 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
               aria-hidden="true"
             />
             <span className="text-xs font-bold tracking-tight whitespace-nowrap">
-              Hazeglow Mesh
+              Soft Diffusion Mesh
             </span>
           </span>
           <span
@@ -2346,10 +2581,10 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
             onClick={() => setPaused((p) => !p)}
             disabled={config.motion === "none"}
             title={paused ? "Resume animation" : "Pause animation"}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 transition-opacity hover:opacity-80"
             style={{ color: "var(--hg-fg)" }}
           >
-            {paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+            {paused ? <Play className="w-2.5 h-2.5" /> : <Pause className="w-2.5 h-2.5" />}
             <span>{paused ? "Play" : "Pause"}</span>
           </button>
         </div>
@@ -2364,22 +2599,19 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
       >
         {/* Scoped Light / Dark Theme Segmented Switch */}
         <div
-          className="hg-chip pointer-events-auto h-9 p-1 rounded-xl flex items-center gap-0.5"
+          className="hg-chip pointer-events-auto h-9 p-1 rounded-full flex items-center gap-0.5"
           role="group"
-          aria-label="Hazeglow theme"
+          aria-label="Soft Diffusion Mesh theme"
         >
           <button
             type="button"
             onClick={() => setTheme("light")}
             aria-pressed={theme === "light"}
             title="Light theme"
-            className={cn(
-              "h-7 w-7 rounded-lg flex items-center justify-center cursor-pointer transition-all",
-              theme === "light" && "hg-bevel-raised"
-            )}
+            className="h-7 w-7 rounded-full flex items-center justify-center cursor-pointer transition-all"
             style={{
-              backgroundColor: theme === "light" ? "var(--hg-surface-2)" : "transparent",
-              color: theme === "light" ? "var(--hg-fg)" : "var(--hg-muted-fg)",
+              backgroundColor: theme === "light" ? "var(--hg-accent)" : "transparent",
+              color: theme === "light" ? "var(--hg-accent-ink)" : "var(--hg-muted-fg)",
             }}
           >
             <Sun className="w-3.5 h-3.5" />
@@ -2389,13 +2621,10 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
             onClick={() => setTheme("dark")}
             aria-pressed={theme === "dark"}
             title="Dark theme"
-            className={cn(
-              "h-7 w-7 rounded-lg flex items-center justify-center cursor-pointer transition-all",
-              theme === "dark" && "hg-bevel-raised"
-            )}
+            className="h-7 w-7 rounded-full flex items-center justify-center cursor-pointer transition-all"
             style={{
-              backgroundColor: theme === "dark" ? "var(--hg-surface-2)" : "transparent",
-              color: theme === "dark" ? "var(--hg-fg)" : "var(--hg-muted-fg)",
+              backgroundColor: theme === "dark" ? "var(--hg-accent)" : "transparent",
+              color: theme === "dark" ? "var(--hg-accent-ink)" : "var(--hg-muted-fg)",
             }}
           >
             <Moon className="w-3.5 h-3.5" />
@@ -2408,21 +2637,21 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
           onClick={() => setDesktopPanelOpen((o) => !o)}
           title={desktopPanelOpen ? "Hide controls" : "Show controls"}
           aria-label={desktopPanelOpen ? "Hide controls" : "Show controls"}
-          className="hg-chip pointer-events-auto hidden lg:flex h-9 w-9 rounded-xl items-center justify-center cursor-pointer transition-colors hover:brightness-110"
+          className="hg-chip pointer-events-auto hidden lg:flex h-9 w-9 rounded-full items-center justify-center cursor-pointer transition-opacity hover:opacity-80"
           style={{ color: "var(--hg-fg)" }}
         >
           {desktopPanelOpen ? (
-            <PanelRightClose className="w-4 h-4" />
+            <PanelRightClose className="w-3.5 h-3.5" />
           ) : (
-            <PanelRightOpen className="w-4 h-4" />
+            <PanelRightOpen className="w-3.5 h-3.5" />
           )}
         </button>
       </div>
 
-      {/* Bottom-Left Floating Mono Readout Chip (exact Hazeglow readout format) */}
+      {/* Bottom-Left Floating Mono Readout Pill */}
       <div className="pointer-events-none hidden sm:flex absolute bottom-4 left-4 z-20 items-center">
         <div
-          className="hg-chip h-8 px-3 rounded-lg flex items-center gap-2 font-mono text-[11px] tabular-nums"
+          className="hg-chip h-8 px-3.5 rounded-full flex items-center gap-2 font-mono text-[10.5px] tabular-nums"
           style={{ color: "var(--hg-muted-fg)" }}
         >
           <span style={{ color: "var(--hg-fg)" }} className="font-semibold">
@@ -2445,7 +2674,7 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
         </div>
       </div>
 
-      {/* Desktop Floating Beveled Right Control Panel */}
+      {/* Desktop Floating Minimal Glass Right Control Panel */}
       {desktopPanelOpen && (
         <aside className="hg-panel hidden lg:flex flex-col absolute top-4 right-4 bottom-4 w-[340px] xl:w-[356px] rounded-2xl overflow-hidden z-20">
           {renderPanelContent()}
@@ -2608,7 +2837,7 @@ function HgIconButton({
       disabled={disabled}
       title={title}
       aria-label={ariaLabel}
-      className="hg-bevel-raised h-8 w-8 rounded-lg flex items-center justify-center border disabled:opacity-35 cursor-pointer shrink-0 transition-colors hover:brightness-110"
+      className="hg-bevel h-9 w-9 rounded-xl flex items-center justify-center border disabled:opacity-35 cursor-pointer shrink-0 transition-colors"
       style={{
         backgroundColor: "var(--hg-surface-2)",
         borderColor: "var(--hg-line)",
@@ -2704,24 +2933,26 @@ function HgLedToggle({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="hg-bevel w-full h-9 px-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer transition-colors hover:brightness-110"
+      className="hg-bevel w-full h-10 px-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer"
       style={{
+        backgroundColor: checked ? "var(--hg-surface-2)" : "transparent",
         borderColor: checked ? "var(--hg-accent)" : "var(--hg-line)",
         color: "var(--hg-fg)",
       }}
     >
       <span className="text-xs font-medium">{label}</span>
-      <span className="flex items-center gap-2">
+      <span
+        aria-hidden="true"
+        className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200"
+        style={{
+          backgroundColor: checked ? "var(--hg-accent)" : "var(--hg-track)",
+        }}
+      >
         <span
-          className="font-mono text-[10px] uppercase tracking-wider"
-          style={{ color: checked ? "var(--hg-accent)" : "var(--hg-muted-fg)" }}
-        >
-          {checked ? "ON" : "OFF"}
-        </span>
-        <span
-          className="hg-switch-led"
-          data-on={checked ? "true" : "false"}
-          aria-hidden="true"
+          className={cn(
+            "inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform duration-200",
+            checked ? "translate-x-[18px]" : "translate-x-[3px]"
+          )}
         />
       </span>
     </button>

@@ -2162,6 +2162,79 @@ export const HAZEGLOW_EXPORT_SIZES: HazeglowExportSizePreset[] = [
   { id: "8k", label: "8K", width: 7680, height: 4320 },
 ];
 
+export type HazeglowSocialPlatform =
+  | "instagram"
+  | "youtube"
+  | "tiktok"
+  | "facebook"
+  | "x"
+  | "linkedin"
+  | "pinterest"
+  | "threads"
+  | "snapchat"
+  | "twitch"
+  | "discord"
+  | "whatsapp";
+
+export type HazeglowSocialScale = 1 | 2 | 4;
+
+export interface HazeglowSocialPreset {
+  id: string;
+  platform: HazeglowSocialPlatform;
+  platformLabel: string;
+  label: string;
+  ratio: string;
+  width: number;
+  height: number;
+}
+
+export const SOCIAL_SCALE_OPTIONS: ReadonlyArray<{
+  value: HazeglowSocialScale;
+  label: string;
+  hint: string;
+}> = [
+  { value: 1, label: "1×", hint: "Standard" },
+  { value: 2, label: "2×", hint: "2K / 4K" },
+  { value: 4, label: "4×", hint: "4K / 8K" },
+];
+
+export const HAZEGLOW_SOCIAL_PRESETS: HazeglowSocialPreset[] = [
+  { id: "ig-post", platform: "instagram", platformLabel: "Instagram", label: "Post", ratio: "1:1", width: 1080, height: 1080 },
+  { id: "ig-portrait", platform: "instagram", platformLabel: "Instagram", label: "Portrait", ratio: "4:5", width: 1080, height: 1350 },
+  { id: "ig-story", platform: "instagram", platformLabel: "Instagram", label: "Story / Reel", ratio: "9:16", width: 1080, height: 1920 },
+  { id: "yt-thumb", platform: "youtube", platformLabel: "YouTube", label: "Thumbnail", ratio: "16:9", width: 1280, height: 720 },
+  { id: "yt-video", platform: "youtube", platformLabel: "YouTube", label: "Video HD", ratio: "16:9", width: 1920, height: 1080 },
+  { id: "yt-4k", platform: "youtube", platformLabel: "YouTube", label: "Video 4K", ratio: "16:9", width: 3840, height: 2160 },
+  { id: "yt-short", platform: "youtube", platformLabel: "YouTube", label: "Short", ratio: "9:16", width: 1080, height: 1920 },
+  { id: "yt-banner", platform: "youtube", platformLabel: "YouTube", label: "Banner", ratio: "16:9", width: 2560, height: 1440 },
+  { id: "tt-video", platform: "tiktok", platformLabel: "TikTok", label: "Video", ratio: "9:16", width: 1080, height: 1920 },
+  { id: "fb-post", platform: "facebook", platformLabel: "Facebook", label: "Post", ratio: "1.91:1", width: 1200, height: 630 },
+  { id: "fb-cover", platform: "facebook", platformLabel: "Facebook", label: "Cover", ratio: "2.63:1", width: 1640, height: 624 },
+  { id: "fb-story", platform: "facebook", platformLabel: "Facebook", label: "Story / Reel", ratio: "9:16", width: 1080, height: 1920 },
+  { id: "x-post", platform: "x", platformLabel: "X / Twitter", label: "Post", ratio: "16:9", width: 1600, height: 900 },
+  { id: "x-header", platform: "x", platformLabel: "X / Twitter", label: "Header", ratio: "3:1", width: 1500, height: 500 },
+  { id: "li-post", platform: "linkedin", platformLabel: "LinkedIn", label: "Post", ratio: "1.91:1", width: 1200, height: 628 },
+  { id: "li-banner", platform: "linkedin", platformLabel: "LinkedIn", label: "Banner", ratio: "4:1", width: 1584, height: 396 },
+  { id: "pin-pin", platform: "pinterest", platformLabel: "Pinterest", label: "Pin", ratio: "2:3", width: 1000, height: 1500 },
+  { id: "th-post", platform: "threads", platformLabel: "Threads", label: "Post", ratio: "1:1", width: 1080, height: 1080 },
+  { id: "sc-story", platform: "snapchat", platformLabel: "Snapchat", label: "Story", ratio: "9:16", width: 1080, height: 1920 },
+  { id: "tw-banner", platform: "twitch", platformLabel: "Twitch", label: "Banner", ratio: "5:2", width: 1200, height: 480 },
+  { id: "dc-banner", platform: "discord", platformLabel: "Discord", label: "Banner", ratio: "16:9", width: 1920, height: 1080 },
+  { id: "wa-status", platform: "whatsapp", platformLabel: "WhatsApp", label: "Status", ratio: "9:16", width: 1080, height: 1920 },
+];
+
+export function scaleSocialPresetSize(
+  preset: Pick<HazeglowSocialPreset, "width" | "height">,
+  scale: HazeglowSocialScale
+): { width: number; height: number } {
+  const maxDim = 16384;
+  const maxSide = Math.max(preset.width, preset.height);
+  const clampedScale = maxSide * scale > maxDim ? maxDim / maxSide : scale;
+  const w = Math.max(16, Math.floor((preset.width * clampedScale) / 2) * 2);
+  const h = Math.max(16, Math.floor((preset.height * clampedScale) / 2) * 2);
+  return { width: w, height: h };
+}
+
 export type HazeglowImageFormat = "png" | "webp" | "jpeg";
 export type HazeglowVideoFormat = "auto" | "mp4" | "webm";
 export type HazeglowVideoQuality = "standard" | "high" | "ultra" | "master";

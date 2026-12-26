@@ -1215,8 +1215,8 @@ export default function App() {
     about: 'About',
     metadata: 'Metadata Generator',
     studio: 'PSD File Maker',
-    techbg: 'BG Studio',
-    hazeglow: 'Hazeglow Mesh',
+    techbg: 'Generative Background',
+    hazeglow: 'Soft Diffusion Mesh',
     filesize: 'File Size Expander',
     settings: 'AI Configuration',
     admin: 'Admin Dashboard',
@@ -1347,13 +1347,13 @@ export default function App() {
               <SidebarItem 
                 active={activeTab === 'techbg'} 
                 icon={<Cpu className="w-4 h-4" />} 
-                label="BG Studio" 
+                label="Generative Background" 
                 onClick={() => setActiveTab('techbg')} 
               />
               <SidebarItem 
                 active={activeTab === 'hazeglow'} 
                 icon={<SunHorizon className="w-4 h-4" />} 
-                label="Hazeglow Mesh" 
+                label="Soft Diffusion Mesh" 
                 onClick={() => setActiveTab('hazeglow')} 
               />
               <SidebarItem 
@@ -1596,13 +1596,13 @@ export default function App() {
                 <SidebarItem
                   active={activeTab === 'techbg'}
                   icon={<Cpu className="w-4 h-4" />}
-                  label="BG Studio"
+                  label="Generative Background"
                   onClick={() => handleSelectTab('techbg')}
                 />
                 <SidebarItem
                   active={activeTab === 'hazeglow'}
                   icon={<SunHorizon className="w-4 h-4" />}
-                  label="Hazeglow Mesh"
+                  label="Soft Diffusion Mesh"
                   onClick={() => handleSelectTab('hazeglow')}
                 />
                 <SidebarItem
@@ -2492,7 +2492,7 @@ export default function App() {
               )}
             >
               <Cpu className={cn("w-4 h-4", activeTab === 'techbg' ? "text-indigo-600" : "text-slate-400")} />
-              <span className="truncate max-w-full whitespace-nowrap">BG Studio</span>
+              <span className="truncate max-w-full whitespace-nowrap">Generative Background</span>
             </button>
 
             <button
@@ -2506,7 +2506,7 @@ export default function App() {
               )}
             >
               <SunHorizon className={cn("w-4 h-4", activeTab === 'hazeglow' ? "text-indigo-600" : "text-slate-400")} />
-              <span className="truncate max-w-full whitespace-nowrap">Hazeglow</span>
+              <span className="truncate max-w-full whitespace-nowrap">Soft Diffusion Mesh</span>
             </button>
 
             <button

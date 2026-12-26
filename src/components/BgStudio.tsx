@@ -1399,7 +1399,7 @@ export default function BgStudio(_props: BgStudioProps) {
                 className="text-sm sm:text-base font-bold tracking-tight leading-none"
                 style={{ color: 'var(--hg-fg)' }}
               >
-                BG Studio
+                Generative Background
               </h2>
               <span
                 className="hg-bevel-well text-[10px] font-mono tabular-nums font-semibold px-1.5 py-0.5 rounded-md border"
@@ -1633,7 +1633,7 @@ export default function BgStudio(_props: BgStudioProps) {
           <div
             className="hg-chip h-8 p-0.5 rounded-xl flex items-center gap-0.5 shrink-0"
             role="group"
-            aria-label="BG Studio theme"
+            aria-label="Generative Background theme"
           >
             <button
               type="button"

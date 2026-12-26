@@ -42,6 +42,7 @@ precision highp int;
 
 function uniforms(): string {
   return `uniform vec2 u_resolution;
+uniform vec2 u_tileOrigin;
 uniform float u_time;
 uniform float u_loop;
 uniform vec2 u_seed;
@@ -825,16 +826,23 @@ ${driftBlock}
 
 function effectMain(): string {
   return `void main() {
-  float shortSide = min(u_resolution.x, u_resolution.y);
-  vec3 color = applyEffect(vec2(gl_FragCoord.x, u_resolution.y - gl_FragCoord.y));
+  vec2 fragCoord = gl_FragCoord.xy + u_tileOrigin;
+  vec3 color = applyEffect(vec2(fragCoord.x, u_resolution.y - fragCoord.y));
 
-  float cellSize = max(1.0, shortSide / 1080.0);
-  vec2 grainPosition = (gl_FragCoord.xy - 0.5) / cellSize;
+  vec2 grainPosition = fragCoord - 0.5;
   float fineGrain = grainNoise(grainPosition, 0u) + grainNoise(grainPosition, 7u) - 1.0;
   float coarseGrain = grainNoise(grainPosition * 0.5 + 100.0, 13u) - 0.5;
   float luma = dot(color, LUMA);
   float strength = u_grain * 0.14 * mix(0.3, 1.0, smoothstep(0.0, 0.2, luma));
   color += (0.8 * fineGrain + 0.4 * coarseGrain) * strength;
+
+  // TPDF anti-banding dither (±0.5/255) preserves pure black/white while eliminating 8-bit gradient banding
+  float cSum = color.r + color.g + color.b;
+  float isInterior = step(1e-5, cSum) * step(cSum, 2.99999);
+  ivec2 px = ivec2(floor(fragCoord));
+  float d1 = float(hash(uint(px.x) + hash(uint(px.y) + 0x9e3779b9u))) / 4294967295.0;
+  float d2 = float(hash(uint(px.x) + hash(uint(px.y) + 0x85ebca6bu))) / 4294967295.0;
+  color += (d1 - d2) * (1.0 / 255.0) * isInterior;
 
   outColor = vec4(clamp(color, 0.0, 1.0), 1.0);
 }
