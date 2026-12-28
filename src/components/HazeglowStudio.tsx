@@ -7,16 +7,12 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Code2,
-  Copy,
   Dices,
   DiscordLogo,
   FacebookLogo,
-  FileJson,
   Film,
   Image as ImageIcon,
   InstagramLogo,
-  Link2,
   LinkedinLogo,
   Moon,
   PanelRightClose,
@@ -62,20 +58,19 @@ import { presets as hazeglowPresets } from "../services/hazeglow/presets";
 import { randomConfig, randomMesh } from "../services/hazeglow/random";
 import { extractMeshFromPhoto } from "../services/hazeglow/photoToMesh";
 import {
-  buildHazeglowShareUrl,
   exportHazeglowImageBlob,
   exportHazeglowVideoBlob,
-  formatHazeglowJson,
-  formatHazeglowReactSnippet,
   parseHazeglowImportInput,
   renderHazeglowThumbnailDataUrl,
   triggerBlobDownload,
 } from "../services/hazeglow/exportUtils";
 import {
+  EFFECT_COLOR_MODE_OPTIONS,
   EFFECT_GROUPS,
   EFFECT_META,
   EFFECT_OPTIONS,
   HAZEGLOW_EXPORT_SIZES,
+  HAZEGLOW_PRESET_GROUPS,
   HAZEGLOW_PRESETS,
   HAZEGLOW_SOCIAL_PRESETS,
   HOVER_MODE_OPTIONS,
@@ -90,6 +85,8 @@ import {
   estimateHazeglowVideoBitrate,
   scaleSocialPresetSize,
   type HazeglowImageFormat,
+  type HazeglowPresetGroup,
+  type HazeglowPresetItem,
   type HazeglowSocialPlatform,
   type HazeglowSocialScale,
   type HazeglowVideoFormat,
@@ -112,6 +109,16 @@ interface SavedHazeglowItem {
 const AUTOSAVE_STORAGE_KEY = "hazeglow:autosave:v1";
 const SAVED_STORAGE_KEY = "hazeglow:saved:v1";
 const THEME_STORAGE_KEY = "hazeglow:theme";
+
+const HAZEGLOW_PRESETS_BY_GROUP = (() => {
+  const map = new Map<HazeglowPresetGroup, HazeglowPresetItem[]>();
+  for (const preset of HAZEGLOW_PRESETS) {
+    const list = map.get(preset.group);
+    if (list) list.push(preset);
+    else map.set(preset.group, [preset]);
+  }
+  return map;
+})();
 
 interface HazeglowStudioProps {
   active: boolean;
@@ -218,9 +225,6 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
   const [videoCompletedLabel, setVideoCompletedLabel] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [copiedKind, setCopiedKind] = useState<string | null>(null);
-  const [pasteModalOpen, setPasteModalOpen] = useState(false);
-  const [pasteText, setPasteText] = useState("");
-  const [pasteError, setPasteError] = useState<string | null>(null);
   const videoAbortRef = useRef<AbortController | null>(null);
 
   // Saved tab state
@@ -427,6 +431,12 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
         effect: prev.config.effect,
         effectSize: prev.config.effectSize,
         effectAmount: prev.config.effectAmount,
+        effectColorMode:
+          prev.config.effect !== "none" &&
+          EFFECT_META[prev.config.effect].supportsColorMode &&
+          prev.config.effectColorMode === "pure"
+            ? "palette"
+            : prev.config.effectColorMode,
       });
       return {
         config: next,
@@ -622,6 +632,7 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
       effect,
       effectSize: meta.defaultSize,
       effectAmount: meta.defaultAmount,
+      effectColorMode: meta.defaultColorMode ?? "blend",
     });
   };
 
@@ -757,36 +768,6 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
       setVideoProgress(null);
       setVideoStatusLabel(null);
       videoAbortRef.current = null;
-    }
-  };
-
-  const handleCopy = async (kind: "react" | "json" | "link" | "install") => {
-    setExportError(null);
-    try {
-      const text =
-        kind === "react"
-          ? formatHazeglowReactSnippet(config)
-          : kind === "json"
-            ? formatHazeglowJson(config)
-            : kind === "link"
-              ? buildHazeglowShareUrl(config)
-              : "npm i hazeglow";
-      await navigator.clipboard.writeText(text);
-      flashCopied(kind);
-    } catch {
-      setExportError("Clipboard permission was denied.");
-    }
-  };
-
-  const handleImportPaste = () => {
-    setPasteError(null);
-    try {
-      const parsed = parseHazeglowImportInput(pasteText);
-      commitConfig(parsed);
-      setPasteModalOpen(false);
-      setPasteText("");
-    } catch (err: any) {
-      setPasteError(err?.message || "Could not parse config or share link.");
     }
   };
 
@@ -977,34 +958,19 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
             <option value="" disabled>
               Preset: Custom
             </option>
-            <optgroup label="Core">
-              {HAZEGLOW_PRESETS.filter((p) => p.group === "Core").map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Showcase">
-              {HAZEGLOW_PRESETS.filter((p) => p.group === "Showcase").map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Signature (20 New)">
-              {HAZEGLOW_PRESETS.filter((p) => p.group === "Signature").map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Premium (25 New)">
-              {HAZEGLOW_PRESETS.filter((p) => p.group === "Premium").map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </optgroup>
+            {HAZEGLOW_PRESET_GROUPS.map((group) => {
+              const items = HAZEGLOW_PRESETS_BY_GROUP.get(group);
+              if (!items || items.length === 0) return null;
+              return (
+                <optgroup key={group} label={`${group} (${items.length})`}>
+                  {items.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
           </select>
 
           <HgIconButton
@@ -1772,6 +1738,55 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                     onChange={(v) => patchConfig({ effectAmount: v }, "effectAmount")}
                   />
                 )}
+                {EFFECT_META[config.effect].supportsColorMode && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-[11px] font-medium"
+                        style={{ color: "var(--hg-muted-fg)" }}
+                      >
+                        Color mode
+                      </span>
+                      <span
+                        className="text-[10px] tabular-nums"
+                        style={{ color: "var(--hg-muted-fg)" }}
+                      >
+                        {EFFECT_COLOR_MODE_OPTIONS.find((o) => o.value === config.effectColorMode)?.label ?? "Blend"}
+                      </span>
+                    </div>
+                    <div
+                      className="hg-bevel-well grid grid-cols-3 gap-1 p-1 rounded-xl border"
+                      style={{ borderColor: "var(--hg-line-soft)" }}
+                    >
+                      {EFFECT_COLOR_MODE_OPTIONS.map((opt) => {
+                        const selected = config.effectColorMode === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => patchConfig({ effectColorMode: opt.value })}
+                            title={opt.hint}
+                            className={cn(
+                              "py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0",
+                              selected && "hg-bevel-raised"
+                            )}
+                            style={{
+                              color: selected ? "var(--hg-fg)" : "var(--hg-muted-fg)",
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p
+                      className="text-[10px] leading-snug"
+                      style={{ color: "var(--hg-muted-fg)" }}
+                    >
+                      {EFFECT_COLOR_MODE_OPTIONS.find((o) => o.value === config.effectColorMode)?.hint}
+                    </p>
+                  </div>
+                )}
               </>
             )}
           </HgSection>
@@ -2294,63 +2309,6 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
                 </p>
               )}
             </HgSection>
-
-            <HgSection title="Share & Code">
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: "react", label: "React", icon: <Code2 className="w-3 h-3 shrink-0" /> },
-                    { id: "json", label: "JSON", icon: <FileJson className="w-3 h-3 shrink-0" /> },
-                    { id: "link", label: "Link", icon: <Link2 className="w-3 h-3 shrink-0" /> },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleCopy(item.id)}
-                    className="hg-bevel-raised h-8 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer border whitespace-nowrap shrink-0 hover:brightness-110"
-                    style={{
-                      backgroundColor: "var(--hg-surface-2)",
-                      borderColor: "var(--hg-line)",
-                      color: "var(--hg-fg)",
-                    }}
-                  >
-                    {copiedKind === item.id ? (
-                      <Check className="w-3 h-3 shrink-0" style={{ color: "var(--hg-accent)" }} />
-                    ) : (
-                      item.icon
-                    )}
-                    <span>{copiedKind === item.id ? "Copied" : item.label}</span>
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => handleCopy("install")}
-                className="hg-bevel-well w-full h-8 px-3 rounded-lg font-mono text-[11px] flex items-center justify-between border cursor-pointer"
-                style={{ borderColor: "var(--hg-line)", color: "var(--hg-fg)" }}
-              >
-                <span>npm i hazeglow</span>
-                {copiedKind === "install" ? (
-                  <Check className="w-3.5 h-3.5" style={{ color: "var(--hg-accent)" }} />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" style={{ color: "var(--hg-muted-fg)" }} />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setPasteError(null);
-                  setPasteModalOpen(true);
-                }}
-                className="text-xs font-semibold cursor-pointer text-left hover:underline"
-                style={{ color: "var(--hg-accent)" }}
-              >
-                Paste JSON or Share Link
-              </button>
-            </HgSection>
           </>
         )}
 
@@ -2737,80 +2695,6 @@ export default function HazeglowStudio({ active }: HazeglowStudioProps) {
           <Upload className="w-8 h-8" style={{ color: "var(--hg-accent)" }} />
           <p className="text-sm font-semibold">Drop photo to extract mesh gradient</p>
           <p className="text-xs opacity-75">Processed locally on your device</p>
-        </div>
-      )}
-
-      {/* Paste JSON / Share Link Modal */}
-      {pasteModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setPasteModalOpen(false)}
-        >
-          <div
-            className="hg-panel w-full max-w-md rounded-2xl p-5 space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h4 className="text-sm font-bold" style={{ color: "var(--hg-fg)" }}>
-                  Paste JSON or Share Link
-                </h4>
-                <p className="text-xs mt-0.5" style={{ color: "var(--hg-muted-fg)" }}>
-                  Replaces the current gradient. Undo brings it back.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPasteModalOpen(false)}
-                className="p-1 cursor-pointer"
-                style={{ color: "var(--hg-muted-fg)" }}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <textarea
-              rows={8}
-              spellCheck={false}
-              value={pasteText}
-              onChange={(e) => {
-                setPasteText(e.target.value);
-                setPasteError(null);
-              }}
-              placeholder='Paste { "version": 1, ... } or https://...#c=...'
-              className="hg-bevel-well w-full p-2.5 rounded-xl font-mono text-xs border outline-none resize-none"
-              style={{ borderColor: "var(--hg-line)", color: "var(--hg-fg)" }}
-            />
-
-            {pasteError && (
-              <p role="alert" className="text-xs font-medium" style={{ color: "#fb7185" }}>
-                {pasteError}
-              </p>
-            )}
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPasteModalOpen(false)}
-                className="hg-bevel-raised px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer"
-                style={{
-                  backgroundColor: "var(--hg-surface-2)",
-                  borderColor: "var(--hg-line)",
-                  color: "var(--hg-fg)",
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleImportPaste}
-                className="hg-bevel-raised px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
-                style={{ backgroundColor: "var(--hg-accent)", color: "var(--hg-accent-ink)" }}
-              >
-                Import
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </div>

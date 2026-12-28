@@ -131,5 +131,6 @@ export function randomConfig(seed: number): GradientConfig {
     effect: "none",
     effectSize: 8,
     effectAmount: 0.5,
+    effectColorMode: "blend",
   };
 }

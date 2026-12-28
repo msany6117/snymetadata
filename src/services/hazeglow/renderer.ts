@@ -1,5 +1,15 @@
 import { cellGrid } from "./cells";
-import { EFFECTS, MAX_MESH_POINTS, MAX_STOPS, MOTIONS, SHAPES, type Effect, type GradientConfig, type Motion } from "./config";
+import {
+  EFFECT_COLOR_MODES,
+  EFFECTS,
+  MAX_MESH_POINTS,
+  MAX_STOPS,
+  MOTIONS,
+  SHAPES,
+  type Effect,
+  type GradientConfig,
+  type Motion,
+} from "./config";
 import { IDLE_POINTER, type PointerState } from "./pointer";
 import { mulberry32 } from "./random";
 import { VERTEX_SHADER, cellShader, compositeShader, fragmentShader } from "./shader";
@@ -64,6 +74,7 @@ const UNIFORMS = [
   "u_effect",
   "u_effectSize",
   "u_effectAmount",
+  "u_effectColorMode",
   "u_pointer",
   "u_pointerForce",
 ] as const;
@@ -466,6 +477,7 @@ export function createRenderer(
     gl.uniform1i(uniforms.u_effect, Math.max(0, EFFECTS.indexOf(config.effect)));
     gl.uniform1f(uniforms.u_effectSize, config.effectSize);
     gl.uniform1f(uniforms.u_effectAmount, config.effectAmount);
+    gl.uniform1i(uniforms.u_effectColorMode, Math.max(0, EFFECT_COLOR_MODES.indexOf(config.effectColorMode)));
     gl.uniform2f(uniforms.u_pointer, pointer.x, pointer.y);
     const direction = config.hoverMode === "push" ? -1 : 1;
     gl.uniform1f(uniforms.u_pointerForce, pointer.force * config.hover * direction);

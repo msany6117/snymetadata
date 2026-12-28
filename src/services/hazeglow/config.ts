@@ -52,6 +52,13 @@ export const MOTIONS = [
   "origami_fold",
   "quantum_flutter",
   "velvet_cascade",
+  // Additional Motions
+  "metaballs_merging",
+  "morphing",
+  "data_stream",
+  "hyperspace_warp",
+  "scan_sweep",
+  "particle_morph",
 ] as const;
 export const EFFECTS = [
   "none",
@@ -149,13 +156,42 @@ export const EFFECTS = [
   "glass_sphere",
   "diamond_lens",
   "oil_reflection",
+  // Additional Lightweight Effects
+  "haze_glow",
+  "chromatic_aberration",
+  "vintage_grain",
+  "retro_dither",
+  "iridescent_hologram",
+  "threshold",
+  "god_rays",
+  "perlin_noise",
+  "simplex_noise",
+  "marble_texture",
+  "wood_grain",
+  "sepia_tone",
+  "matrix_rain",
+  "circuit_trace",
+  "hologram_projection",
+  // Signature Visual Pack (from reference screenshots)
+  "liquid_silk",
+  "cellular_web",
+  "organic_islands",
+  "slit_ribbons",
+  "tile_refract",
+  "pleat_fins",
+  "editorial_halftone",
+  "aurora_pillars",
+  "wave_particles",
+  "fluted_ember",
 ] as const;
 export const HOVER_MODES = ["pull", "push"] as const;
+export const EFFECT_COLOR_MODES = ["pure", "palette", "blend"] as const;
 
 export type Shape = (typeof SHAPES)[number];
 export type Motion = (typeof MOTIONS)[number];
 export type Effect = (typeof EFFECTS)[number];
 export type HoverMode = (typeof HOVER_MODES)[number];
+export type EffectColorMode = (typeof EFFECT_COLOR_MODES)[number];
 export type MeshPoint = [x: number, y: number, color: string];
 
 export interface GradientConfig {
@@ -183,6 +219,7 @@ export interface GradientConfig {
   effect: Effect;
   effectSize: number;
   effectAmount: number;
+  effectColorMode: EffectColorMode;
 }
 
 export const MIN_STOPS = 2;
@@ -232,6 +269,7 @@ export const DEFAULT_CONFIG: GradientConfig = {
   effect: "none",
   effectSize: 8,
   effectAmount: 0.5,
+  effectColorMode: "blend",
 };
 
 type Range = readonly [number, number];
@@ -312,5 +350,6 @@ export function parseConfig(input: unknown): GradientConfig {
     effect: parseOption(raw.effect, EFFECTS, fallback.effect),
     effectSize: parseNumber(raw.effectSize, fallback.effectSize, RANGES.effectSize),
     effectAmount: parseNumber(raw.effectAmount, fallback.effectAmount, RANGES.effectAmount),
+    effectColorMode: parseOption(raw.effectColorMode, EFFECT_COLOR_MODES, fallback.effectColorMode),
   };
 }

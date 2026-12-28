@@ -1,10 +1,21 @@
-import { parseConfig, type Effect, type GradientConfig, type HoverMode, type Motion, type Shape } from "./config";
+import { parseConfig, type Effect, type EffectColorMode, type GradientConfig, type HoverMode, type Motion, type Shape } from "./config";
 import { presets } from "./presets";
+import { CURATED_NEW_PRESETS, NEW_PRESET_GROUPS, type NewPresetGroup } from "./presetLibrary";
+
+export type HazeglowPresetGroup = "Core" | "Showcase" | "Signature" | "Premium" | NewPresetGroup;
+
+export const HAZEGLOW_PRESET_GROUPS: readonly HazeglowPresetGroup[] = [
+  "Core",
+  "Showcase",
+  "Signature",
+  "Premium",
+  ...NEW_PRESET_GROUPS,
+];
 
 export interface HazeglowPresetItem {
   id: string;
   label: string;
-  group: "Core" | "Showcase" | "Signature" | "Premium";
+  group: HazeglowPresetGroup;
   config: GradientConfig;
 }
 
@@ -1309,6 +1320,7 @@ export const HAZEGLOW_PRESETS: HazeglowPresetItem[] = [
       effectAmount: 0.74,
     }),
   },
+  ...CURATED_NEW_PRESETS,
 ];
 
 export const SHAPE_OPTIONS: Array<{ value: Shape; label: string }> = [
@@ -1364,6 +1376,12 @@ export const MOTION_OPTIONS: Array<{ value: Motion; label: string }> = [
   { value: "origami_fold", label: "Origami Fold" },
   { value: "quantum_flutter", label: "Quantum Flutter" },
   { value: "velvet_cascade", label: "Velvet Cascade" },
+  { value: "metaballs_merging", label: "Metaballs Merging" },
+  { value: "morphing", label: "Morphing" },
+  { value: "data_stream", label: "Data Stream Pulse" },
+  { value: "hyperspace_warp", label: "Hyperspace Warp" },
+  { value: "scan_sweep", label: "Biometric Scan Sweep" },
+  { value: "particle_morph", label: "Particle Matrix Morph" },
 ];
 
 export const HOVER_MODE_OPTIONS: Array<{ value: HoverMode; label: string }> = [
@@ -1505,6 +1523,43 @@ export const EFFECT_OPTIONS: Array<{ value: Effect; label: string; group: Effect
   { value: "glass_sphere", label: "Glass Orb Refraction", group: "Reflection & Refraction" },
   { value: "diamond_lens", label: "Brilliant Cut Refract", group: "Reflection & Refraction" },
   { value: "oil_reflection", label: "Opal Thin-Film Reflect", group: "Reflection & Refraction" },
+
+  { value: "haze_glow", label: "Haze Glow", group: "Bloom & Glow" },
+  { value: "chromatic_aberration", label: "Chromatic Aberration", group: "Light & Cinema" },
+  { value: "vintage_grain", label: "Film Grain", group: "Light & Cinema" },
+  { value: "retro_dither", label: "Dithering", group: "Retro & Digital" },
+  { value: "iridescent_hologram", label: "Iridescent Hologram", group: "Metals & Fluids" },
+  { value: "threshold", label: "Threshold", group: "Print & Editorial" },
+  { value: "god_rays", label: "God Rays", group: "Light & Cinema" },
+  { value: "perlin_noise", label: "Perlin Noise", group: "Materials & Surface" },
+  { value: "simplex_noise", label: "Simplex Noise", group: "Materials & Surface" },
+  { value: "marble_texture", label: "Marble Texture", group: "Materials & Surface" },
+  { value: "wood_grain", label: "Wood Grain", group: "Materials & Surface" },
+  { value: "sepia_tone", label: "Sepia Tone", group: "Light & Cinema" },
+  { value: "matrix_rain", label: "Digital Matrix Rain", group: "Retro & Digital" },
+  { value: "circuit_trace", label: "Circuit Board Trace", group: "Geometry & Grid" },
+  { value: "hologram_projection", label: "Hologram Projection", group: "Retro & Digital" },
+
+  { value: "liquid_silk", label: "Liquid Silk Metal", group: "Metals & Fluids" },
+  { value: "cellular_web", label: "Cellular Membrane Web", group: "Materials & Surface" },
+  { value: "organic_islands", label: "Organic Liquid Islands", group: "Materials & Surface" },
+  { value: "slit_ribbons", label: "Slit-Scan Silk Ribbons", group: "Optics & Glass" },
+  { value: "tile_refract", label: "Tile Grid Refraction", group: "Glass Collection" },
+  { value: "pleat_fins", label: "Diagonal Pleat Fins", group: "Liquid Distortion" },
+  { value: "editorial_halftone", label: "Editorial Paper Halftone", group: "Print & Editorial" },
+  { value: "aurora_pillars", label: "Stepped Light Pillars", group: "Light & Cinema" },
+  { value: "wave_particles", label: "3D Wave Particle Field", group: "Geometry & Grid" },
+  { value: "fluted_ember", label: "Fluted Glass Pillars", group: "Glass Collection" },
+];
+
+export const EFFECT_COLOR_MODE_OPTIONS: ReadonlyArray<{
+  value: EffectColorMode;
+  label: string;
+  hint: string;
+}> = [
+  { value: "pure", label: "Pure", hint: "Locked reference screenshot look with fixed colors" },
+  { value: "palette", label: "Palette", hint: "Dynamic 2-tone harmony from your colors, crisp contrast" },
+  { value: "blend", label: "Blend", hint: "Mixes the full mesh or gradient underneath" },
 ];
 
 export const EFFECT_META: Record<
@@ -1515,6 +1570,8 @@ export const EFFECT_META: Record<
     defaultSize: number;
     defaultAmount: number;
     group: EffectGroup;
+    supportsColorMode?: boolean;
+    defaultColorMode?: EffectColorMode;
   }
 > = {
   dither: {
@@ -2144,6 +2201,229 @@ export const EFFECT_META: Record<
     defaultSize: 26,
     defaultAmount: 0.74,
     group: "Reflection & Refraction",
+  },
+  haze_glow: {
+    sizeLabel: "Haze spread",
+    amountLabel: "Soft glow",
+    defaultSize: 30,
+    defaultAmount: 0.65,
+    group: "Bloom & Glow",
+    supportsColorMode: true,
+    defaultColorMode: "blend",
+  },
+  chromatic_aberration: {
+    sizeLabel: "RGB split",
+    amountLabel: "Intensity",
+    defaultSize: 18,
+    defaultAmount: 0.65,
+    group: "Light & Cinema",
+  },
+  vintage_grain: {
+    sizeLabel: "Grain size",
+    amountLabel: "Texture",
+    defaultSize: 14,
+    defaultAmount: 0.55,
+    group: "Light & Cinema",
+    supportsColorMode: true,
+    defaultColorMode: "blend",
+  },
+  retro_dither: {
+    sizeLabel: "Dot size",
+    amountLabel: "Shading",
+    defaultSize: 10,
+    defaultAmount: 0.68,
+    group: "Retro & Digital",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  iridescent_hologram: {
+    sizeLabel: "Spectrum freq",
+    amountLabel: "Hologram",
+    defaultSize: 26,
+    defaultAmount: 0.82,
+    group: "Metals & Fluids",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  threshold: {
+    sizeLabel: "Cutoff",
+    amountLabel: "Contrast",
+    defaultSize: 32,
+    defaultAmount: 0.92,
+    group: "Print & Editorial",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  god_rays: {
+    sizeLabel: "Ray density",
+    amountLabel: "Glow",
+    defaultSize: 24,
+    defaultAmount: 0.78,
+    group: "Light & Cinema",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  perlin_noise: {
+    sizeLabel: "Cloud scale",
+    amountLabel: "Strength",
+    defaultSize: 28,
+    defaultAmount: 0.78,
+    group: "Materials & Surface",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  simplex_noise: {
+    sizeLabel: "Wave scale",
+    amountLabel: "Strength",
+    defaultSize: 26,
+    defaultAmount: 0.78,
+    group: "Materials & Surface",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  marble_texture: {
+    sizeLabel: "Vein scale",
+    amountLabel: "Depth",
+    defaultSize: 28,
+    defaultAmount: 0.82,
+    group: "Materials & Surface",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  wood_grain: {
+    sizeLabel: "Ring scale",
+    amountLabel: "Strength",
+    defaultSize: 26,
+    defaultAmount: 0.8,
+    group: "Materials & Surface",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  sepia_tone: {
+    sizeLabel: "Contrast",
+    amountLabel: "Warmth",
+    defaultSize: 24,
+    defaultAmount: 0.88,
+    group: "Light & Cinema",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  matrix_rain: {
+    sizeLabel: "Code scale",
+    amountLabel: "Density",
+    defaultSize: 16,
+    defaultAmount: 0.85,
+    group: "Retro & Digital",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  circuit_trace: {
+    sizeLabel: "Trace scale",
+    amountLabel: "Glow",
+    defaultSize: 24,
+    defaultAmount: 0.82,
+    group: "Geometry & Grid",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  hologram_projection: {
+    sizeLabel: "Scan pitch",
+    amountLabel: "Intensity",
+    defaultSize: 16,
+    defaultAmount: 0.88,
+    group: "Retro & Digital",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  liquid_silk: {
+    sizeLabel: "Fold scale",
+    amountLabel: "Gloss",
+    defaultSize: 28,
+    defaultAmount: 0.92,
+    group: "Metals & Fluids",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  cellular_web: {
+    sizeLabel: "Cell scale",
+    amountLabel: "Crease",
+    defaultSize: 28,
+    defaultAmount: 0.9,
+    group: "Materials & Surface",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  organic_islands: {
+    sizeLabel: "Blob scale",
+    amountLabel: "Balance",
+    defaultSize: 28,
+    defaultAmount: 0.56,
+    group: "Materials & Surface",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  slit_ribbons: {
+    sizeLabel: "Band height",
+    amountLabel: "Shift",
+    defaultSize: 28,
+    defaultAmount: 0.9,
+    group: "Optics & Glass",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  tile_refract: {
+    sizeLabel: "Tile size",
+    amountLabel: "Refraction",
+    defaultSize: 26,
+    defaultAmount: 0.88,
+    group: "Glass Collection",
+    supportsColorMode: true,
+    defaultColorMode: "blend",
+  },
+  pleat_fins: {
+    sizeLabel: "Fin pitch",
+    amountLabel: "Depth",
+    defaultSize: 24,
+    defaultAmount: 0.92,
+    group: "Liquid Distortion",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  editorial_halftone: {
+    sizeLabel: "Dot pitch",
+    amountLabel: "Dot weight",
+    defaultSize: 14,
+    defaultAmount: 0.84,
+    group: "Print & Editorial",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  aurora_pillars: {
+    sizeLabel: "Bar count",
+    amountLabel: "Grain",
+    defaultSize: 20,
+    defaultAmount: 0.82,
+    group: "Light & Cinema",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  wave_particles: {
+    sizeLabel: "Grid pitch",
+    amountLabel: "Intensity",
+    defaultSize: 16,
+    defaultAmount: 0.92,
+    group: "Geometry & Grid",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
+  },
+  fluted_ember: {
+    sizeLabel: "Flute width",
+    amountLabel: "Refraction",
+    defaultSize: 28,
+    defaultAmount: 0.88,
+    group: "Glass Collection",
+    supportsColorMode: true,
+    defaultColorMode: "palette",
   },
 };
 

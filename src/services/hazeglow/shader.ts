@@ -68,6 +68,7 @@ uniform int u_meshCount;
 uniform int u_effect;
 uniform float u_effectSize;
 uniform float u_effectAmount;
+uniform int u_effectColorMode;
 uniform vec2 u_pointer;
 uniform float u_pointerForce;
 
@@ -133,6 +134,12 @@ const int MOTION_HARMONIC_TWIST = 30;
 const int MOTION_ORIGAMI_FOLD = 31;
 const int MOTION_QUANTUM_FLUTTER = 32;
 const int MOTION_VELVET_CASCADE = 33;
+const int MOTION_METABALLS_MERGING = 34;
+const int MOTION_MORPHING = 35;
+const int MOTION_DATA_STREAM = 36;
+const int MOTION_HYPERSPACE_WARP = 37;
+const int MOTION_SCAN_SWEEP = 38;
+const int MOTION_PARTICLE_MORPH = 39;
 const int EFFECT_DITHER = 1;
 const int EFFECT_ASCII = 2;
 const int EFFECT_HALFTONE = 3;
@@ -222,6 +229,31 @@ const int EFFECT_CHROME_MIRROR = 86;
 const int EFFECT_GLASS_SPHERE = 87;
 const int EFFECT_DIAMOND_LENS = 88;
 const int EFFECT_OIL_REFLECTION = 89;
+const int EFFECT_HAZE_GLOW = 90;
+const int EFFECT_CHROMATIC_ABERRATION = 91;
+const int EFFECT_VINTAGE_GRAIN = 92;
+const int EFFECT_RETRO_DITHER = 93;
+const int EFFECT_IRIDESCENT_HOLOGRAM = 94;
+const int EFFECT_THRESHOLD = 95;
+const int EFFECT_GOD_RAYS = 96;
+const int EFFECT_PERLIN_NOISE = 97;
+const int EFFECT_SIMPLEX_NOISE = 98;
+const int EFFECT_MARBLE_TEXTURE = 99;
+const int EFFECT_WOOD_GRAIN = 100;
+const int EFFECT_SEPIA_TONE = 101;
+const int EFFECT_MATRIX_RAIN = 102;
+const int EFFECT_CIRCUIT_TRACE = 103;
+const int EFFECT_HOLOGRAM_PROJECTION = 104;
+const int EFFECT_LIQUID_SILK = 105;
+const int EFFECT_CELLULAR_WEB = 106;
+const int EFFECT_ORGANIC_ISLANDS = 107;
+const int EFFECT_SLIT_RIBBONS = 108;
+const int EFFECT_TILE_REFRACT = 109;
+const int EFFECT_PLEAT_FINS = 110;
+const int EFFECT_EDITORIAL_HALFTONE = 111;
+const int EFFECT_AURORA_PILLARS = 112;
+const int EFFECT_WAVE_PARTICLES = 113;
+const int EFFECT_FLUTED_EMBER = 114;
 ${glyphBlock}const float TAU = 6.28318530718;
 const vec3 LUMA = vec3(0.299, 0.587, 0.114);
 const mat2 HALFTONE_ROTATION = mat2(0.70710678, -0.70710678, 0.70710678, 0.70710678);
@@ -596,6 +628,56 @@ const MOTION_BODY: Partial<Record<Motion, string>> = {
     breathe = 0.34 * sin(vc);
     flow = sin(vc) * 0.88;
     meshOrbit = vc * 0.72;`,
+  metaballs_merging: `float mb = cycle(0.75);
+    breathe = 0.25 * sin(mb * 2.0);
+    flow = sin(mb) * 0.5;
+    meshOrbit = mb;`,
+  morphing: `float mp = cycle(0.72);
+    float ang = anchorDist > 1e-4 ? atan(fromAnchor.y, fromAnchor.x) : 0.0;
+    vec2 dir = anchorDist > 1e-4 ? fromAnchor / anchorDist : vec2(0.0);
+    float t1 = 0.5 + 0.5 * sin(mp);
+    float t2 = 0.5 + 0.5 * cos(mp * 2.0);
+    float lobes = mix(cos(ang * 2.0 + mp), cos(ang * 3.0 - mp), t1) + 0.55 * t2 * sin(ang * 5.0 + mp);
+    motionOffset += dir * lobes * 0.22 * smoothstep(0.0, 0.28, anchorDist);
+    breathe = 0.78 * sin(mp);
+    swirlAmt = sin(mp) * 1.35;
+    extraRot = cos(mp) * 0.38;
+    meshOrbit = mp * 0.9;`,
+  data_stream: `float ds = cycle(1.55);
+    float laneIdx = floor(centered.y * 11.0 + 0.5);
+    float dirSign = mod(laneIdx, 2.0) < 0.5 ? 1.0 : -1.0;
+    float laneSpeed = 1.0 + 0.5 * sin(laneIdx * 2.7);
+    float packet = pow(max(0.5 + 0.5 * sin(centered.x * 5.2 - ds * dirSign * laneSpeed + laneIdx * 1.9), 1e-5), 4.0);
+    motionOffset += vec2(dirSign * packet * 0.22, sin(laneIdx * 1.3 + ds) * 0.015);
+    flow = (packet - 0.35) * 1.45;
+    meshOrbit = ds * 0.7;`,
+  hyperspace_warp: `float hw = cycle(1.45);
+    float ang = anchorDist > 1e-4 ? atan(fromAnchor.y, fromAnchor.x) : 0.0;
+    vec2 dir = anchorDist > 1e-4 ? fromAnchor / anchorDist : vec2(0.0);
+    float ray = 0.4 + 0.6 * pow(max(0.5 + 0.5 * sin(ang * 14.0 + sin(ang * 7.0)), 1e-5), 2.0);
+    float surge = fract(anchorDist * 1.4 - hw * 0.32);
+    float radialPull = (surge * ray - 0.25) * 0.28 * smoothstep(0.02, 0.42, anchorDist);
+    motionOffset += dir * radialPull;
+    breathe = 0.72 * sin(hw);
+    swirlAmt = sin(hw) * 0.55;
+    meshOrbit = hw * 0.85;`,
+  scan_sweep: `float ss = cycle(0.95);
+    float scanY = sin(ss) * 0.52;
+    float distScan = centered.y - scanY;
+    float band = exp(-distScan * distScan * 48.0);
+    motionOffset += vec2(sin(centered.x * 7.0 + ss * 2.0) * 0.04 + band * 0.16, -distScan * band * 0.42);
+    flow = band * 1.65;
+    meshOrbit = ss * 0.65;`,
+  particle_morph: `float pm = cycle(0.92);
+    float w1 = sin(centered.x * 8.5 + pm) * cos(centered.y * 7.2 - pm);
+    float w2 = cos(centered.x * 7.8 - pm * 2.0) * sin(centered.y * 8.8 + pm);
+    vec2 dir = anchorDist > 1e-4 ? fromAnchor / anchorDist : vec2(0.0);
+    float ringFold = sin(anchorDist * 9.5 - pm * 2.0) * 0.11;
+    motionOffset += vec2(w1, w2) * 0.14 + dir * ringFold;
+    breathe = 0.62 * cos(pm);
+    swirlAmt = sin(pm) * 1.05;
+    extraRot = sin(pm) * 0.22;
+    meshOrbit = pm * 1.2;`,
 };
 
 function motionConst(motion: Motion): string {
@@ -688,6 +770,90 @@ ${driftBlock}
   float pointerReach = pulling ? POINTER_REACH : POINTER_PUSH_REACH;
   vec2 pull = fromPointer * exp(-dot(fromPointer, fromPointer) / pointerReach) * u_pointerForce * pointerGain;
   vec2 displaced = position + (coarse + 0.3 * fine) * u_warp * 0.9 + wobble + sway + motionOffset - centerShift + pull;
+  ${
+    !motion || motion === "metaballs_merging"
+      ? `if (u_motion == MOTION_METABALLS_MERGING) {
+    float mt = cycle(0.78);
+    vec2 mp0 = vec2(sin(mt) * 0.36, cos(mt * 2.0) * 0.18);
+    vec2 mp1 = vec2(cos(mt + 1.4) * 0.42, sin(mt + 0.8) * 0.22);
+    vec2 mp2 = vec2(sin(mt * 2.0 + 3.1) * 0.24, cos(mt + 2.4) * 0.28);
+    vec2 mp3 = vec2(-cos(mt + 0.4) * 0.28, -sin(mt * 2.0) * 0.20);
+    vec2 mp4 = vec2(sin(mt - 1.2) * 0.18, sin(mt + 2.2) * 0.25);
+    vec2 md = centered + pull * 0.35;
+    float f0 = 0.052 / (dot(md - mp0, md - mp0) + 0.016);
+    float f1 = 0.046 / (dot(md - mp1, md - mp1) + 0.015);
+    float f2 = 0.042 / (dot(md - mp2, md - mp2) + 0.014);
+    float f3 = 0.036 / (dot(md - mp3, md - mp3) + 0.013);
+    float f4 = 0.030 / (dot(md - mp4, md - mp4) + 0.012);
+    float mSum = f0 + f1 + f2 + f3 + f4;
+    float edgeSoft = mix(0.06, 0.32, u_softness);
+    float blobMask = smoothstep(2.05 - edgeSoft, 2.05 + edgeSoft, mSum);
+    vec2 gradF = -2.0 * (
+      (md - mp0) * f0 * f0 / 0.052 +
+      (md - mp1) * f1 * f1 / 0.046 +
+      (md - mp2) * f2 * f2 / 0.042 +
+      (md - mp3) * f3 * f3 / 0.036 +
+      (md - mp4) * f4 * f4 / 0.030
+    );
+    vec3 N = normalize(vec3(gradF * 0.18, 1.0));
+    float spec = pow(max(dot(N, normalize(vec3(-0.42, 0.56, 0.72))), 1e-5), 24.0);
+    float rim = pow(clamp(1.0 - max(N.z, 0.0), 1e-5, 1.0), 2.2);
+    float shade = 0.62 + 0.38 * clamp(dot(N, normalize(vec3(-0.45, 0.55, 0.75))), 0.0, 1.0);
+    float hueT = clamp((f0 * 0.05 + f1 * 0.32 + f2 * 0.58 + f3 * 0.8 + f4 * 0.96) / max(mSum, 1e-4), 0.0, 1.0);
+    vec3 baseCol = u_shape == SHAPE_MESH && u_meshCount > 0 ? meshColor(displaced, aspect, breathe, meshOrbit, swirlAmt) : ramp(hueT);
+    vec3 blobRgb = clamp(linearToSrgb(oklabToLinear(baseCol)) * shade + spec * 0.55 + rim * 0.22 * linearToSrgb(oklabToLinear(baseCol)), 0.0, 1.0);
+    vec3 bgRgb = linearToSrgb(oklabToLinear(u_background));
+    return mix(bgRgb, blobRgb, blobMask);
+  }`
+      : ""
+  }
+  ${
+    !motion || motion === "scan_sweep"
+      ? `if (u_motion == MOTION_SCAN_SWEEP) {
+    float sy = sin(cycle(0.95)) * 0.52;
+    float dScan = centered.y - sy;
+    vec3 base = u_shape == SHAPE_MESH ? linearToSrgb(oklabToLinear(meshColor(displaced, aspect, breathe, meshOrbit, swirlAmt))) : vec3(-1.0);
+    if (base.r >= 0.0) {
+      float lineGlow = exp(-dScan * dScan * 620.0);
+      float trail = exp(-abs(dScan) * 14.0) * smoothstep(0.0, 0.02, -dScan * sign(cos(cycle(0.95))));
+      vec3 beam = mix(vec3(0.28, 0.92, 1.0), vec3(1.0), lineGlow);
+      return clamp(base * (0.86 + 0.35 * trail) + beam * (lineGlow * 0.95 + trail * 0.38), 0.0, 1.0);
+    }
+  }`
+      : ""
+  }
+  ${
+    !motion || motion === "hyperspace_warp"
+      ? `if (u_motion == MOTION_HYPERSPACE_WARP) {
+    float hwt = cycle(1.45);
+    float ha = anchorDist > 1e-4 ? atan(fromAnchor.y, fromAnchor.x) : 0.0;
+    float streakField = pow(max(0.5 + 0.5 * sin(ha * 24.0 + sin(ha * 9.0) * 1.6), 1e-5), 6.0);
+    float rush = fract(anchorDist * 2.2 - hwt * 0.55);
+    float streak = streakField * smoothstep(0.0, 0.35, rush) * (1.0 - smoothstep(0.65, 1.0, rush)) * smoothstep(0.05, 0.48, anchorDist);
+    vec3 base = u_shape == SHAPE_MESH ? linearToSrgb(oklabToLinear(meshColor(displaced, aspect, breathe, meshOrbit, swirlAmt))) : vec3(-1.0);
+    if (base.r >= 0.0) {
+      return clamp(base * (0.82 + 0.55 * streak) + vec3(0.75, 0.92, 1.0) * streak * 0.72, 0.0, 1.0);
+    }
+  }`
+      : ""
+  }
+  ${
+    !motion || motion === "data_stream"
+      ? `if (u_motion == MOTION_DATA_STREAM) {
+    float dst = cycle(1.55);
+    float lane = floor(centered.y * 12.0 + 0.5);
+    float fy = abs(fract(centered.y * 12.0 + 0.5) - 0.5);
+    float dirS = mod(lane, 2.0) < 0.5 ? 1.0 : -1.0;
+    float spd = 1.0 + 0.55 * abs(sin(lane * 3.1));
+    float head = fract((centered.x * 0.55 - dst * 0.22 * dirS * spd) + sin(lane * 1.7));
+    float beam = pow(max(1.0 - head, 1e-5), 6.0) * (1.0 - smoothstep(0.04, 0.14, fy));
+    vec3 base = u_shape == SHAPE_MESH ? linearToSrgb(oklabToLinear(meshColor(displaced, aspect, breathe, meshOrbit, swirlAmt))) : vec3(-1.0);
+    if (base.r >= 0.0) {
+      return clamp(base + mix(base, vec3(0.45, 0.96, 1.0), 0.65) * beam * 0.95, 0.0, 1.0);
+    }
+  }`
+      : ""
+  }
   if (u_shape == SHAPE_MESH) {
     return linearToSrgb(oklabToLinear(meshColor(displaced, aspect, breathe, meshOrbit, swirlAmt)));
   }
@@ -899,6 +1065,86 @@ vec4 voronoiCell(vec2 p) {
     }
   }
   return vec4(bestSite, minDist, secondDist - minDist);
+}
+
+vec3 palettePrimary(vec3 fallback) {
+  float bestScore = -1.0;
+  vec3 best = fallback;
+  if (u_shape == SHAPE_MESH && u_meshCount > 0) {
+    for (int i = 0; i < ${MAX_MESH_POINTS}; i++) {
+      if (i >= u_meshCount) break;
+      vec3 col = linearToSrgb(oklabToLinear(u_meshColors[i]));
+      float mx = max(col.r, max(col.g, col.b));
+      float mn = min(col.r, min(col.g, col.b));
+      float sat = mx > 1e-4 ? (mx - mn) / mx : 0.0;
+      float luma = dot(col, LUMA);
+      float score = sat * 1.45 + smoothstep(0.08, 0.45, luma) * (1.0 - smoothstep(0.88, 1.0, luma)) * 0.55;
+      if (score > bestScore) {
+        bestScore = score;
+        best = col;
+      }
+    }
+  } else if (u_paletteCount > 0) {
+    for (int i = 0; i < ${MAX_STOPS}; i++) {
+      if (i >= u_paletteCount) break;
+      vec3 col = linearToSrgb(oklabToLinear(u_palette[i]));
+      float mx = max(col.r, max(col.g, col.b));
+      float mn = min(col.r, min(col.g, col.b));
+      float sat = mx > 1e-4 ? (mx - mn) / mx : 0.0;
+      float luma = dot(col, LUMA);
+      float score = sat * 1.45 + smoothstep(0.08, 0.45, luma) * (1.0 - smoothstep(0.88, 1.0, luma)) * 0.55;
+      if (score > bestScore) {
+        bestScore = score;
+        best = col;
+      }
+    }
+  }
+  float pk = max(best.r, max(best.g, best.b));
+  return pk > 0.08 ? clamp(best / pk, 0.0, 1.0) : fallback;
+}
+
+vec3 paletteSecondary(vec3 primary, vec3 fallback) {
+  float bestScore = -1.0;
+  vec3 best = fallback;
+  if (u_shape == SHAPE_MESH && u_meshCount > 0) {
+    for (int i = 0; i < ${MAX_MESH_POINTS}; i++) {
+      if (i >= u_meshCount) break;
+      vec3 col = linearToSrgb(oklabToLinear(u_meshColors[i]));
+      float pk = max(col.r, max(col.g, col.b));
+      vec3 normC = pk > 0.08 ? col / pk : col;
+      float dist = length(normC - primary);
+      float luma = dot(col, LUMA);
+      float score = dist * 1.4 + smoothstep(0.12, 0.5, luma) * 0.35;
+      if (score > bestScore) {
+        bestScore = score;
+        best = normC;
+      }
+    }
+  } else if (u_paletteCount > 0) {
+    for (int i = 0; i < ${MAX_STOPS}; i++) {
+      if (i >= u_paletteCount) break;
+      vec3 col = linearToSrgb(oklabToLinear(u_palette[i]));
+      float pk = max(col.r, max(col.g, col.b));
+      vec3 normC = pk > 0.08 ? col / pk : col;
+      float dist = length(normC - primary);
+      float luma = dot(col, LUMA);
+      float score = dist * 1.4 + smoothstep(0.12, 0.5, luma) * 0.35;
+      if (score > bestScore) {
+        bestScore = score;
+        best = normC;
+      }
+    }
+  }
+  return clamp(best, 0.0, 1.0);
+}
+
+vec3 dominantAccent(vec3 fallback) {
+  return palettePrimary(fallback);
+}
+
+vec3 finishEffect(vec3 c0, vec3 fx, float amt) {
+  if (u_effectColorMode < 2) return clamp(fx, 0.0, 1.0);
+  return clamp(mix(c0, fx, 0.35 + 0.65 * amt), 0.0, 1.0);
 }
 
 `;
@@ -1625,6 +1871,41 @@ const EFFECT_PHASE_A: Partial<Record<Effect, string>> = {
     sp1 = pixel + vec2(eps, 0.0);
     sp2 = pixel + vec2(0.0, eps);
     tapCount = 3;`,
+  // ==================== Additional Lightweight Effects (15) ====================
+  haze_glow: `float r = max(24.0, u_effectSize * scale * 5.2);
+    sp0 = pixel;
+    sp1 = pixel + vec2(r, 0.0);
+    sp2 = pixel - vec2(r, 0.0);
+    sp3 = pixel + vec2(0.0, r * 1.15);
+    sp4 = pixel - vec2(0.0, r * 1.15);
+    tapCount = 5;`,
+  chromatic_aberration: `vec2 rel = pixel - mid;
+    float normR = length(rel) / max(length(mid), 1.0);
+    vec2 dir = length(rel) > 1e-4 ? normalize(rel) : vec2(1.0, 0.0);
+    float split = max(4.0, u_effectSize * scale * 1.45) * (0.35 + normR * 1.4) * (0.25 + 0.75 * u_effectAmount);
+    fxA = normR;
+    sp0 = pixel + dir * split + vec2(split * 0.45, 0.0);
+    sp1 = pixel;
+    sp2 = pixel - dir * split - vec2(split * 0.45, 0.0);
+    tapCount = 3;`,
+  iridescent_hologram: `float eps = max(6.0, u_effectSize * scale * 0.9);
+    fxA = u_motion == 0 ? 0.0 : cycle(0.75);
+    sp0 = pixel;
+    sp1 = pixel + vec2(eps, 0.0);
+    sp2 = pixel + vec2(0.0, eps);
+    tapCount = 3;`,
+  hologram_projection: `float tH = u_motion == 0 ? 0.0 : cycle(1.3);
+    float sliceId = floor(pixel.y / max(6.0, u_effectSize * scale * 1.4));
+    float rnd = hash1(ivec2(int(sliceId), 9), 433u);
+    float glitch = step(0.84, rnd) * (rnd * 2.0 - 1.0) * 34.0 * scale * u_effectAmount;
+    float jitter = glitch + sin(pixel.y * 0.05 + tH * 4.0) * 3.5 * scale * u_effectAmount;
+    float split = max(3.5, u_effectSize * scale * 0.72) * (0.3 + 0.7 * u_effectAmount);
+    fxA = tH;
+    sp0 = pixel + vec2(jitter + split, 0.0);
+    sp1 = pixel + vec2(jitter, 0.0);
+    sp2 = pixel + vec2(jitter - split, 0.0);
+    tapCount = 3;`,
+  // Signature Visual Pack — 1-tap shaders using default sp0
 };
 
 const EFFECT_PHASE_C: Partial<Record<Effect, string>> = {
@@ -2184,6 +2465,426 @@ const EFFECT_PHASE_C: Partial<Record<Effect, string>> = {
     float spec = pow(max(dot(N, normalize(vec3(-0.35, 0.55, 0.75))), 1e-5), 22.0) * 0.45 * u_effectAmount;
     vec3 outCol = mix(c0, mix(c0, opal, 0.55) + spec, (0.25 + 0.75 * fresnel) * u_effectAmount);
     return clamp(outCol, 0.0, 1.0);`,
+  // ==================== Additional Lightweight Effects (15) — Pure / Palette / Blend ====================
+  haze_glow: `vec3 soft = c0 * 0.16 + (c1 + c2 + c3 + c4) * 0.21;
+    float luma = dot(soft, LUMA);
+    vec3 tint = u_effectColorMode == 0 ? vec3(0.92, 0.90, 1.0) : (u_effectColorMode == 1 ? mix(palettePrimary(vec3(0.9, 0.9, 1.0)), vec3(1.0), 0.42) : mix(soft, vec3(0.92, 0.90, 1.0), 0.34));
+    vec3 mistTint = mix(soft, tint, u_effectColorMode == 2 ? 0.34 : 0.55);
+    vec3 haze = mistTint * (0.75 + 0.85 * luma) + vec3(0.11, 0.10, 0.14) * u_effectAmount;
+    vec3 screenGlow = 1.0 - (1.0 - c0) * (1.0 - clamp(haze, 0.0, 1.0) * (0.42 + 0.56 * u_effectAmount));
+    return clamp(mix(c0, screenGlow, 0.35 + 0.65 * u_effectAmount), 0.0, 1.0);`,
+  chromatic_aberration: `vec3 split = vec3(c0.r, c1.g, c2.b);
+    float edgeBoost = 1.0 + 0.18 * fxA * u_effectAmount;
+    vec3 punch = clamp((split - 0.5) * (1.0 + 0.22 * u_effectAmount) + 0.5, 0.0, 1.0) * edgeBoost;
+    return clamp(mix(c1, punch, 0.4 + 0.6 * u_effectAmount), 0.0, 1.0);`,
+  vintage_grain: `float frameT = u_motion == 0 ? 0.0 : floor(u_time * 16.0);
+    uint tSalt = uint(clamp(int(mod(frameT, 512.0)), 0, 511)) * 67u;
+    float gScale = max(1.1, u_effectSize * scale * 0.22);
+    float g1 = grainNoise(pixel / gScale, 29u + tSalt) - 0.5;
+    float g2 = grainNoise(pixel / (gScale * 2.2) + 37.0, 61u + tSalt) - 0.5;
+    float luma = dot(c0, LUMA);
+    float midW = 0.55 + 0.45 * sin(clamp(luma, 0.0, 1.0) * 3.14159);
+    float grainVal = (g1 * 0.68 + g2 * 0.32) * midW * (0.18 + 0.42 * u_effectAmount);
+    vec3 palWash = c0 * vec3(1.04, 0.99, 0.91) + vec3(0.055, 0.042, 0.03);
+    vec3 baseCol = u_effectColorMode == 0 ? vec3(luma * 1.02 + 0.06, luma * 0.96 + 0.04, luma * 0.86 + 0.025) : palWash;
+    vec2 uv = (pixel - mid) / max(mid, vec2(1.0));
+    float vig = 1.0 - smoothstep(0.55, 1.45, length(uv)) * 0.36 * u_effectAmount;
+    return clamp(mix(c0, baseCol * vig + grainVal, u_effectColorMode == 0 ? (0.65 + 0.35 * u_effectAmount) : (0.45 + 0.55 * u_effectAmount)), 0.0, 1.0);`,
+  retro_dither: `float cellSz = max(2.0, round(u_effectSize * scale * 0.44));
+    ivec2 cellId = ivec2(floor(pixel / cellSz));
+    float b = bayer(cellId);
+    float tR = u_motion == 0 ? 0.0 : cycle(0.45);
+    vec2 wp = (pixel / max(min(u_resolution.x, u_resolution.y), 1.0)) * 2.6;
+    wp += 0.65 * vec2(sin(wp.y * 2.1 + tR), cos(wp.x * 1.9 - tR));
+    float flowField = gradientNoise(vec3(wp * 1.35 + u_seed * 0.1, tR * 0.12)) * 0.5 + 0.5;
+    float srcL = u_effectColorMode == 0 ? flowField * (0.85 + 0.3 * u_effectAmount) : clamp(dot(c0, LUMA) * 0.64 + flowField * 0.54 - 0.10, 0.0, 1.0);
+    float mask = step(b, clamp(srcL, 0.0, 1.0));
+    vec3 p1 = u_effectColorMode == 1 ? palettePrimary(vec3(0.28, 0.82, 0.48)) : vec3(0.28, 0.82, 0.48);
+    vec3 p2 = u_effectColorMode == 1 ? paletteSecondary(p1, vec3(0.10, 0.07, 0.14)) : vec3(0.10, 0.07, 0.12);
+    float peak = max(c0.r, max(c0.g, c0.b));
+    vec3 inkDark = u_effectColorMode == 2 ? mix(vec3(0.11, 0.07, 0.12), c0 * 0.16, 0.45) : (u_effectColorMode == 1 ? p2 * 0.16 : vec3(0.10, 0.07, 0.12));
+    vec3 inkBright = u_effectColorMode == 2 ? (peak > 0.18 ? clamp(c0 / peak * 0.9 + vec3(0.04, 0.12, 0.06), 0.0, 1.0) : p1) : mix(p1, mix(p2, vec3(0.95, 0.98, 0.94), 0.4), 0.22 * u_effectAmount);
+    vec3 dithered = mix(inkDark, inkBright, mask);
+    return finishEffect(c0, dithered, u_effectAmount);`,
+  iridescent_hologram: `float tI = fxA;
+    float scaleF = max(80.0, u_effectSize * scale * 11.0);
+    vec2 p = (pixel - mid) / scaleF + u_seed * 0.02;
+    vec2 q = p + 0.85 * vec2(sin(p.y * 1.9 + tI), cos(p.x * 1.7 - tI));
+    float w0 = sin(q.x * 2.8 + q.y * 2.1 + tI) + 0.5 * cos(q.x * 4.6 - q.y * 3.8 - tI);
+    float wx = cos(q.x * 2.8 + q.y * 2.1 + tI) * 2.8 - 2.3 * sin(q.x * 4.6 - q.y * 3.8 - tI);
+    float wy = cos(q.x * 2.8 + q.y * 2.1 + tI) * 2.1 + 1.9 * sin(q.x * 4.6 - q.y * 3.8 - tI);
+    float l0 = dot(c0, LUMA);
+    float nMix = u_effectColorMode == 2 ? 18.0 : 5.0;
+    vec3 N = normalize(vec3(wx * (0.34 + 0.25 * u_effectAmount) + (l0 - dot(c1, LUMA)) * nMix, wy * (0.34 + 0.25 * u_effectAmount) + (l0 - dot(c2, LUMA)) * nMix, 1.0));
+    float fresnel = pow(clamp(1.0 - max(N.z, 0.0), 1e-5, 1.0), 1.35);
+    float phase = w0 * 0.5 + fresnel * 1.9 + (u_effectColorMode == 0 ? 0.0 : l0 * 1.1) + tI * 0.35;
+    vec3 rainbow = 0.52 + 0.48 * cos(TAU * (phase + vec3(0.0, 0.33, 0.67)));
+    if (u_effectColorMode == 1) {
+      vec3 p1 = palettePrimary(vec3(0.55, 0.72, 1.0));
+      vec3 p2 = paletteSecondary(p1, vec3(0.95, 0.45, 0.85));
+      rainbow = mix(mix(p1, p2, clamp(0.5 + 0.5 * w0, 0.0, 1.0)), rainbow, 0.42);
+    }
+    float spec = pow(max(dot(N, normalize(vec3(-0.35, 0.55, 0.76))), 1e-5), 22.0);
+    float body = u_effectColorMode == 0 ? (0.58 + 0.52 * (0.5 + 0.5 * w0)) : (0.48 + 0.70 * l0);
+    vec3 metallic = mix(vec3(0.05, 0.06, 0.10), rainbow * body, 0.86) + spec * mix(rainbow, vec3(1.0), 0.58) * (0.65 + 0.5 * u_effectAmount);
+    return finishEffect(c0, metallic, u_effectAmount);`,
+  threshold: `float luma = dot(c0, LUMA);
+    float pivot = mix(0.16, 0.84, (u_effectSize - 2.0) / 62.0);
+    float edge = mix(0.09, 0.008, u_effectAmount);
+    float bw = smoothstep(pivot - edge, pivot + edge, luma);
+    vec3 outBw = vec3(bw);
+    if (u_effectColorMode == 1) {
+      vec3 p1 = palettePrimary(vec3(0.2, 0.2, 0.25));
+      vec3 p2 = paletteSecondary(p1, vec3(0.98, 0.96, 0.94));
+      outBw = mix(p1 * 0.12, mix(p2, vec3(1.0), 0.58), bw);
+    }
+    return finishEffect(c0, outBw, u_effectAmount);`,
+  god_rays: `float tR = u_motion == 0 ? 0.0 : cycle(0.5);
+    vec2 src = vec2(u_resolution.x * 0.5, -u_resolution.y * 0.08);
+    vec2 rel = pixel - src;
+    float dist = length(rel) / max(length(u_resolution), 1.0);
+    float ang = length(rel) > 1e-4 ? atan(rel.y, rel.x) : 0.0;
+    float density = mix(6.0, 22.0, (u_effectSize - 2.0) / 62.0);
+    float r1 = 0.5 + 0.5 * sin(ang * density + tR);
+    float r2 = 0.5 + 0.5 * sin(ang * (density * 1.9 + 1.0) - tR * 2.0);
+    float shaft = pow(clamp(r1 * 0.6 + r2 * 0.4, 1e-5, 1.0), 3.2);
+    float atten = exp(-dist * 1.45);
+    vec3 p1 = palettePrimary(vec3(1.0, 0.90, 0.72));
+    vec3 p2 = paletteSecondary(p1, vec3(0.22, 0.28, 0.45));
+    vec3 baseFog = u_effectColorMode == 0 ? vec3(0.04, 0.05, 0.08) : (u_effectColorMode == 1 ? p2 * 0.10 : c0 * (1.0 - 0.55 * u_effectAmount));
+    vec3 beamCol = u_effectColorMode == 0 ? vec3(1.0, 0.94, 0.78) : (u_effectColorMode == 1 ? mix(p1, vec3(1.0, 0.96, 0.90), 0.36) : mix(c0 * 1.35, vec3(1.0, 0.94, 0.78), 0.68));
+    vec3 outRays = baseFog + beamCol * shaft * atten * (0.55 + 1.5 * u_effectAmount);
+    return clamp(outRays, 0.0, 1.0);`,
+  perlin_noise: `float pScale = max(24.0, u_effectSize * scale * 5.0);
+    float tN = u_motion == 0 ? 0.0 : cycle(0.35) * 0.25;
+    vec2 np = pixel / pScale + u_seed * 0.04;
+    float n1 = gradientNoise(vec3(np, tN));
+    float n2 = gradientNoise(vec3(np * 2.05 + 5.2, -tN));
+    float n3 = gradientNoise(vec3(np * 4.1 + 9.4, tN));
+    float fbm = clamp((n1 * 0.56 + n2 * 0.30 + n3 * 0.14) * (0.65 + 0.35 * u_effectAmount) + 0.5, 0.0, 1.0);
+    float cloud = smoothstep(0.16, 0.84, fbm);
+    vec3 p1 = palettePrimary(vec3(0.55, 0.72, 1.0));
+    vec3 p2 = paletteSecondary(p1, vec3(0.16, 0.22, 0.36));
+    vec3 deep = u_effectColorMode == 0 ? vec3(0.06, 0.07, 0.09) : (u_effectColorMode == 1 ? p2 * 0.14 : c0 * 0.22);
+    vec3 bright = u_effectColorMode == 0 ? vec3(0.95, 0.96, 0.98) : (u_effectColorMode == 1 ? mix(p1, vec3(0.98, 0.99, 1.0), 0.28) : mix(c0 * 1.45, vec3(0.98, 0.99, 1.0), 0.42));
+    return finishEffect(c0, mix(deep, bright, cloud), u_effectAmount);`,
+  simplex_noise: `float sScale = max(26.0, u_effectSize * scale * 5.2);
+    float tS = u_motion == 0 ? 0.0 : cycle(0.42);
+    vec2 p = pixel / sScale + u_seed * 0.05 + vec2(tS * 0.18, -tS * 0.12);
+    float K1 = 0.366025404;
+    float K2 = 0.211324865;
+    vec2 i = floor(p + (p.x + p.y) * K1);
+    vec2 a = p - i + (i.x + i.y) * K2;
+    float m = step(a.y, a.x);
+    vec2 o = vec2(m, 1.0 - m);
+    vec2 b = a - o + K2;
+    vec2 c = a - 1.0 + 2.0 * K2;
+    vec3 h = max(0.5 - vec3(dot(a, a), dot(b, b), dot(c, c)), 0.0);
+    vec2 ga = vec2(hash1(ivec2(i), 31u), hash1(ivec2(i), 47u)) * 2.0 - 1.0;
+    vec2 gb = vec2(hash1(ivec2(i + o), 31u), hash1(ivec2(i + o), 47u)) * 2.0 - 1.0;
+    vec2 gc = vec2(hash1(ivec2(i + 1.0), 31u), hash1(ivec2(i + 1.0), 47u)) * 2.0 - 1.0;
+    vec3 n = h * h * h * h * vec3(dot(a, ga), dot(b, gb), dot(c, gc));
+    float val = smoothstep(0.14, 0.86, clamp(dot(n, vec3(52.0 + 38.0 * u_effectAmount)) * 0.5 + 0.5, 0.0, 1.0));
+    vec3 p1 = palettePrimary(vec3(0.5, 0.7, 1.0));
+    vec3 p2 = paletteSecondary(p1, vec3(0.15, 0.22, 0.34));
+    vec3 deep = u_effectColorMode == 0 ? vec3(0.05, 0.06, 0.08) : (u_effectColorMode == 1 ? p2 * 0.12 : c0 * 0.18);
+    vec3 bright = u_effectColorMode == 0 ? vec3(0.94, 0.96, 0.99) : (u_effectColorMode == 1 ? mix(p1, vec3(1.0), 0.26) : mix(c0 * 1.4, vec3(1.0), 0.32));
+    return finishEffect(c0, mix(deep, bright, val), u_effectAmount);`,
+  marble_texture: `float mScale = max(28.0, u_effectSize * scale * 5.8);
+    float tM = u_motion == 0 ? 0.0 : cycle(0.28) * 0.18;
+    vec2 mp = pixel / mScale + u_seed * 0.04;
+    float n1 = gradientNoise(vec3(mp * 1.1, tM));
+    float n2 = gradientNoise(vec3(mp * 2.4 + 6.3, -tM));
+    float n3 = gradientNoise(vec3(mp * 4.8 + 2.1, tM));
+    float turb = n1 * 0.58 + n2 * 0.28 + n3 * 0.14;
+    float s = abs(sin((mp.x * 1.65 + mp.y * 1.2 + turb * (2.6 + 1.1 * u_effectAmount)) * 3.14159));
+    float vein = pow(max(1.0 - s, 1e-5), 3.4 + 2.2 * u_effectAmount);
+    vec3 p1 = u_effectColorMode == 1 ? palettePrimary(vec3(0.28, 0.34, 0.42)) : vec3(0.18, 0.2, 0.24);
+    vec3 p2 = u_effectColorMode == 1 ? paletteSecondary(p1, vec3(0.95, 0.94, 0.91)) : vec3(0.95, 0.94, 0.91);
+    vec3 baseStone = u_effectColorMode == 2 ? mix(c0 * 0.92 + vec3(0.18), vec3(0.95, 0.94, 0.92), 0.42) : (u_effectColorMode == 1 ? mix(vec3(0.96, 0.95, 0.93), p2, 0.24) : vec3(0.95, 0.94, 0.91));
+    vec3 darkVein = u_effectColorMode == 2 ? mix(c0 * 0.12, vec3(0.06, 0.07, 0.09), 0.5) : (u_effectColorMode == 1 ? p1 * 0.42 : vec3(0.10, 0.11, 0.13));
+    vec3 marble = mix(baseStone, darkVein, smoothstep(0.16, 0.84, vein));
+    return finishEffect(c0, marble, u_effectAmount);`,
+  wood_grain: `float wScale = max(26.0, u_effectSize * scale * 4.5);
+    vec2 wp = (pixel - mid) / wScale + u_seed * 0.03;
+    float warp = gradientNoise(vec3(wp * 0.45, 3.7)) * 1.45 + gradientNoise(vec3(wp * 1.1, 8.1)) * 0.45;
+    float distRing = length(wp * vec2(1.0, 0.28)) * 5.8 + warp;
+    float ring = sin(distRing * TAU) * 0.5 + 0.5;
+    float fiber = pow(max(ring, 1e-5), 0.55 + 0.35 * (1.0 - u_effectAmount));
+    vec3 p1 = u_effectColorMode == 1 ? palettePrimary(vec3(0.68, 0.45, 0.25)) : vec3(0.68, 0.45, 0.25);
+    vec3 p2 = u_effectColorMode == 1 ? paletteSecondary(p1, vec3(0.26, 0.14, 0.07)) : vec3(0.22, 0.12, 0.05);
+    vec3 darkBark = u_effectColorMode == 2 ? mix(c0 * 0.24, vec3(0.24, 0.13, 0.06), 0.65) : (u_effectColorMode == 1 ? p2 * 0.28 : vec3(0.22, 0.12, 0.05));
+    vec3 lightWood = u_effectColorMode == 2 ? mix(c0 * 0.85, vec3(0.76, 0.54, 0.34), 0.68) : (u_effectColorMode == 1 ? mix(p1 * 0.88, vec3(0.90, 0.84, 0.76), 0.22) : vec3(0.78, 0.55, 0.33));
+    vec3 timber = mix(darkBark, lightWood, fiber);
+    return finishEffect(c0, timber, u_effectAmount);`,
+  sepia_tone: `float luma = dot(c0, LUMA);
+    vec3 sepia = u_effectColorMode == 0 ? vec3(luma) * vec3(1.12, 0.94, 0.70) : vec3(
+      dot(c0, vec3(0.393, 0.769, 0.189)),
+      dot(c0, vec3(0.349, 0.686, 0.168)),
+      dot(c0, vec3(0.272, 0.534, 0.131))
+    );
+    float contrast = mix(0.95, 1.65, (u_effectSize - 2.0) / 62.0);
+    sepia = clamp((sepia - 0.5) * contrast + 0.52, 0.04, 0.98) * vec3(1.06, 0.95, 0.78);
+    if (u_effectColorMode == 1) {
+      vec3 p1 = palettePrimary(vec3(0.9, 0.75, 0.55));
+      sepia = mix(sepia, sepia * (0.45 + 0.85 * p1), 0.58);
+    }
+    vec2 uv = (pixel - mid) / max(mid, vec2(1.0));
+    float vig = 1.0 - smoothstep(0.45, 1.38, length(uv)) * (0.28 + 0.34 * u_effectAmount);
+    return finishEffect(c0, sepia * vig, u_effectAmount);`,
+  matrix_rain: `float cellPx = max(10.0, u_effectSize * scale * 1.1);
+    vec2 gUv = pixel / cellPx;
+    float col = floor(gUv.x);
+    float colRnd = hash1(ivec2(int(col), 17), 701u);
+    float spd = 1.0 + floor(colRnd * 3.0);
+    float tR = u_motion == 0 ? 0.0 : cycle(0.95) * spd;
+    float row = floor(gUv.y - tR * 2.2);
+    vec2 f = fract(gUv);
+    float trailPos = fract((gUv.y * 0.065) - tR * 0.16 + colRnd);
+    float trail = pow(max(1.0 - trailPos, 1e-5), 2.8);
+    float head = smoothstep(0.065, 0.0, trailPos);
+    float gRnd = hash1(ivec2(int(col), int(row)), 811u);
+    float barH = step(0.18, f.y) * step(f.y, 0.82);
+    float barW = step(0.16, f.x) * step(f.x, 0.84);
+    float glyphPat = step(0.32, fract(gRnd * 3.7 + f.x * 2.1)) * step(0.25, fract(gRnd * 5.3 + f.y * 2.6));
+    float active = barW * barH * max(glyphPat, head) * step(0.18, gRnd);
+    vec3 p1 = u_effectColorMode == 1 ? palettePrimary(vec3(0.04, 0.96, 0.44)) : vec3(0.04, 0.96, 0.44);
+    vec3 p2 = u_effectColorMode == 1 ? paletteSecondary(p1, vec3(0.88, 1.0, 0.92)) : vec3(0.88, 1.0, 0.92);
+    vec3 neonCol = u_effectColorMode == 2 ? mix(p1, c0 + vec3(0.05, 0.85, 0.38), 0.32) : p1;
+    vec3 headWhite = mix(p2, vec3(1.0), 0.55);
+    vec3 colRgb = mix(neonCol * (0.18 + (0.85 + 0.55 * u_effectAmount) * trail), headWhite * 1.25, head);
+    vec3 bg = u_effectColorMode == 2 ? c0 * 0.08 + vec3(0.0, 0.02, 0.01) : vec3(0.01, 0.022, 0.014);
+    return finishEffect(c0, mix(bg, colRgb, active * clamp(trail * 1.2 + head, 0.0, 1.0)), u_effectAmount);`,
+  circuit_trace: `float tilePx = max(22.0, u_effectSize * scale * 2.4);
+    vec2 uv = pixel / tilePx;
+    ivec2 cid = ivec2(floor(uv));
+    vec2 f = fract(uv) - 0.5;
+    float r = hash1(cid, 907u);
+    float lineW = 0.075;
+    float trace = 0.0;
+    if (r < 0.33) trace = 1.0 - smoothstep(lineW, lineW + 0.035, abs(f.x));
+    else if (r < 0.66) trace = 1.0 - smoothstep(lineW, lineW + 0.035, abs(f.y));
+    else trace = 1.0 - smoothstep(lineW, lineW + 0.035, min(abs(f.x - f.y), abs(f.x + f.y)));
+    float padOuter = 1.0 - smoothstep(0.16, 0.2, length(f));
+    float padHole = smoothstep(0.07, 0.1, length(f));
+    float via = padOuter * padHole * step(0.42, fract(r * 7.3));
+    float tP = u_motion == 0 ? 0.0 : cycle(1.1);
+    float pulse = pow(max(0.5 + 0.5 * sin((float(cid.x) + float(cid.y)) * 0.75 - tP * 2.0), 1e-5), 3.0);
+    vec3 p1 = u_effectColorMode == 1 ? palettePrimary(vec3(0.12, 0.92, 1.0)) : vec3(0.12, 0.92, 1.0);
+    vec3 p2 = u_effectColorMode == 1 ? paletteSecondary(p1, vec3(0.02, 0.08, 0.14)) : vec3(0.12, 0.92, 1.0);
+    vec3 board = u_effectColorMode == 2 ? c0 * 0.09 + vec3(0.01, 0.03, 0.045) : (u_effectColorMode == 1 ? p2 * 0.09 : vec3(0.016, 0.032, 0.048));
+    vec3 traceCol = (u_effectColorMode == 2 ? mix(c0 * 1.4, p1, 0.65) : mix(p1, p2, via * 0.65)) * (0.55 + (0.65 + 0.6 * u_effectAmount) * pulse);
+    vec3 lit = mix(board, traceCol, clamp(trace * 0.88 + via * 1.15, 0.0, 1.0));
+    return finishEffect(c0, lit, u_effectAmount);`,
+  hologram_projection: `vec3 split = vec3(c0.r, c1.g, c2.b);
+    float pitch = max(3.0, u_effectSize * scale * 0.42);
+    float scan = 0.42 + 0.58 * sin(pixel.y / pitch * TAU + fxA * 4.0);
+    float flicker = 0.88 + 0.12 * sin(fxA * 9.0);
+    float luma = dot(split, LUMA);
+    vec3 p1 = u_effectColorMode == 1 ? palettePrimary(vec3(0.28, 0.94, 1.0)) : vec3(0.28, 0.94, 1.0);
+    vec3 p2 = u_effectColorMode == 1 ? paletteSecondary(p1, vec3(0.88, 1.0, 1.0)) : vec3(0.88, 1.0, 1.0);
+    vec3 holoTone = mix(p1 * 0.12, mix(p1, p2, 0.4), clamp(luma * 1.35 + 0.15, 0.0, 1.0));
+    float sweepY = fract((pixel.y / max(u_resolution.y, 1.0)) - fxA * 0.1591549);
+    float sweep = exp(-pow(max(abs(sweepY - 0.5), 1e-5), 2.0) * 90.0);
+    vec3 holo = holoTone * scan * flicker * (0.85 + 0.45 * u_effectAmount) + sweep * mix(p2, vec3(1.0), 0.55) * 0.62;
+    return u_effectColorMode == 2 ? clamp(mix(c1, holo, 0.4 + 0.6 * u_effectAmount), 0.0, 1.0) : clamp(holo, 0.0, 1.0);`,
+  // ==================== Signature Visual Pack (10 — Pure / Dynamic 2-Tone Palette / Blend) ====================
+  liquid_silk: `float sScale = max(48.0, u_effectSize * scale * 10.5);
+    float tS = u_motion == 0 ? 0.0 : cycle(0.45);
+    vec2 p = (pixel - mid) / sScale + u_seed * 0.03;
+    vec2 q = vec2(
+      gradientNoise(vec3(p * 1.05, tS * 0.25)),
+      gradientNoise(vec3(p * 1.05 + vec2(4.2, 2.7), -tS * 0.25))
+    );
+    vec2 r = vec2(
+      gradientNoise(vec3(p * 1.6 + q * 1.85 + vec2(1.7, 9.2), tS * 0.2)),
+      gradientNoise(vec3(p * 1.6 + q * 1.85 + vec2(8.3, 2.8), -tS * 0.2))
+    );
+    float ridge = sin(length(r) * 3.8 + q.x * 2.4 + q.y * 1.8);
+    float crest = pow(max(ridge * 0.5 + 0.5, 1e-5), 2.4 + 0.9 * u_effectAmount);
+    float sheen = pow(max(0.5 + 0.5 * cos(r.x * 4.2 - r.y * 3.2), 1e-5), 4.6);
+    float peak = max(c0.r, max(c0.g, c0.b));
+    vec3 pureBlue = vec3(0.22, 0.24, 1.0);
+    vec3 p1 = palettePrimary(pureBlue);
+    vec3 p2 = paletteSecondary(p1, p1);
+    vec3 palSilk = mix(p1, p2, smoothstep(0.15, 0.85, dot(c0, LUMA)));
+    vec3 tint = u_effectColorMode == 0 ? pureBlue : (u_effectColorMode == 1 ? palSilk : (peak > 0.08 ? c0 / peak : pureBlue));
+    vec3 darkVelvet = tint * 0.04;
+    vec3 midFold = tint * (0.50 + 0.34 * u_effectAmount);
+    vec3 specRidge = mix(tint, vec3(0.96, 0.97, 1.0), 0.36);
+    vec3 silk = mix(darkVelvet, midFold, crest) + specRidge * sheen * (0.35 + 0.72 * u_effectAmount) * (0.4 + 0.6 * crest);
+    return finishEffect(c0, silk, u_effectAmount);`,
+  cellular_web: `float cScale = max(42.0, u_effectSize * scale * 8.5);
+    float tC = u_motion == 0 ? 0.0 : cycle(0.32);
+    vec2 p = pixel / cScale + u_seed * 0.03;
+    vec2 warp = vec2(
+      gradientNoise(vec3(p * 1.4, tC * 0.2)),
+      gradientNoise(vec3(p * 1.4 + 5.7, -tC * 0.2))
+    ) * 0.36;
+    vec4 v = voronoiCell(p + warp);
+    float crease = smoothstep(0.0, 0.24, v.w);
+    float dome = pow(max(crease, 1e-5), 0.52);
+    float veinSharp = pow(max(1.0 - crease, 1e-5), 2.1 + 1.0 * (1.0 - u_effectAmount));
+    float micro = 0.93 + 0.07 * gradientNoise(vec3(p * 5.0 + warp * 2.0, 0.0));
+    float peak = max(c0.r, max(c0.g, c0.b));
+    vec3 pureRed = vec3(1.0, 0.08, 0.08);
+    vec3 p1 = palettePrimary(pureRed);
+    vec3 p2 = paletteSecondary(p1, vec3(1.0));
+    vec3 hue = u_effectColorMode == 0 ? pureRed : (u_effectColorMode == 1 ? p1 : (peak > 0.08 ? c0 / peak : pureRed));
+    vec3 cushionTint = u_effectColorMode == 1 ? mix(vec3(1.0), p2, 0.16) : mix(vec3(1.0), hue, 0.10);
+    vec3 cushionCol = cushionTint * (0.87 + 0.13 * dome) * micro;
+    vec3 cellRgb = mix(cushionCol, hue, clamp(veinSharp * (0.85 + 0.65 * u_effectAmount), 0.0, 1.0));
+    return finishEffect(c0, cellRgb, u_effectAmount);`,
+  organic_islands: `float oScale = max(46.0, u_effectSize * scale * 9.5);
+    float tO = u_motion == 0 ? 0.0 : cycle(0.28);
+    vec2 p = pixel / oScale + u_seed * 0.04;
+    vec2 w = vec2(
+      gradientNoise(vec3(p * 1.2, tO * 0.2)),
+      gradientNoise(vec3(p * 1.2 + 8.4, -tO * 0.2))
+    ) * 0.65;
+    float field = gradientNoise(vec3(p * 1.7 + w, tO * 0.18)) * 0.5 + 0.5;
+    float bias = u_effectColorMode == 2 ? (dot(c0, LUMA) - 0.5) * 0.28 : (u_effectAmount - 0.5) * 0.18;
+    float cut = smoothstep(0.495, 0.508, field + bias);
+    vec3 pureCobalt = vec3(0.11, 0.39, 0.86);
+    vec3 p1 = palettePrimary(pureCobalt);
+    vec3 p2 = paletteSecondary(p1, vec3(0.90, 0.96, 1.0));
+    float peak = max(c0.r, max(c0.g, c0.b));
+    vec3 baseCol = u_effectColorMode == 0 ? pureCobalt : (u_effectColorMode == 1 ? p1 * 0.92 : (peak > 0.1 ? clamp(c0 * 1.08, 0.0, 1.0) : pureCobalt));
+    vec3 islandCol = u_effectColorMode == 1 ? mix(p2, vec3(0.96, 0.98, 1.0), 0.62) : mix(baseCol, vec3(0.90, 0.96, 1.0), 0.86);
+    return finishEffect(c0, mix(baseCol, islandCol, cut), u_effectAmount);`,
+  slit_ribbons: `float bandH = max(24.0, u_effectSize * scale * 4.8);
+    float rowId = floor(pixel.y / bandH);
+    float fy = fract(pixel.y / bandH);
+    float rowRnd = hash1(ivec2(int(rowId), 11), 223u + u_grainSeed);
+    float shift = (rowRnd - 0.5) * (0.9 + 1.2 * u_effectAmount);
+    float tR = u_motion == 0 ? 0.0 : cycle(0.45);
+    float nx = pixel.x / max(u_resolution.x, 1.0);
+    float silkFold = sin((nx * 6.5 + shift * 2.4 + tR) * 1.4 + sin(fy * 3.14159 + shift) * 0.8);
+    float glow = pow(max(silkFold * 0.5 + 0.5, 1e-5), 2.1);
+    float bevel = smoothstep(0.0, 0.08, fy) * smoothstep(1.0, 0.9, fy);
+    float seam = smoothstep(0.015, 0.055, min(fy, 1.0 - fy));
+    vec3 pureAmber = vec3(0.94, 0.36, 0.10);
+    vec3 p1 = palettePrimary(pureAmber);
+    vec3 p2 = paletteSecondary(p1, vec3(0.68, 0.14, 0.24));
+    vec3 sampleBand = u_effectColorMode == 2 ? gradientAt(vec2(pixel.x + shift * u_resolution.x * 0.22, (rowId + 0.5) * bandH)) : (u_effectColorMode == 1 ? mix(p1, p2, clamp(dot(c0, LUMA) * 0.65 + rowRnd * 0.45, 0.0, 1.0)) : mix(pureAmber, vec3(0.68, 0.14, 0.24), clamp(hash1(ivec2(int(rowId), 3), 107u) * 0.8, 0.0, 1.0)));
+    vec3 shadowCol = sampleBand * 0.12;
+    vec3 highCol = mix(sampleBand * 1.38, vec3(1.0, 0.92, 0.84), 0.40);
+    vec3 ribbon = mix(shadowCol, highCol, glow) * (0.85 + 0.15 * bevel) * mix(0.18, 1.0, seam);
+    return finishEffect(c0, ribbon, u_effectAmount);`,
+  tile_refract: `float tileW = max(36.0, u_effectSize * scale * 5.8);
+    float tileH = tileW * 0.86;
+    vec2 g = vec2(pixel.x / tileW, pixel.y / tileH);
+    ivec2 tid = ivec2(floor(g));
+    vec2 f = fract(g);
+    vec2 jitter = (hash2(tid, 541u + u_grainSeed) - 0.5) * tileW * 0.85 * u_effectAmount;
+    vec2 refrPx = pixel + jitter + (f - 0.5) * tileW * 0.18 * u_effectAmount;
+    vec3 tiled = gradientAt(refrPx);
+    float tl = dot(tiled, LUMA);
+    if (u_effectColorMode == 0) {
+      tiled = mix(vec3(0.08, 0.10, 0.14), vec3(0.90, 0.93, 0.97), clamp(tl * 1.25, 0.0, 1.0));
+    } else if (u_effectColorMode == 1) {
+      vec3 p1 = palettePrimary(vec3(0.32, 0.62, 1.0));
+      vec3 p2 = paletteSecondary(p1, vec3(0.96, 0.98, 1.0));
+      tiled = mix(p1 * 0.10, mix(p1, p2, clamp(tl * 1.15, 0.0, 1.0)), clamp(tl * 1.25 + 0.12, 0.0, 1.0));
+    }
+    float edgeDist = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+    float seam = smoothstep(0.0, 0.032, edgeDist);
+    float innerSheen = (1.0 - f.x) * 0.10 + (1.0 - f.y) * 0.10;
+    vec3 outTile = tiled * (0.94 + innerSheen * u_effectAmount) * mix(0.58, 1.0, seam);
+    return finishEffect(c0, outTile, u_effectAmount);`,
+  pleat_fins: `float pScale = max(14.0, u_effectSize * scale * 2.2);
+    float tP = u_motion == 0 ? 0.0 : cycle(0.55);
+    vec2 rot = vec2(pixel.x * 0.88 - pixel.y * 0.47, pixel.x * 0.47 + pixel.y * 0.88);
+    float wobble = sin(rot.y / max(pScale * 4.2, 1.0) + tP + u_seed.x * 0.05) * 0.9;
+    float wave = sin(rot.x / pScale * TAU + wobble * 3.2);
+    float fin = pow(max(wave * 0.5 + 0.5, 1e-5), 2.1 + 0.9 * u_effectAmount);
+    float rim = pow(max(abs(cos(rot.x / pScale * TAU + wobble * 3.2)), 1e-5), 5.0);
+    vec3 pureBlue = vec3(0.20, 0.46, 1.0);
+    vec3 p1 = palettePrimary(pureBlue);
+    vec3 p2 = paletteSecondary(p1, p1);
+    float peak = max(c0.r, max(c0.g, c0.b));
+    vec3 tint = u_effectColorMode == 0 ? pureBlue : (u_effectColorMode == 1 ? mix(p1, p2, clamp(dot(c0, LUMA) * 0.95, 0.0, 1.0)) : (peak > 0.08 ? c0 / peak : pureBlue));
+    vec3 pleat = tint * (0.02 + 0.96 * fin) + mix(tint, vec3(0.92, 0.96, 1.0), 0.50) * rim * (0.28 + 0.25 * u_effectAmount);
+    return finishEffect(c0, pleat, u_effectAmount);`,
+  editorial_halftone: `float spacing = max(6.0, u_effectSize * scale * 0.9);
+    vec2 g = HALFTONE_ROTATION * pixel / spacing;
+    vec2 cid = floor(g) + 0.5;
+    vec2 f = g - cid;
+    vec2 sampleP = transpose(HALFTONE_ROTATION) * cid * spacing;
+    float tH = u_motion == 0 ? 0.0 : cycle(0.32);
+    float organic = gradientNoise(vec3(sampleP / max(min(u_resolution.x, u_resolution.y) * 0.28, 1.0) + u_seed * 0.03, tH * 0.2)) * 0.5 + 0.5;
+    float density = u_effectColorMode == 0 ? clamp(organic * 1.15 - 0.08, 0.0, 1.0) : clamp(1.0 - (dot(gradientAt(sampleP), LUMA) * 0.55 + organic * 0.62 - 0.14), 0.0, 1.0);
+    float rad = sqrt(density) * mix(0.36, 0.72, u_effectAmount);
+    float aa = max(0.85 / spacing, 0.03);
+    float dotMask = 1.0 - smoothstep(rad - aa, rad + aa, length(f));
+    vec3 p1 = u_effectColorMode == 1 ? palettePrimary(vec3(0.10, 0.10, 0.12)) : vec3(0.075, 0.075, 0.085);
+    vec3 p2 = u_effectColorMode == 1 ? paletteSecondary(p1, vec3(0.955, 0.935, 0.895)) : vec3(0.955, 0.935, 0.895);
+    vec3 paper = u_effectColorMode == 1 ? mix(vec3(0.96, 0.94, 0.91), p2, 0.18) : vec3(0.955, 0.935, 0.895);
+    vec3 ink = u_effectColorMode == 1 ? p1 * 0.58 : vec3(0.075, 0.075, 0.085);
+    return finishEffect(c0, mix(paper, ink, dotMask), u_effectAmount);`,
+  aurora_pillars: `float bars = max(5.0, round(mix(5.0, 15.0, (u_effectSize - 2.0) / 62.0)));
+    vec2 uv = pixel / max(u_resolution, vec2(1.0));
+    float barIdx = floor(uv.x * bars);
+    float barFx = fract(uv.x * bars);
+    float normX = abs((barIdx + 0.5) / bars - 0.5) * 2.0;
+    float tA = u_motion == 0 ? 0.0 : cycle(0.65);
+    float archHeight = 1.0 - normX * normX * 0.82 + 0.08 * sin(barIdx * 1.4 + tA + u_seed.x * 0.06);
+    float vRise = clamp((uv.y - (1.0 - archHeight)) / max(archHeight, 0.2), 0.0, 1.0);
+    float vFade = smoothstep(0.0, 0.88, vRise);
+    float seam = smoothstep(0.0, 0.035, min(barFx, 1.0 - barFx));
+    vec3 p1 = palettePrimary(vec3(0.96, 0.48, 0.72));
+    vec3 p2 = paletteSecondary(p1, vec3(0.06, 0.22, 0.92));
+    vec3 topCol = u_effectColorMode == 0 ? vec3(0.06, 0.22, 0.92) : (u_effectColorMode == 1 ? p2 * 0.48 : mix(vec3(0.08, 0.24, 0.92), c0, 0.3));
+    vec3 midCol = u_effectColorMode == 0 ? vec3(0.96, 0.50, 0.72) : (u_effectColorMode == 1 ? p1 : mix(vec3(0.96, 0.52, 0.72), c0, 0.45));
+    vec3 botCol = u_effectColorMode == 0 ? vec3(1.0, 0.95, 0.92) : (u_effectColorMode == 1 ? mix(p1, vec3(1.0, 0.97, 0.94), 0.80) : mix(vec3(1.0, 0.95, 0.92), c0 + vec3(0.45, 0.3, 0.35), 0.35));
+    vec3 barCol = mix(topCol, midCol, smoothstep(0.28, 0.68, vRise));
+    barCol = mix(barCol, botCol, smoothstep(0.68, 1.0, vRise));
+    float g = (grainNoise(pixel * 0.9, 137u) - 0.5) * 0.095 * u_effectAmount;
+    vec3 finalBar = barCol * vFade * mix(0.56, 1.0, seam) + g;
+    return finishEffect(c0, finalBar, u_effectAmount);`,
+  wave_particles: `float pitch = max(8.0, u_effectSize * scale * 0.95);
+    float tW = u_motion == 0 ? 0.0 : cycle(0.55);
+    vec2 uvN = (pixel - mid) / max(min(u_resolution.x, u_resolution.y), 1.0);
+    float warpA = sin(uvN.y * 5.2 + tW + u_seed.x * 0.05) * 0.085 + sin(uvN.x * 4.4 - tW) * 0.045;
+    float warpB = cos(uvN.x * 4.8 + tW + u_seed.y * 0.05) * 0.085 - cos(uvN.y * 4.2 + tW) * 0.045;
+    vec2 wPx = pixel + vec2(warpA, warpB) * min(u_resolution.x, u_resolution.y);
+    vec2 g = wPx / pitch;
+    vec2 f = fract(g) - 0.5;
+    float waveBright = smoothstep(0.05, 0.95, 0.5 + 0.5 * sin(uvN.x * 5.5 + uvN.y * 3.8 + tW) * cos(uvN.y * 4.2 - tW));
+    float dotR = mix(0.16, 0.34, waveBright * (0.65 + 0.35 * u_effectAmount));
+    float dotMask = 1.0 - smoothstep(dotR - 0.08, dotR + 0.08, length(f));
+    vec3 pureCyan = vec3(0.06, 0.72, 1.0);
+    vec3 p1 = palettePrimary(pureCyan);
+    vec3 p2 = paletteSecondary(p1, vec3(0.72, 0.97, 1.0));
+    float peak = max(c0.r, max(c0.g, c0.b));
+    vec3 tint = u_effectColorMode == 0 ? pureCyan : (u_effectColorMode == 1 ? mix(p1, p2, smoothstep(0.15, 0.85, dot(c0, LUMA))) : (peak > 0.08 ? c0 / peak : pureCyan));
+    vec3 bg = tint * 0.04 + vec3(0.005, 0.015, 0.032);
+    vec3 ptCol = mix(tint * 0.80, mix(p2, vec3(0.95, 0.99, 1.0), 0.55), waveBright * 0.65);
+    vec3 outPts = bg + ptCol * dotMask * (0.45 + 0.95 * waveBright * (0.55 + 0.45 * u_effectAmount));
+    return finishEffect(c0, outPts, u_effectAmount);`,
+  fluted_ember: `float fluteW = max(18.0, u_effectSize * scale * 2.8);
+    float fx = fract(pixel.x / fluteW);
+    float fluteId = floor(pixel.x / fluteW);
+    float u = fx * 2.0 - 1.0;
+    float lensX = u * abs(u) * 0.42 * fluteW * u_effectAmount;
+    vec3 sc = vec3(0.0);
+    if (u_effectColorMode == 2) {
+      sc = gradientAt(vec2((fluteId + 0.5) * fluteW + lensX, pixel.y));
+    } else {
+      float vy = clamp((pixel.y / max(u_resolution.y, 1.0)) + u * 0.06 + 0.08 * sin(fluteId * 0.9 + u_seed.x * 0.05), 0.0, 1.0);
+      vec3 p1 = u_effectColorMode == 1 ? palettePrimary(vec3(0.95, 0.42, 0.14)) : vec3(0.95, 0.42, 0.14);
+      vec3 p2 = u_effectColorMode == 1 ? paletteSecondary(p1, vec3(1.0, 0.90, 0.72)) : vec3(1.0, 0.90, 0.72);
+      vec3 darkBase = u_effectColorMode == 1 ? p1 * 0.10 : vec3(0.10, 0.04, 0.03);
+      vec3 warmHigh = mix(p2, vec3(1.0, 0.94, 0.86), 0.42);
+      sc = mix(darkBase, p1, smoothstep(0.08, 0.58, vy));
+      sc = mix(sc, warmHigh, smoothstep(0.55, 0.95, vy));
+    }
+    float bevel = pow(max(1.0 - abs(u + 0.25), 1e-5), 2.2) * 0.36;
+    float groove = smoothstep(0.0, 0.065, min(fx, 1.0 - fx));
+    float edgeDark = 1.0 - smoothstep(0.65, 0.98, abs(u)) * 0.56;
+    float g = (grainNoise(pixel * 0.85, 293u) - 0.5) * 0.08 * u_effectAmount;
+    vec3 fluted = sc * (0.86 + 0.42 * bevel) * edgeDark * mix(0.22, 1.0, groove) + bevel * vec3(1.0, 0.92, 0.80) * 0.28 + g;
+    return finishEffect(c0, fluted, u_effectAmount);`,
 };
 
 const EFFECT_TAPS: Partial<Record<Effect, number>> = {
@@ -2254,6 +2955,10 @@ const EFFECT_TAPS: Partial<Record<Effect, number>> = {
   glass_sphere: 3,
   diamond_lens: 3,
   oil_reflection: 3,
+  haze_glow: 5,
+  chromatic_aberration: 3,
+  iridescent_hologram: 3,
+  hologram_projection: 3,
 };
 
 function applyEffectSpecialized(effect: Effect): string {
