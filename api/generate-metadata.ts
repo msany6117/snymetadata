@@ -8,7 +8,7 @@ import {
   isQuotaOrRateError,
   isTransientBusyError,
   parseImageDataPayload,
-} from "./_geminiShared.ts";
+} from "./_geminiShared.js";
 
 export const config = {
   maxDuration: 60,
@@ -17,15 +17,21 @@ export const config = {
 const ALLOWED_ASSET_TYPES = new Set(["Photo", "Vector", "PSD", "Illustration", "Video"]);
 
 export default async function handler(req: any, res: any) {
-  if (applyCors(req, res)) {
-    return;
-  }
-  if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed. Use POST." });
-  }
-
   try {
+    if (applyCors(req, res)) {
+      return;
+    }
+    if (req.method !== "POST") {
+      return res.status(405).json({ error: "Method not allowed. Use POST." });
+    }
+
     let body = req.body;
+    if (Buffer.isBuffer(body)) {
+      if (body.length > 20 * 1024 * 1024) {
+        return res.status(413).json({ error: "Request payload too large." });
+      }
+      body = body.toString("utf8");
+    }
     if (typeof body === "string") {
       if (body.length > 20 * 1024 * 1024) {
         return res.status(413).json({ error: "Request payload too large." });
